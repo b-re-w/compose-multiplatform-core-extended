@@ -1,6 +1,7 @@
 # The OS webview host (design, for review)
 
-Status: **design only, no code.** For the owner's review on 2026-11-28 at 13:00. Tracked in #332.
+Status: design, tracked in #332. The owner's review on 2026-11-28 did not take place; the leader
+let the work go on (2026-11-29). Each backend lands complete, with its §9 probe, in its own PR.
 
 ## 1. What and why
 
@@ -239,14 +240,16 @@ What the widget layer does with it:
 - **Loader:** linked statically (`WebView2LoaderStatic.lib` for MSVC). For the Kotlin/Native
   mingwX64 build, the loader's C interface is reached by `LoadLibrary` of the runtime's
   `EmbeddedBrowserWebView.dll` path, or the static lib through the MSVC link the fork already
-  uses (`kotlin-native-desktop`). That choice is the first prototype step.
+  uses (`kotlin-native-desktop`). The choice is open question 1 (§11) and is settled before the
+  Windows backend is written.
 - **Creation:** `CreateCoreWebView2EnvironmentWithOptions` → `CreateCoreWebView2Controller`
   with the slot's view `HWND` as parent. It is asynchronous: that is why `create` reports in
   `onReady`.
-- **Hosting:** windowed first, as a child `HWND` in the slot (the slot already makes the view
-  `HWND` a child of its container). This works on both the GDI and the DirectComposition route:
-  a child window has its own redirection. Visual hosting (`ICoreWebView2CompositionController`
-  into the window's DComp tree) is a later option, if the airspace or the holes need it.
+- **Hosting:** a child `HWND` in the slot (the slot already makes the view `HWND` a child of its
+  container). This works on both the GDI and the DirectComposition route: a child window has its
+  own redirection. If the §9 placement probe shows the holes failing on the DComp route, the
+  backend moves to visual hosting (`ICoreWebView2CompositionController` into the window's DComp
+  tree) in place of the child window, not beside it.
 - **Resources:** custom schemes through `CustomSchemeRegistration` (environment options 4) and
   `WebResourceRequested`.
 - **Bridge:** `PostWebMessageAsJson` / `WebMessageReceived`, and
@@ -276,8 +279,8 @@ The window modules' Linux window is an X11 window, and the slots take X window i
 - **Bridge:** messages through `webkit_user_content_manager_register_script_message_handler`.
 - **Focus:** the XEmbed messages (`XEMBED_FOCUS_IN`, `XEMBED_FOCUS_NEXT/PREV`), which the slot
   code handles alongside its own focus bookkeeping.
-- **Wayland:** not now. The fork's Linux window is X11 (XWayland on a Wayland desktop). A Wayland
-  window module would host WebKitGTK as a subsurface, later.
+- **Wayland:** out of scope. The fork's Linux window is X11 (XWayland on a Wayland desktop). A
+  Wayland window module, if one is written, hosts WebKitGTK as a subsurface.
 
 ### 6.4 Android: android.webkit.WebView
 
@@ -359,7 +362,7 @@ with `libwebkit2gtk-4.1` installed), checking:
    the fork already has, or a runtime load. This affects only how the binary is built.
 2. **Linux:** GTK 3 + `libwebkit2gtk-4.1` through XEmbed now, accepting that GTK 4's WebKit has
    no XEmbed. The alternative is to wait for a Wayland window module.
-3. **Windows visual hosting** (composition controller) instead of a child `HWND`: only if the
-   holes or the DComp route need it after the first prototype.
+3. **Windows visual hosting** (composition controller) instead of a child `HWND`: decided by the
+   §9 placement probe on the DComp route (§6.2).
 4. **iOS:** include it in the first round (§6.5)?
 5. **Module name and coordinate:** `org.thisisthepy.compose.window:webview`.
