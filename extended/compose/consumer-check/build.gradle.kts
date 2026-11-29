@@ -43,6 +43,8 @@ kotlin {
         implementation("org.thisisthepy.compose.foundation:foundation:$forkVersion")
         implementation("org.thisisthepy.compose.ui:ui:$forkVersion")
         implementation("org.thisisthepy.compose.material3:material3:$forkVersion")
+        // Icons.Default (#342): published for every target, at the fork's version.
+        implementation("org.thisisthepy.compose.material:material-icons-core:$forkVersion")
         if (withWindow) implementation("org.thisisthepy.compose.window:common:$forkVersion")
     }
     if (withWindow && "jvm" in wantedTargets) sourceSets.jvmMain.dependencies {
