@@ -16,3 +16,4 @@ modules:
   - native/linux
   - scene
   - windows-shared
+  - windows-webview

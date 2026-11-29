@@ -243,29 +243,47 @@ What the widget layer does with it:
 
 ### 6.2 Windows: WebView2
 
+The module `windows-webview` (`org.thisisthepy.compose.window:windows-webview`,
+`WindowsWebViewHost(parentHandle)`): `c/win32_webview.cpp`, compiled by MSVC as C++17 without
+exceptions or RTTI like windows-shared's `win32_dcomp.cpp`, with its surface in
+`cinterop/include/win32_webview.h`, and the Kotlin/Native layer over it.
+
 - **Runtime:** the Evergreen WebView2 runtime, present on Windows 11 and on updated Windows 10.
   `availability` reads `GetAvailableCoreWebView2BrowserVersionString`. Where it is missing, the
   widget shows the caller's fallback, and the host can name the bootstrapper.
-- **Loader:** linked statically (`WebView2LoaderStatic.lib` for MSVC). For the Kotlin/Native
-  mingwX64 build, the loader's C interface is reached by `LoadLibrary` of the runtime's
-  `EmbeddedBrowserWebView.dll` path, or the static lib through the MSVC link the fork already
-  uses. The static lib is used (§11, decision 1): no DLL ships beside the application.
-- **Creation:** `CreateCoreWebView2EnvironmentWithOptions` → `CreateCoreWebView2Controller`
-  with the slot's view `HWND` as parent. It is asynchronous: that is why `create` reports in
-  `onReady`.
-- **Hosting:** a child `HWND` in the slot (the slot already makes the view `HWND` a child of its
-  container). This works on both the GDI and the DirectComposition route: a child window has its
-  own redirection. If the §9 placement probe shows the holes failing on the DComp route, the
-  backend moves to visual hosting (`ICoreWebView2CompositionController` into the window's DComp
-  tree) in place of the child window, not beside it.
-- **Resources:** custom schemes through `CustomSchemeRegistration` (environment options 4) and
-  `WebResourceRequested`.
-- **Bridge:** `PostWebMessageAsJson` / `WebMessageReceived`, and
-  `AddScriptToExecuteOnDocumentCreated`.
-- **Focus and keys:** `MoveFocus` / `MoveFocusRequested`, `GotFocus` / `LostFocus`,
-  `AcceleratorKeyPressed`.
+- **Loader:** `WebView2LoaderStatic.lib`, linked by the application's MSVC link (§11, decision
+  1): no `WebView2Loader.dll` ships beside the application. `fetch-webview2-sdk.sh` fetches the
+  pinned SDK (headers and the static loader, checked by SHA-256) for CI and for the packager.
+  The application links `dxc_win32_webview.lib`, `WebView2LoaderStatic.lib`, `user32`, `gdi32`,
+  `ole32`, `oleaut32`, `shlwapi` and `advapi32`.
+- **Creation:** a child window of its own (the host, class `DxcWebViewHost`) in the parent
+  `HWND`, then `CreateCoreWebView2EnvironmentWithOptions` → `CreateCoreWebView2Controller` into
+  the host. It is asynchronous: the host's `HWND` is the handle `onReady` brings, and the
+  controller follows the host's size. A failure, a missing runtime among them, is reported
+  later, never from inside `create`.
+- **Hosting:** the host `HWND` goes into the slot (the slot already makes the view `HWND` a child
+  of its container). This works on both the GDI and the DirectComposition route: a child window
+  has its own redirection. If the §9 placement probe shows the holes failing on the DComp route,
+  the backend moves to visual hosting (`ICoreWebView2CompositionController` into the window's
+  DComp tree) in place of the child window, not beside it.
+- **Resources:** custom schemes through `CustomSchemeRegistration` (environment options 4,
+  secure, with an authority) and `WebResourceRequested`, answered through `GetDeferral`. An
+  answer from another thread is copied and posted to the host window, under a lock that also
+  says whether the view still lives, so an answer after `destroy` is dropped. WebView2 says
+  nothing when a page stops waiting, so the requests still waiting are cancelled when the main
+  frame navigates on and when the view is destroyed.
+- **HTML with a base URL:** WebView2 loads a string only as `about:blank`, so `loadHtml` with a
+  base URL navigates to that URL and answers its document request with the HTML.
+- **Bridge:** the §6.6 script through `AddScriptToExecuteOnDocumentCreated`, posting through
+  `window.chrome.webview.postMessage` to `WebMessageReceived` (top-level document only); host →
+  page through the script's `__receive`. The title is WebView2's own `DocumentTitleChanged`.
+- **Scripts:** `ExecuteScriptWithResult` (`ICoreWebView2_21`), which reports a thrown error,
+  where the runtime has it; `ExecuteScript` before it.
+- **Focus and keys:** `MoveFocus` (`Programmatic`, `Next` to the first element, `Previous` to
+  the last); Tab out through the §6.6 script; `AcceleratorKeyPressed` with the widget that
+  routes shortcuts.
 - **Process crash:** `ProcessFailed`.
-- **Profile:** the user data folder is `profileDirectory`, or a per-application temporary one.
+- **Profile:** the user data folder is `profileDirectory`, or `%TEMP%\dxc-webview-<pid>`.
   WebView2 always needs one.
 - **DPI:** the controller's `RasterizationScale` follows the window's DPI. Bounds are client
   pixels, the slot's units.
@@ -320,9 +338,10 @@ not four. The script is `WebViewBridge.documentStartScript` in `common`; each ba
 the one function that hands a string to the host. It also reports Tab past the page's ends
 (§5) and focuses the page's first or last element for `focus(Next/Previous)`.
 
-The bridge works only for a page of the application's own origin (§8): a custom scheme, or the
-origin of a URL the application loaded (`url`, `baseUrl`, `loadUrl`, `loadHtml`'s base). HTML
-loaded with no base URL is `about:blank` and has no bridge.
+Messages go both ways only for a page of the application's own origin (§8): a custom scheme, or
+the origin of a URL the application loaded (`url`, `baseUrl`, `loadUrl`, `loadHtml`'s base). HTML
+loaded with no base URL is `about:blank` and has no bridge. Tab past the ends and the title are
+taken from any page's main frame, so focus can leave a page that is not the application's.
 
 ## 7. Lifecycle and cost
 
@@ -368,6 +387,13 @@ thread, a cancelled request, a denied navigation, focus and Tab out, destroy) an
 probe `a_web_view_is_placed_and_cut_by_a_hole_like_any_view` in `native/macos`'s
 `NativeViewSlotTest`. Shortcuts reach the window first through `performKeyEquivalent`, which the
 window already handles; their probe comes with the widget that routes them.
+
+Windows: `windows-webview/c/test/win32_webview_probe.c` against the runtime on `windows-2022`
+and `windows-2025` (the runtime found; a missing runtime failing later, not inside `create`; a
+page from a base URL with its title and message; JSON values and a thrown error; the user agent
+suffix; the view placed where its host window is, by screen pixels; a custom scheme answered
+from another thread, once; a cancelled request; a denied navigation; destroy), and
+`WindowsWebViewHostTest` for the Kotlin layer (`.github/workflows/extended-window-windows-webview.yml`).
 
 ## 10. Consumers
 
