@@ -1,0 +1,61 @@
+package org.thisisthepy.compose.window.android.webview
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * `evaluateJavascript` answers a thrown error as "null", so the host wraps every script to bring
+ * the error back as a marked value. The WebView itself runs in the probe app (android-webview-probe).
+ */
+class AndroidScriptsTest {
+    @Test
+    fun a_script_is_wrapped_so_its_completion_value_still_comes_back() {
+        val wrapped = scriptReportingErrors("1+1")
+        assertTrue(wrapped.startsWith("try {\n1+1\n}"), wrapped)
+        assertTrue("catch (e)" in wrapped)
+    }
+
+    @Test
+    fun a_caught_error_is_read_back_and_a_value_is_not_one() {
+        assertEquals("Error: no", caughtError("{\"$ERROR_MARK\":\"Error: no\"}"))
+        assertNull(caughtError("2"))
+        assertNull(caughtError("{\"a\":1}"))
+        assertNull(caughtError(null))
+    }
+
+    @Test
+    fun every_status_has_a_reason_phrase() {
+        assertEquals("OK", reasonPhrase(200))
+        assertEquals("Not Found", reasonPhrase(404))
+        assertEquals("Status 299", reasonPhrase(299))
+    }
+}
+
+/** A custom scheme served from its https host and every URL turned back (SchemeHosts). */
+class SchemeHostsTest {
+    private val hosts = SchemeHosts(setOf("app", "ember-ide"))
+
+    @Test
+    fun a_custom_scheme_url_is_its_https_host_to_the_webview() {
+        assertEquals("https://probe.app.localhost/index.html?q=1#f", hosts.toWebView("app://probe/index.html?q=1#f"))
+        assertEquals("https://probe.app.localhost/", hosts.toWebView("app://probe"))
+        assertEquals("https://app.localhost/x", hosts.toWebView("app:///x"))
+        assertEquals("https://a.b.ember-ide.localhost/", hosts.toWebView("ember-ide://a.b/"))
+        assertEquals("https://example.com/", hosts.toWebView("https://example.com/"))
+        assertEquals("other://x/", hosts.toWebView("other://x/"))
+    }
+
+    @Test
+    fun what_the_webview_reports_is_turned_back() {
+        for (url in listOf("app://probe/index.html?q=1#f", "app://probe/", "app:///x", "ember-ide://a.b/")) {
+            assertEquals(url, hosts.fromWebView(hosts.toWebView(url)), url)
+        }
+        assertEquals("app://probe", hosts.fromWebView("https://probe.app.localhost"), "an origin has no path")
+        assertEquals("https://example.com/", hosts.fromWebView("https://example.com/"))
+        assertEquals("https://x.other.localhost/", hosts.fromWebView("https://x.other.localhost/"))
+        assertEquals("app", hosts.schemeOf("https://probe.app.localhost/slow"))
+        assertNull(hosts.schemeOf("https://example.com/"))
+    }
+}

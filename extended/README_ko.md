@@ -109,7 +109,7 @@ Windows 에서 Skia 는 실행 파일 옆의 `icudtl.dat` 를 찾고, 없으면 
 
 | 모듈 | 아티팩트 | 플랫폼 | 내용 |
 |---|---|---|---|
-| `common` | `org.thisisthepy.compose.window:common` | JVM, `macosArm64`, `iosArm64`, `iosSimulatorArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | `WindowPlatform`, 이벤트와 상태와 정책 타입, 모든 플랫폼 계층이 함께 쓰는 규칙. 툴킷도 Compose 도 없습니다 |
+| `common` | `org.thisisthepy.compose.window:common` | JVM, Android, `macosArm64`, `iosArm64`, `iosSimulatorArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | `WindowPlatform`, 이벤트와 상태와 정책 타입, 모든 플랫폼 계층이 함께 쓰는 규칙. 툴킷도 Compose 도 없습니다 |
 | `scene` | `org.thisisthepy.compose.window:scene` | JVM, `macosArm64`, `linuxX64`, `linuxArm64` | `WindowPlatform` 으로 연 창에 Compose 장면을 올립니다. 프레임 루프, Compose 의 플랫폼 텍스트 입력을 거치는 포인터, 키, IME 텍스트, 캡션(`LocalWindowCaption`, 플랫폼이 창 버튼을 그리지 않을 때 그리는 버튼, 그 버튼과 가장자리로 하는 이동과 크기 조절), 그리고 읽는 프로그램이 들을 때 플랫폼의 접근성 다리로 넘기는 semantics 와 그 프로그램이 요청한 동작의 실행 |
 | `native/macos` | `org.thisisthepy.compose.window:native-macos` | `macosArm64` | Kotlin/Native 창: AppKit, Metal, 네이티브 텍스트 메뉴와 편집 메뉴, 창 크롬 |
 | `apple-webview` | `org.thisisthepy.compose.window:apple-webview` | `macosArm64`, `iosArm64`, `iosSimulatorArm64` | `AppleWebViewHost` (macOS 와 iOS 가 같은 Kotlin): `common` 의 `WebViewHost` 뒤의 시스템 WKWebView. 네이티브 뷰 슬롯에 놓입니다(docs/webview-host.md). 웹 콘텐츠를 보이는 애플리케이션만 WebKit 을 링크하도록 `native/macos` 와 따로 둡니다 |
@@ -119,6 +119,7 @@ Windows 에서 Skia 는 실행 파일 옆의 `icudtl.dat` 를 찾고, 없으면 
 | `graalvm/graalvm-linux` | `org.thisisthepy.compose.window:graalvm-linux` | JVM (native image) | native image 용 X11 창: `x11_window.c` 와 그 Kotlin 쪽, 그리고 `scene`이 그리는 GL 표면 `x11WindowSurface` |
 | `windows-webview` | `org.thisisthepy.compose.window:windows-webview` | `mingwX64` | `WindowsWebViewHost`: `common` 의 `WebViewHost` 뒤의 WebView2. 네이티브 뷰 슬롯에 놓이는 자식 창 안에 있습니다(docs/webview-host.md). C++ (`c/win32_webview.cpp`) 는 애플리케이션의 MSVC 링크가 `WebView2LoaderStatic.lib` 와 함께 링크하며, 그 라이브러리는 `fetch-webview2-sdk.sh` 가 받아 옵니다 |
 | `linux-webview` | `org.thisisthepy.compose.window:linux-webview` | `linuxX64`, `linuxArm64` | `LinuxWebViewHost`: `common` 의 `WebViewHost` 뒤의, GtkPlug 안의 WebKitGTK 4.1. 네이티브 뷰 슬롯에 놓입니다(docs/webview-host.md). GTK, WebKitGTK, libsoup 은 `dlopen` 으로 열어 웹뷰를 만들기 전에는 아무것도 필요 없고, 웹뷰가 있는 동안 창 루프가 GTK 를 돌립니다 |
+| `android-webview` | `org.thisisthepy.compose.window:android-webview` | Android | `AndroidWebViewHost`: `common` 의 `WebViewHost` 뒤의 android.webkit.WebView. 다른 시스템과 같은 `NativeWebViewHost` 아래에 있고, 문서 시작 스크립트, 출처를 아는 메시지, 이름 붙은 프로필에 androidx.webkit 을 씁니다. `viewOf(handle)` 가 놓을 `WebView` 를 줍니다 |
 | `graalvm/graalvm-webview` | `org.thisisthepy.compose.window:graalvm-webview` | JVM (native image) | `GraalWebViewHost`: native image 의 웹뷰 호스트. 각 시스템의 웹뷰 C (`dxc_webview.h`) 를 이름으로 부릅니다. 시스템마다 이미지가 링크하는 것은 모듈의 README 에 있습니다 |
 
 버전은 모두 포크의 한 버전 `1.11.1-ext.6` 입니다. "Extended window publish" 워크플로가 compose-rust 가 쓰는 방식대로 이를
