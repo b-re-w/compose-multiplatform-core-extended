@@ -7,6 +7,12 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **추가.** OS 웹뷰 호스트 (`docs/webview-host.md`, #332). `common` 에 `WebViewHost`, `WebView`,
+  페이지 쪽 다리 스크립트(`window.darkpyonix.postMessage` 와 그 `message` 이벤트)가 있습니다. 새
+  모듈 `native/macos-webview` (`native-macos-webview`) 의 `MacosWebViewHost` 는 시스템 WKWebView
+  입니다. 그 뷰는 `NativeViews.attach` 로 네이티브 뷰 슬롯에 놓입니다. 사용자 스킴은 나중에, 어느
+  스레드에서든 답할 수 있고, 다리는 애플리케이션 자신의 출처에서만 동작합니다.
+
 - **수정.** macOS Kotlin/Native의 전체 크기 콘텐츠 창은 전체 화면에서 도구 막대와 캡션을 숨겨 콘텐츠 위의
   불투명한 띠를 없앱니다. 전체 화면을 종료하거나 AppKit이 전체 화면에 진입하지 못하면 도구 막대가 보이던 상태와
   창 모드의 캡션을 복원합니다. (#323)

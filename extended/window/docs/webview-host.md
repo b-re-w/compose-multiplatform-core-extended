@@ -64,7 +64,8 @@ hands its handle to `NativeViews`.
 compose-rust  WebView node  ─┐            dioxus-compose  <webview> element ─┐
                              │ (widget: props, events)                       │
                              ▼                                               ▼
-fork  extended/window/webview   WebViewHost / WebView   (common API, per-OS backends)
+fork  extended/window/common    WebViewHost / WebView   (the API and the page's bridge script)
+fork  extended/window/native/macos-webview, …            (one backend per OS)
                              │ handle (NSView*, HWND, X window)
                              ▼
 fork  extended/window/common    NativeViews   (place, clip, holes, z-order, focus)  ← exists
@@ -73,9 +74,12 @@ fork  extended/window/common    NativeViews   (place, clip, holes, z-order, focu
       OS: WKWebView · WebView2 · WebKitGTK · android.webkit.WebView
 ```
 
-A new module `extended/window/webview` (`org.thisisthepy.compose.window:webview`) is published
-like the other window modules: Kotlin/Native per OS, and the C/Objective-C that the GraalVM
-windows call, for the same list on both paths.
+The API is in `common`, next to `NativeViews`: it names no platform, and every window module
+already has it. Each backend is a module of its own beside its window, so only an application
+that shows web content links the OS webview: `native/macos-webview`
+(`org.thisisthepy.compose.window:native-macos-webview`, `MacosWebViewHost`) is the first. The
+GraalVM windows reach the same backends through their C/Objective-C, for the same list on both
+paths.
 
 ## 4. API (common)
 
@@ -84,12 +88,13 @@ The shape follows what every one of the four webviews can do, and nothing that o
 ```kotlin
 /** Makes webviews for one window. Nothing is loaded until the first create (§7). */
 interface WebViewHost {
-    /** Whether this OS has a usable webview now (WebView2 runtime present, libwebkit2gtk loadable). */
+    /** Available, or Unavailable(reason): the WebView2 runtime or libwebkit2gtk-4.1 missing. */
     val availability: WebViewAvailability
 
     /**
-     * Starts making a webview for [config]. Creation is asynchronous on Windows (WebView2) and
-     * may be on the others, so the view arrives in [WebViewListener.onReady] (or onFailed).
+     * Starts making a webview for [config]. The view arrives in [WebViewListener.onReady] (or
+     * onFailed), always after create returns: creation is asynchronous on Windows (WebView2),
+     * and every backend reports the same way. The first page loads after onReady.
      */
     fun create(config: WebViewConfig, listener: WebViewListener): WebView
 }
@@ -101,7 +106,6 @@ data class WebViewConfig(
     val schemes: Map<String, WebResourceHandler> = emptyMap(),   // app://, ember://: below
     val documentStartScripts: List<String> = emptyList(),        // injected before page scripts
     val profileDirectory: String? = null,          // cookies, storage; null = ephemeral
-    val transparentBackground: Boolean = false,
     val devTools: Boolean = false,                 // inspector, off in release builds
     val userAgentSuffix: String? = null,
 )
@@ -117,13 +121,13 @@ interface WebView {
     /** Runs [script] in the page's main frame; the result is the JSON of its value. */
     fun evaluateJavaScript(script: String, onResult: (Result<String>) -> Unit)
 
-    /** Host → page: delivered as a `message` event through the page-side shim (§6.6). */
+    /** Host → page: [json] arrives as a `message` event whose data is the parsed value (§6.6). */
     fun postMessage(json: String)
 
     fun setZoom(factor: Double)
 
     /** Focus inside the view, for Tab into it from the scene (§5). */
-    fun focus(direction: FocusDirection = FocusDirection.Programmatic)
+    fun focus(direction: WebFocusDirection = WebFocusDirection.Programmatic)
 
     /** Takes the view down. The caller detaches it from NativeViews first. */
     fun destroy()
@@ -134,11 +138,11 @@ interface WebViewListener {
     fun onFailed(reason: String) {}
     fun onNavigationStarting(url: String, isMainFrame: Boolean, userInitiated: Boolean): NavigationDecision =
         NavigationDecision.Allow
-    fun onNewWindowRequested(url: String): NavigationDecision = NavigationDecision.Deny
+    fun onNewWindowRequested(url: String) {}       // no backend opens a window itself
     fun onLoadFinished(url: String, success: Boolean) {}
     fun onTitleChanged(title: String) {}
     fun onMessage(json: String) {}                 // page → host (§6.3)
-    fun onFocusLeaving(direction: FocusDirection) {}   // Tab past the last element (§5)
+    fun onFocusLeaving(direction: WebFocusDirection) {}   // Tab past the last element (§5)
     fun onProcessGone(reason: String) {}           // web content process crashed or was killed
 }
 
@@ -228,6 +232,11 @@ What the widget layer does with it:
   `WKWebViewConfiguration` before creation.
 - **Bridge:** messages through `WKScriptMessageHandler`. Document-start scripts through
   `WKUserScript`.
+- **Title:** WKWebView's title is reached by key-value observing, which Kotlin/Native cannot
+  override, so the §6.6 script also reports the title on macOS.
+- **Profile:** `WKWebsiteDataStore.dataStoreForIdentifier` (macOS 14+), with a UUID made from
+  `profileDirectory`, so the same directory finds the same store next run. Before macOS 14 every
+  named profile shares the application's default store.
 - **Inspector:** `isInspectable` (macOS 13.3+) when `devTools`.
 - **Process crash:** `webViewWebContentProcessDidTerminate`.
 - **Scale:** the container and its view are in points. The slot already converts window pixels.
@@ -302,12 +311,18 @@ iOS native view. The same code is shared through `appleMain`, so this is cheap i
 Each backend injects one document-start script that defines the same page-side API on all four:
 
 ```js
-window.darkpyonix.postMessage(json)                       // page → host (onMessage)
-window.darkpyonix.addEventListener('message', e => …)     // host → page (postMessage)
+window.darkpyonix.postMessage(value)                      // page → host: onMessage(JSON of value)
+window.darkpyonix.addEventListener('message', e => e.data) // host → page: postMessage(json), parsed
 ```
 
 So a page (Ember's VS Code Web glue, a JCEF page through the thin client's proxy) has one API,
-not four.
+not four. The script is `WebViewBridge.documentStartScript` in `common`; each backend gives it
+the one function that hands a string to the host. It also reports Tab past the page's ends
+(§5) and focuses the page's first or last element for `focus(Next/Previous)`.
+
+The bridge works only for a page of the application's own origin (§8): a custom scheme, or the
+origin of a URL the application loaded (`url`, `baseUrl`, `loadUrl`, `loadHtml`'s base). HTML
+loaded with no base URL is `about:blank` and has no bridge.
 
 ## 7. Lifecycle and cost
 
@@ -347,6 +362,13 @@ with `libwebkit2gtk-4.1` installed), checking:
 - **Unavailable:** runtime missing → `availability` says so and `create` fails cleanly (Windows,
   with the runtime path hidden; Linux without the library).
 
+macOS: `native/macos-webview/test/MacosWebViewTest.kt` (load, JavaScript values as JSON,
+messages both ways, the bridge off for a foreign page, a custom scheme answered from another
+thread, a cancelled request, a denied navigation, focus and Tab out, destroy) and the placement
+probe `a_web_view_is_placed_and_cut_by_a_hole_like_any_view` in `native/macos`'s
+`NativeViewSlotTest`. Shortcuts reach the window first through `performKeyEquivalent`, which the
+window already handles; their probe comes with the widget that routes them.
+
 ## 10. Consumers
 
 - **compose-rust:** a `WebView` widget on its `NativeView` node (FR-81). Its SPEC rows are written
@@ -365,4 +387,5 @@ with `libwebkit2gtk-4.1` installed), checking:
 3. **Windows visual hosting** (composition controller) instead of a child `HWND`: decided by the
    §9 placement probe on the DComp route (§6.2).
 4. **iOS:** include it in the first round (§6.5)?
-5. **Module name and coordinate:** `org.thisisthepy.compose.window:webview`.
+5. **Module names and coordinates:** the API in `common`; one backend module per OS beside its
+   window, `native-macos-webview` first (§3).

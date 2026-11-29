@@ -126,6 +126,7 @@ env:
     org.thisisthepy.compose.window:common
     org.thisisthepy.compose.window:scene
     org.thisisthepy.compose.window:native-macos
+    org.thisisthepy.compose.window:native-macos-webview
     org.thisisthepy.compose.window:native-linux
     org.thisisthepy.compose.window:graalvm-macos
     org.thisisthepy.compose.window:graalvm-linux
@@ -251,7 +252,7 @@ jobs:
           # Windows target in them.
           - os: macos-latest
             name: macos
-            modules: "common scene native/macos graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
+            modules: "common scene native/macos native/macos-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
             compose: "desktop macosArm64 iosArm64 iosSimulatorArm64 tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64 mingwX64"
             all-roots: true
             timeout: 360
