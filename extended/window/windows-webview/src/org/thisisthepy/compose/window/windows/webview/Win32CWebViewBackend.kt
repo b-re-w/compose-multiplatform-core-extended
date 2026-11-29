@@ -20,7 +20,7 @@ import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
-import org.thisisthepy.compose.window.windows.webview.c.dxc_webview
+import cnames.structs.dxc_webview
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_available
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_callbacks
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_config
