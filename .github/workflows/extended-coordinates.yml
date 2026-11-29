@@ -26,6 +26,7 @@ jobs:
             extended/compose
             extended/skiko
             buildSrc/repos.gradle
+            settings.gradle
             gradlew
             gradle/wrapper
             .github/workflows

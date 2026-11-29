@@ -149,7 +149,6 @@ def addMavenRepositories(RepositoryHandler handler) {
 // repository that has the module is never asked (fork-train-18: androidx.annotation:annotation-js,
 // com.gradle:develocity-gradle-plugin, androidx.build.gradle.gcpbuildcache:gcpbuildcache; fork-train-23:
 // com.google.testing.platform:core-proto, Google's Maven only).
-// settings.gradle's pluginManagement keeps the same list.
 ext.repos.notOnMavenCentral = { content ->
     content.excludeGroupByRegex("androidx(\\..*)?")
     content.excludeGroupByRegex("com\\.android(\\..*)?")

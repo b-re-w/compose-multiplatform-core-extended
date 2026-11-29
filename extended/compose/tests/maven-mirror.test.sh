@@ -75,19 +75,25 @@ central_at="$(index_of "$central" "$two_list")"
 $two_list"
 
 # What only Google's Maven has is never asked of Central or a mirror: either can answer 429 and
-# end the lookup before Google is asked. settings.gradle's plugin lookup keeps the same list.
-excludes() { # <file>: the exclude lines of its notOnMavenCentral list, normalised
-    awk '/notOnMavenCentral = |What Central does not have/ { on = 1 } on && /exclude/ { sub(/^ *(content\.)?/, ""); print } on && /^ *}/ { on = 0 }' "$1"
-}
-repos_excludes="$(excludes "$root/buildSrc/repos.gradle")"
-settings_excludes="$(excludes "$root/settings.gradle")"
-[[ -n "$repos_excludes" && "$repos_excludes" == "$settings_excludes" ]] || fail "settings.gradle and repos.gradle keep different lists of what Central does not have:
-$repos_excludes
---
-$settings_excludes"
-# fork-train-23: com.google.testing.platform:core-proto is on Google's Maven only.
-grep -qF 'excludeGroup("com.google.testing.platform")' <<< "$repos_excludes" ||
+# end the lookup before Google is asked (fork-train-23: core-proto).
+grep -qF 'excludeGroup("com.google.testing.platform")' "$root/buildSrc/repos.gradle" ||
     fail "com.google.testing.platform is asked of Central"
+# The plugin lookup takes the same repositories, the mirror among them, and has no list of its
+# own: one that names Central goes there directly (fork-train-23b: kotlin-serialization, 429).
+plugin_management() { # settings.gradle's pluginManagement block
+    awk '/^pluginManagement \{/ { on = 1 } on { print } on && /^}/ { exit }' "$root/settings.gradle"
+}
+if [[ ! -f "$root/settings.gradle" ]]; then
+    fail "no settings.gradle at $root: the checkout leaves it out"
+else
+    block="$(plugin_management)"
+    grep -qF 'repos.addMavenRepositories(repositories)' <<< "$block" ||
+        fail "pluginManagement does not take repos.addMavenRepositories:
+$block"
+    grep -qE 'mavenCentral|google\(\)|gradlePluginPortal|maven \{|url *=' <<< "$block" &&
+        fail "pluginManagement names repositories of its own:
+$block"
+fi
 
 if [[ $failures -gt 0 ]]; then
     echo "$failures failed" >&2
