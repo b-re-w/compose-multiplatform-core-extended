@@ -18,6 +18,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   slot. Its C++ is linked with `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`), so no
   loader DLL ships beside the application. Tab out of a page and its title are now taken from
   any page; messages still only from the application's own.
+- **New.** The webview host on the native image: `graalvm/graalvm-webview`
+  (`org.thisisthepy.compose.window:graalvm-webview`), `GraalWebViewHost`, calls every system's
+  webview C by name. The three systems now share one C contract, `dxc_webview.h` (with a view tag
+  in every callback, and `pump`/`poll_fds` everywhere), and WKWebView is Objective-C
+  (`apple_webview.m`) under common's `NativeWebViewHost` on Kotlin/Native too.
 - **New.** iOS in the webview host: `apple-webview` (was `native/macos-webview`, not yet
   released) builds the same `AppleWebViewHost` (was `MacosWebViewHost`) for `iosArm64` and
   `iosSimulatorArm64`; `common` builds for both too.

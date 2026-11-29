@@ -102,6 +102,30 @@ typedef struct dxc_webview_config {
     const char *user_agent_suffix;
 } dxc_webview_config;
 
+// The layouts the native image reads and writes by offset (graalvm-webview's WebViewLayout),
+// checked by every compiler that builds a backend: 64-bit pointers on every system.
+#ifdef __cplusplus
+#define DXC_WEBVIEW_LAYOUT(test, what) static_assert(test, what)
+#else
+#define DXC_WEBVIEW_LAYOUT(test, what) _Static_assert(test, what)
+#endif
+DXC_WEBVIEW_LAYOUT(sizeof(void *) == 8, "64-bit pointers");
+DXC_WEBVIEW_LAYOUT(offsetof(dxc_webview_event, id) == 8 && offsetof(dxc_webview_event, handle) == 16 &&
+                       offsetof(dxc_webview_event, tag) == 24 && offsetof(dxc_webview_event, url) == 32 &&
+                       offsetof(dxc_webview_event, text) == 40 && offsetof(dxc_webview_event, method) == 48 &&
+                       offsetof(dxc_webview_event, headers) == 56 && offsetof(dxc_webview_event, body) == 64 &&
+                       offsetof(dxc_webview_event, body_length) == 72 && sizeof(dxc_webview_event) == 80,
+                   "dxc_webview_event as WebViewLayout reads it");
+DXC_WEBVIEW_LAYOUT(offsetof(dxc_webview_callbacks, tag) == 8 && offsetof(dxc_webview_callbacks, event) == 16 &&
+                       offsetof(dxc_webview_callbacks, navigation_starting) == 24 &&
+                       sizeof(dxc_webview_callbacks) == 32,
+                   "dxc_webview_callbacks as WebViewLayout writes it");
+DXC_WEBVIEW_LAYOUT(offsetof(dxc_webview_config, schemes) == 8 && offsetof(dxc_webview_config, scheme_count) == 16 &&
+                       offsetof(dxc_webview_config, scripts) == 24 && offsetof(dxc_webview_config, script_count) == 32 &&
+                       offsetof(dxc_webview_config, dev_tools) == 36 &&
+                       offsetof(dxc_webview_config, user_agent_suffix) == 40 && sizeof(dxc_webview_config) == 48,
+                   "dxc_webview_config as WebViewLayout writes it");
+
 // Whether this system has a usable webview: 1 with its version in `text`, or 0 with why not.
 // `text` takes at most `capacity` bytes, ending in a zero.
 int32_t dxc_webview_available(char *text, int32_t capacity);

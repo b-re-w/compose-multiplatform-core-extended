@@ -132,6 +132,7 @@ env:
     org.thisisthepy.compose.window:graalvm-macos
     org.thisisthepy.compose.window:graalvm-linux
     org.thisisthepy.compose.window:graalvm-windows
+    org.thisisthepy.compose.window:graalvm-webview
     org.thisisthepy.compose.skiko:skiko-awt
     org.thisisthepy.compose.designsystem:designsystem
     org.thisisthepy.compose.designsystem:designsystem-liquid-glass
@@ -253,7 +254,7 @@ jobs:
           # Windows target in them.
           - os: macos-latest
             name: macos
-            modules: "common scene native/macos apple-webview linux-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
+            modules: "common scene native/macos apple-webview linux-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview"
             compose: "desktop macosArm64 iosArm64 iosSimulatorArm64 tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64 mingwX64"
             all-roots: true
             timeout: 360

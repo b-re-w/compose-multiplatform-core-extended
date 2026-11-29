@@ -17,6 +17,11 @@
   `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`) 와 링크되어 애플리케이션 옆에 로더 DLL 을
   두지 않습니다. 페이지에서 Tab 으로 나가는 것과 제목은 이제 어느 페이지에서든 받고, 메시지는
   여전히 애플리케이션 자신의 페이지에서만 받습니다.
+- **추가.** native image 의 웹뷰 호스트: `graalvm/graalvm-webview`
+  (`org.thisisthepy.compose.window:graalvm-webview`) 의 `GraalWebViewHost` 가 각 시스템의 웹뷰 C 를
+  이름으로 부릅니다. 세 시스템은 이제 하나의 C 계약 `dxc_webview.h` 를 함께 쓰고(모든 콜백에 뷰 태그,
+  모든 시스템에 `pump`/`poll_fds`), WKWebView 는 Kotlin/Native 에서도 공통 `NativeWebViewHost` 아래의
+  Objective-C (`apple_webview.m`) 입니다.
 - **추가.** 웹뷰 호스트의 iOS: `apple-webview` (전의 `native/macos-webview`, 아직 출시 전) 가 같은
   `AppleWebViewHost` (전의 `MacosWebViewHost`) 를 `iosArm64` 와 `iosSimulatorArm64` 로도 빌드합니다.
   `common` 도 두 타깃으로 빌드됩니다.

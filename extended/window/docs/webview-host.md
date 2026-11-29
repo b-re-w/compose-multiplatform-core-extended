@@ -436,6 +436,12 @@ cancelled request; a denied navigation; destroy), `LinuxWebViewHostTest`, and co
 `NativeWebViewHostTest` for the layer both systems share
 (`.github/workflows/extended-window-linux-webview.yml`).
 
+Native image: `graalvm/graalvm-webview` (`GraalWebViewHost`) calls the same C by name. Its
+workflow compares the struct offsets it uses with `dxc_webview.h`'s static assertions (which
+every backend's compiler checks), checks that every function it calls is in the contract, and
+tests its event reading; each backend's workflow checks that its object defines every function
+of the contract, which an image links. The image itself is built by the renderer.
+
 ## 10. Consumers
 
 - **compose-rust:** a `WebView` widget on its `NativeView` node (FR-81). Its SPEC rows are written

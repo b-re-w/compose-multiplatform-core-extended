@@ -48,6 +48,14 @@ jobs:
             linux-webview/test/c/x11_webview_probe.c linux-webview/cinterop/include/x11_webview.c \
             -lX11 -ldl -lpthread
 
+      - name: The object defines every function of the contract, which the native image links
+        run: |
+          set -euo pipefail
+          cc -c -O1 -fPIC -Ilinux-webview/cinterop/include -o build/x11_webview.o linux-webview/cinterop/include/x11_webview.c
+          for name in $(grep -hoE 'dxc_webview_[a-z_]+\(' linux-webview/cinterop/include/dxc_webview.h | tr -d '(' | sort -u); do
+            nm build/x11_webview.o | grep -q " T $name\$" || { echo "x11_webview.c defines no $name" >&2; exit 1; }
+          done
+
       - name: The probe, against WebKitGTK
         run: xvfb-run -a -s "-screen 0 1024x768x24" build/x11_webview_probe
 

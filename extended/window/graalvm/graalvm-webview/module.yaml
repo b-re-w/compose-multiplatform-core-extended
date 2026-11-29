@@ -1,0 +1,32 @@
+# The OS webview host for the native image: common's NativeWebViewHost over the webview C every
+# system's module carries (dxc_webview.h), called by name. One module for every desktop, as the
+# functions have the same names on all three; which one an image links is the C the application
+# is built with (windows-webview's win32_webview.cpp, apple-webview's apple_webview.m,
+# linux-webview's x11_webview.c; see README.md).
+product: jvm/lib
+
+dependencies:
+  - ../../common
+  # Annotations and C interop types for @CFunction and @CEntryPoint. The native-image
+  # builder supplies them at image build time, so they are not bundled.
+  - org.graalvm.sdk:nativeimage:25.0.1: compile-only
+
+test-dependencies:
+  - $kotlin.test
+
+settings:
+  jvm:
+    jdk:
+      version: 21
+    # Class files for Java 11 (major 55), as the fork's other modules.
+    release: 11
+  publishing:
+    enabled: true
+    group: org.thisisthepy.compose.window
+    artifactId: graalvm-webview
+    version: 1.11.1-ext.6
+
+repositories:
+  - id: mavenLocal
+    url: mavenLocal
+    publish: true
