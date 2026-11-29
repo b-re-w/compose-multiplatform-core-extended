@@ -30,12 +30,11 @@ jobs:
         with:
           sparse-checkout: extended/window
 
-      - name: The Linux and Windows hosts declare the same functions and events
+      - name: Every system's copy of the webview C contract is the same file
         run: |
           set -euo pipefail
-          declarations() { grep -hoE '(dxc_webview_[a-z_]+\(|DXC_WEBVIEW_[A-Z_]+ = [0-9]+)' "$1" | grep -v -E 'dxc_webview_(pump|poll_fds)\(' | sort -u; }
-          diff <(declarations windows-webview/cinterop/include/win32_webview.h) \
-               <(declarations linux-webview/cinterop/include/x11_webview.h)
+          cmp windows-webview/cinterop/include/dxc_webview.h linux-webview/cinterop/include/dxc_webview.h
+          cmp windows-webview/cinterop/include/dxc_webview.h apple-webview/cinterop/include/dxc_webview.h
 
       - name: Install WebKitGTK 4.1, GTK 3, Xlib and a virtual X server
         run: |

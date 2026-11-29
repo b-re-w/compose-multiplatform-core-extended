@@ -1,5 +1,5 @@
 // The OS webview host on Linux: WebKitGTK 4.1 in a GtkPlug (extended/window/docs/webview-host.md
-// §6.3). The surface is x11_webview.h.
+// §6.3). The surface is dxc_webview.h.
 //
 // One file for both paths: the Kotlin/Native klib compiles it through cinterop
 // (../x11webview.def), the native image's build compiles it with cc beside x11_window.c.
@@ -11,7 +11,7 @@
 // three fields are GLib's stable ABI.
 
 #define _GNU_SOURCE
-#include "x11_webview.h"
+#include "dxc_webview.h"
 
 #include <dlfcn.h>
 #include <poll.h>
@@ -363,6 +363,7 @@ static int64_t next_request_id(void) {
 
 static void emit(dxc_webview *view, dxc_webview_event *event) {
     if (view->dead || view->callbacks.event == NULL) return;
+    event->tag = view->callbacks.tag;
     view->callbacks.event(view->callbacks.user, event);
 }
 
@@ -572,7 +573,7 @@ static gboolean on_decide_policy(void *webview, void *decision, int type, void *
     }
     int user = gk.webkit_navigation_action_is_user_gesture(action) ? 1 : 0;
     int allow = view->dead || view->callbacks.navigation_starting == NULL ||
-                view->callbacks.navigation_starting(view->callbacks.user, url != NULL ? url : "", 1, user);
+                view->callbacks.navigation_starting(view->callbacks.user, view->callbacks.tag, url != NULL ? url : "", 1, user);
     if (allow) gk.webkit_policy_decision_use(decision);
     else gk.webkit_policy_decision_ignore(decision);
     return 1;

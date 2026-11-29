@@ -48,10 +48,10 @@ jobs:
           set -euo pipefail
           exported="$(grep -hoE '^(int32_t|int64_t|void|dxc_webview \*)[ *]*dxc_webview_[a-z_]+\(' c/win32_webview.cpp |
             sed -E 's/^.*(dxc_webview_[a-z_]+)\($/\1/' | sort -u)"
-          declared="$(grep -hoE 'dxc_webview_[a-z_]+\(' cinterop/include/win32_webview.h | tr -d '(' | sort -u)"
+          declared="$(grep -hoE 'dxc_webview_[a-z_]+\(' cinterop/include/dxc_webview.h | tr -d '(' | sort -u)"
           if [[ "$exported" != "$declared" ]]; then
             diff <(echo "$exported") <(echo "$declared") || true
-            echo "c/win32_webview.cpp and cinterop/include/win32_webview.h disagree" >&2
+            echo "c/win32_webview.cpp and cinterop/include/dxc_webview.h disagree" >&2
             exit 1
           fi
           echo "$(echo "$exported" | wc -l) functions"
@@ -76,7 +76,7 @@ jobs:
           name: windows-webview-msvc-${{ matrix.os }}
           path: |
             extended/window/windows-webview/out/dxc_win32_webview.lib
-            extended/window/windows-webview/cinterop/include/win32_webview.h
+            extended/window/windows-webview/cinterop/include/dxc_webview.h
 
   kotlin:
     name: windows-webview Kotlin/Native (mingwX64 klib build and test)

@@ -79,12 +79,18 @@ already has it. Each backend is a module of its own beside its window, so only a
 that shows web content links the OS webview: `apple-webview` (`AppleWebViewHost`, macOS and iOS),
 `windows-webview` (`WindowsWebViewHost`) and `linux-webview` (`LinuxWebViewHost`).
 
-Windows and Linux speak one C contract (`dxc_webview_*`: `win32_webview.h`, `x11_webview.h`,
-compared by the Linux workflow). Above it, common's `NativeWebViewHost` turns the C's events
-into `WebViewListener` calls and keeps the bridge script, the origins and the custom-scheme
-requests, once for both; each module adds only its cinterop adapter and how its bridge script
-posts. The GraalVM windows reach the same backends through the same C, for the same list on
-both paths.
+Every system speaks one C contract, `dxc_webview.h`, a byte-identical copy in each module's
+`cinterop/include` (the Linux workflow compares them): `win32_webview.cpp` (WebView2),
+`apple_webview.m` (WKWebView, macOS and iOS) and `x11_webview.c` (WebKitGTK). Above it,
+common's `NativeWebViewHost` turns the C's events into `WebViewListener` calls and keeps the
+bridge script, the origins and the custom-scheme requests, once for every system; each module
+adds only its cinterop adapter and how its bridge script posts. The native image calls the same
+functions by name (`graalvm/graalvm-webview`), so both paths run one implementation per system.
+
+A caller of the C names itself twice in its callbacks: `user`, which the Kotlin/Native adapters
+make the view's sink and the native image its isolate thread, and `tag`, which every event and
+the navigation question carry back, so the native image can tell its views apart. `pump` and
+`poll_fds` exist on every system and do something only on Linux.
 
 ## 4. API (common)
 
@@ -231,14 +237,13 @@ What the widget layer does with it:
 ### 6.1 macOS: WKWebView
 
 - **View:** system WebKit, nothing to ship. A `WKWebView` is added to the slot's container view.
-- **Calls:** Kotlin/Native through `platform.WebKit`; the GraalVM window through
-  `appkit_window.m`.
+- **Calls:** `apple-webview/cinterop/include/apple_webview.m`, compiled with ARC into the klib
+  through cinterop and by clang for the native image; the same file serves iOS (§6.5).
 - **Resources:** custom schemes through `WKURLSchemeHandler`, registered in the
   `WKWebViewConfiguration` before creation.
 - **Bridge:** messages through `WKScriptMessageHandler`. Document-start scripts through
   `WKUserScript`.
-- **Title:** WKWebView's title is reached by key-value observing, which Kotlin/Native cannot
-  override, so the §6.6 script also reports the title on macOS.
+- **Title:** key-value observing of `title`.
 - **Profile:** `WKWebsiteDataStore.dataStoreForIdentifier` (macOS 14+), with a UUID made from
   `profileDirectory`, so the same directory finds the same store next run. Before macOS 14 every
   named profile shares the application's default store.
@@ -251,7 +256,7 @@ What the widget layer does with it:
 The module `windows-webview` (`org.thisisthepy.compose.window:windows-webview`,
 `WindowsWebViewHost(parentHandle)`): `c/win32_webview.cpp`, compiled by MSVC as C++17 without
 exceptions or RTTI like windows-shared's `win32_dcomp.cpp`, with its surface in
-`cinterop/include/win32_webview.h`, and the Kotlin/Native layer over it.
+`cinterop/include/dxc_webview.h`, and the Kotlin/Native adapter over it.
 
 - **Runtime:** the Evergreen WebView2 runtime, present on Windows 11 and on updated Windows 10.
   `availability` reads `GetAvailableCoreWebView2BrowserVersionString`. Where it is missing, the
@@ -342,10 +347,10 @@ through cinterop and by `cc` for the native image.
 ### 6.5 iOS: WKWebView
 
 `WKWebView`, the same code as macOS (§11, decision 4): `apple-webview` is one module for
-`macosArm64`, `iosArm64` and `iosSimulatorArm64`, `AppleWebViewHost` on both. What differs is in
-`src@macos` and `src@ios`: how the view takes the keyboard (its window's first responder, the
-first responder), and the first system versions of `isInspectable` (macOS 13.3, iOS 16.4) and
-of a data store per profile (macOS 14, iOS 17). The handle is the `WKWebView`, a `UIView`,
+`macosArm64`, `iosArm64` and `iosSimulatorArm64`, `AppleWebViewHost` on both, over the one
+`apple_webview.m`. What differs is under `TARGET_OS_OSX` and `@available`: how the view takes the
+keyboard (its window's first responder, the first responder), and the first system versions of
+`isInspectable` (macOS 13.3, iOS 16.4) and of a data store per profile (macOS 14, iOS 17). The handle is the `WKWebView`, a `UIView`,
 placed by compose-rust's iOS native view.
 
 Probe: `apple-webview/test@ios/AppleWebViewIosTest.kt` on the simulator's WebKit (the handle is

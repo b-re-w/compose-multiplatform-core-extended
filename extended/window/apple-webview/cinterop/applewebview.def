@@ -1,0 +1,18 @@
+# Kotlin/Native (macosArm64, iosArm64, iosSimulatorArm64) cinterop over the WKWebView webview
+# host.
+#
+# The Objective-C is ours (include/apple_webview.m) and is compiled into the klib from the
+# section below, with ARC; the native image's build compiles the same file for macOS.
+language = Objective-C
+package = org.thisisthepy.compose.window.apple.webview.c
+
+headers = dxc_webview.h
+headerFilter = dxc_webview.h
+compilerOpts = -fobjc-arc
+linkerOpts = -framework WebKit -framework CoreGraphics
+linkerOpts.macos_arm64 = -framework AppKit
+linkerOpts.ios_arm64 = -framework UIKit
+linkerOpts.ios_simulator_arm64 = -framework UIKit
+
+---
+#include "apple_webview.m"

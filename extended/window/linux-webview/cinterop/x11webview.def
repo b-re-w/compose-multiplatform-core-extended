@@ -5,8 +5,8 @@
 # the first webview is made. The native image compiles the same file with cc.
 package = org.thisisthepy.compose.window.linux.webview.c
 
-headers = x11_webview.h
-headerFilter = x11_webview.h
+headers = dxc_webview.h
+headerFilter = dxc_webview.h
 linkerOpts = -ldl -lpthread
 
 ---

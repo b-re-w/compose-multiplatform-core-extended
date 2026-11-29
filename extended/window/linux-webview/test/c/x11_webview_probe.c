@@ -19,7 +19,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "x11_webview.h"
+#include "dxc_webview.h"
 
 static int failures = 0;
 
@@ -52,6 +52,11 @@ static void note(const char *line) {
 static void on_event(void *user, const dxc_webview_event *e) {
     (void)user;
     char line[512];
+    // Every event carries the view's tag, the one it was made with.
+    if (e->tag != 7) {
+        printf("webview probe: FAIL: event %d has tag %lld\n", e->kind, (long long)e->tag);
+        failures++;
+    }
     switch (e->kind) {
         case DXC_WEBVIEW_READY: ready = 1; host = e->handle; note("ready"); break;
         case DXC_WEBVIEW_FAILED: failed = 1; note("failed"); break;
@@ -80,8 +85,9 @@ static void on_event(void *user, const dxc_webview_event *e) {
     }
 }
 
-static int32_t on_navigation(void *user, const char *url, int32_t main_frame, int32_t user_initiated) {
+static int32_t on_navigation(void *user, int64_t tag, const char *url, int32_t main_frame, int32_t user_initiated) {
     (void)user;
+    (void)tag;
     (void)user_initiated;
     size_t n = strlen(url), d = strlen(deny_suffix);
     if (main_frame && d > 0 && n >= d && strcmp(url + n - d, deny_suffix) == 0) return 0;
@@ -179,7 +185,7 @@ int main(void) {
     config.schemes = schemes;
     config.scheme_count = 1;
     config.user_agent_suffix = "DxcProbe/1";
-    dxc_webview_callbacks callbacks = {NULL, on_event, on_navigation};
+    dxc_webview_callbacks callbacks = {NULL, 7, on_event, on_navigation};
     current = dxc_webview_create((int64_t)parent, &config, &callbacks);
     CHECK(current != NULL, "no view");
     CHECK(!ready, "ready inside create");
