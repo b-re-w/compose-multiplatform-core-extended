@@ -53,6 +53,7 @@ common_modules=(
     compose:animation:animation-core
     compose:foundation:foundation
     compose:foundation:foundation-layout
+    compose:material:material-icons-core
     compose:material:material-ripple
     compose:material3:material3
     compose:ui:ui

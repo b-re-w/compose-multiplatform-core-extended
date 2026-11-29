@@ -121,6 +121,7 @@ env:
     org.thisisthepy.compose.foundation:foundation
     org.thisisthepy.compose.material3:material3
     org.thisisthepy.compose.material:material
+    org.thisisthepy.compose.material:material-icons-core
     org.thisisthepy.compose.desktop:desktop
     org.thisisthepy.compose.ui:ui-test-junit4
     org.thisisthepy.compose.window:common

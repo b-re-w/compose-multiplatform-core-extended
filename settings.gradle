@@ -475,6 +475,7 @@ includeProject(":compose:material3:material3-window-size-class:material3-window-
 includeProject(":compose:material:material")
 includeProject(":compose:material:material-lint")
 includeProject(":compose:material:material-navigation")
+includeProject(":compose:material:material-icons-core")
 includeProject(":compose:material:material-ripple")
 // on an empty project it causes an error during sync in IDEA
 //  Corrupt serialized resolution result. Cannot find selected module (287) for releaseVariantReleaseRuntimePublication -> androidx.lifecycle:lifecycle-common-java8:2.5.1
