@@ -54,6 +54,13 @@ central_at="$(index_of "$central" "$one_list")"
 $one_list"
 [[ $mirror_at -gt 0 && $mirror_at -lt $central_at ]] || fail "the mirror is not before Maven Central:
 $one_list"
+# org.spdx's Gradle plugin comes from the Plugin Portal, with or without a mirror, and the
+# Portal is no mirror: it is added once for that module, not for the whole list.
+portal="https://plugins.gradle.org/m2"
+for list in "$unset_list" "$one_list"; do
+    [[ "$(grep -c "^$portal" <<< "$list")" -ge 1 ]] || fail "the Plugin Portal is not asked for org.spdx:
+$list"
+done
 # skiko from the local repository stays first: a mirror's skiko root names no mingwX64.
 [[ "$(head -1 <<< "$one_list")" == "$(head -1 <<< "$unset_list")" ]] || fail "the mirror is put before the local skiko:
 $one_list"
