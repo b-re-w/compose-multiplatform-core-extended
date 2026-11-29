@@ -1,4 +1,4 @@
-package org.thisisthepy.compose.window.macos.webview
+package org.thisisthepy.compose.window.apple.webview
 
 import org.thisisthepy.compose.window.NavigationDecision
 import org.thisisthepy.compose.window.WebFocusDirection
@@ -38,7 +38,7 @@ import kotlin.time.TimeSource
  * probes of extended/window/docs/webview-host.md that need no screen capture (load, JavaScript,
  * messages both ways, a custom scheme answered later, navigation, focus, destroy).
  */
-class MacosWebViewTest {
+class AppleWebViewMacosTest {
     private val window = NSWindow(
         contentRect = NSMakeRect(100.0, 100.0, 400.0, 300.0),
         styleMask = NSWindowStyleMaskTitled,
@@ -105,7 +105,7 @@ class MacosWebViewTest {
 
     /** Makes a webview, puts it in the window and waits for its first page. */
     private fun open(config: WebViewConfig, heard: Heard = Heard()): Pair<WebView, Heard> {
-        val view = MacosWebViewHost().create(config, heard)
+        val view = AppleWebViewHost().create(config, heard)
         views += view
         assertEquals(0L, view.handle, "no handle before onReady")
         assertTrue(heard.events.isEmpty(), "nothing is reported before create returns")
@@ -130,7 +130,7 @@ class MacosWebViewTest {
 
     @Test
     fun theWebViewIsAlwaysAvailable() {
-        assertEquals(WebViewAvailability.Available, MacosWebViewHost().availability)
+        assertEquals(WebViewAvailability.Available, AppleWebViewHost().availability)
     }
 
     @Test

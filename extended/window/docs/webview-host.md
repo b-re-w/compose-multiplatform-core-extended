@@ -65,7 +65,7 @@ compose-rust  WebView node  ─┐            dioxus-compose  <webview> element 
                              │ (widget: props, events)                       │
                              ▼                                               ▼
 fork  extended/window/common    WebViewHost / WebView   (the API and the page's bridge script)
-fork  extended/window/native/macos-webview, …            (one backend per OS)
+fork  extended/window/apple-webview, windows-webview, linux-webview   (one backend per OS)
                              │ handle (NSView*, HWND, X window)
                              ▼
 fork  extended/window/common    NativeViews   (place, clip, holes, z-order, focus)  ← exists
@@ -76,7 +76,7 @@ fork  extended/window/common    NativeViews   (place, clip, holes, z-order, focu
 
 The API is in `common`, next to `NativeViews`: it names no platform, and every window module
 already has it. Each backend is a module of its own beside its window, so only an application
-that shows web content links the OS webview: `native/macos-webview` (`MacosWebViewHost`),
+that shows web content links the OS webview: `apple-webview` (`AppleWebViewHost`, macOS and iOS),
 `windows-webview` (`WindowsWebViewHost`) and `linux-webview` (`LinuxWebViewHost`).
 
 Windows and Linux speak one C contract (`dxc_webview_*`: `win32_webview.h`, `x11_webview.h`,
@@ -341,8 +341,16 @@ through cinterop and by `cc` for the native image.
 
 ### 6.5 iOS: WKWebView
 
-`WKWebView`, the macOS backend's code with `UIView` in place of `NSView`, placed by compose-rust's
-iOS native view. The code is shared with macOS (§11, decision 4).
+`WKWebView`, the same code as macOS (§11, decision 4): `apple-webview` is one module for
+`macosArm64`, `iosArm64` and `iosSimulatorArm64`, `AppleWebViewHost` on both. What differs is in
+`src@macos` and `src@ios`: how the view takes the keyboard (its window's first responder, the
+first responder), and the first system versions of `isInspectable` (macOS 13.3, iOS 16.4) and
+of a data store per profile (macOS 14, iOS 17). The handle is the `WKWebView`, a `UIView`,
+placed by compose-rust's iOS native view.
+
+Probe: `apple-webview/test@ios/AppleWebViewIosTest.kt` on the simulator's WebKit (the handle is
+a `UIView`; a page loads; JSON values; messages both ways; a custom scheme answered from another
+thread), in `extended-window-macos.yml`.
 
 ### 6.6 The bridge shim
 
@@ -401,7 +409,7 @@ with `libwebkit2gtk-4.1` installed), checking:
 - **Unavailable:** runtime missing → `availability` says so and `create` fails cleanly (Windows,
   with the runtime path hidden; Linux without the library).
 
-macOS: `native/macos-webview/test/MacosWebViewTest.kt` (load, JavaScript values as JSON,
+macOS: `apple-webview/test@macos/AppleWebViewMacosTest.kt` (load, JavaScript values as JSON,
 messages both ways, the bridge off for a foreign page, a custom scheme answered from another
 thread, a cancelled request, a denied navigation, focus and Tab out, destroy) and the placement
 probe `a_web_view_is_placed_and_cut_by_a_hole_like_any_view` in `native/macos`'s
@@ -444,4 +452,4 @@ Decided by the leader on 2026-11-29 (technical calls, after the owner's review d
 3. **Windows visual hosting:** decided by the §9 placement probe on the DComp route (§6.2).
 4. **iOS:** in this round. The WKWebView code is shared with macOS (§6.5).
 5. **Module names and coordinates:** the API in `common`; one backend module per OS beside its
-   window, `native-macos-webview` first (§3).
+   window: `apple-webview` (macOS and iOS), `windows-webview`, `linux-webview` (§3).

@@ -9,14 +9,17 @@
 
 - **추가.** OS 웹뷰 호스트 (`docs/webview-host.md`, #332). `common` 에 `WebViewHost`, `WebView`,
   페이지 쪽 다리 스크립트(`window.darkpyonix.postMessage` 와 그 `message` 이벤트)가 있습니다. 새
-  모듈 `native/macos-webview` (`native-macos-webview`) 의 `MacosWebViewHost` 는 시스템 WKWebView
-  입니다. 그 뷰는 `NativeViews.attach` 로 네이티브 뷰 슬롯에 놓입니다. 사용자 스킴은 나중에, 어느
+  모듈 `apple-webview` 의 `AppleWebViewHost` 는 시스템 WKWebView 이며, macOS 와 iOS 가 같은
+  Kotlin 을 씁니다. 그 뷰는 `NativeViews.attach` 로 네이티브 뷰 슬롯에 놓입니다. 사용자 스킴은 나중에, 어느
   스레드에서든 답할 수 있고, 다리는 애플리케이션 자신의 출처에서만 동작합니다.
 - **추가.** `windows-webview` (`org.thisisthepy.compose.window:windows-webview`): Windows 의 웹뷰
   호스트 `WindowsWebViewHost`. 네이티브 뷰 슬롯에 놓이는 자식 창 안의 WebView2 입니다. C++ 는
   `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`) 와 링크되어 애플리케이션 옆에 로더 DLL 을
   두지 않습니다. 페이지에서 Tab 으로 나가는 것과 제목은 이제 어느 페이지에서든 받고, 메시지는
   여전히 애플리케이션 자신의 페이지에서만 받습니다.
+- **추가.** 웹뷰 호스트의 iOS: `apple-webview` (전의 `native/macos-webview`, 아직 출시 전) 가 같은
+  `AppleWebViewHost` (전의 `MacosWebViewHost`) 를 `iosArm64` 와 `iosSimulatorArm64` 로도 빌드합니다.
+  `common` 도 두 타깃으로 빌드됩니다.
 - **추가.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): Linux 의 웹뷰 호스트
   `LinuxWebViewHost`. 네이티브 뷰 슬롯에 놓이는 GtkPlug 안의 WebKitGTK 4.1 입니다. GTK, WebKitGTK,
   libsoup 은 `dlopen` 으로 열고, 뷰가 있는 동안 창 루프가 `pollDescriptors()` 를 기다리고 `pump()` 를
