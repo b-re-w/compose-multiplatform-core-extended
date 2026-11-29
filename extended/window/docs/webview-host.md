@@ -249,8 +249,7 @@ What the widget layer does with it:
 - **Loader:** linked statically (`WebView2LoaderStatic.lib` for MSVC). For the Kotlin/Native
   mingwX64 build, the loader's C interface is reached by `LoadLibrary` of the runtime's
   `EmbeddedBrowserWebView.dll` path, or the static lib through the MSVC link the fork already
-  uses (`kotlin-native-desktop`). The choice is open question 1 (§11) and is settled before the
-  Windows backend is written.
+  uses. The static lib is used (§11, decision 1): no DLL ships beside the application.
 - **Creation:** `CreateCoreWebView2EnvironmentWithOptions` → `CreateCoreWebView2Controller`
   with the slot's view `HWND` as parent. It is asynchronous: that is why `create` reports in
   `onReady`.
@@ -288,8 +287,9 @@ The window modules' Linux window is an X11 window, and the slots take X window i
 - **Bridge:** messages through `webkit_user_content_manager_register_script_message_handler`.
 - **Focus:** the XEmbed messages (`XEMBED_FOCUS_IN`, `XEMBED_FOCUS_NEXT/PREV`), which the slot
   code handles alongside its own focus bookkeeping.
-- **Wayland:** out of scope. The fork's Linux window is X11 (XWayland on a Wayland desktop). A
-  Wayland window module, if one is written, hosts WebKitGTK as a subsurface.
+- **Wayland:** the fork's Linux window is X11 (XWayland on a Wayland desktop). A Wayland window
+  module brings its own webview path, WebKitGTK as a subsurface, in the PR that adds it (§11,
+  decision 2).
 
 ### 6.4 Android: android.webkit.WebView
 
@@ -301,10 +301,10 @@ The window modules' Linux window is an X11 window, and the slots take X window i
 - **Bridge:** `WebMessagePort` or `addJavascriptInterface`, only on the app's own origin.
 - **Focus and IME:** Android's own: the WebView is an ordinary focusable view.
 
-### 6.5 iOS (not asked; for completeness)
+### 6.5 iOS: WKWebView
 
 `WKWebView`, the macOS backend's code with `UIView` in place of `NSView`, placed by compose-rust's
-iOS native view. The same code is shared through `appleMain`, so this is cheap if it is wanted.
+iOS native view. The code is shared with macOS (§11, decision 4).
 
 ### 6.6 The bridge shim
 
@@ -378,14 +378,16 @@ window already handles; their probe comes with the widget that routes them.
 - **Ember:** `ember/ide-webview` (tao + wry, its own process and window) becomes a widget in the
   Ember window (INTENT D58). The VS Code Web session's glue moves to the §6.6 shim.
 
-## 11. Open questions for the owner
+## 11. Decisions
 
-1. **Windows loader link for Kotlin/Native mingwX64:** the static loader through the MSVC link
-   the fork already has, or a runtime load. This affects only how the binary is built.
-2. **Linux:** GTK 3 + `libwebkit2gtk-4.1` through XEmbed now, accepting that GTK 4's WebKit has
-   no XEmbed. The alternative is to wait for a Wayland window module.
-3. **Windows visual hosting** (composition controller) instead of a child `HWND`: decided by the
-   §9 placement probe on the DComp route (§6.2).
-4. **iOS:** include it in the first round (§6.5)?
+Decided by the leader on 2026-11-29 (technical calls, after the owner's review did not take place):
+
+1. **Windows loader:** the static loader, `WebView2LoaderStatic.lib`, through the MSVC link the fork
+   already has. No extra DLL ships beside the application.
+2. **Linux:** GTK 3 + `libwebkit2gtk-4.1` through XEmbed, for the current X11 window module, as one
+   complete PR with its probe. A Wayland window module, when one is written, brings its own
+   webview path in the same PR that adds it.
+3. **Windows visual hosting:** decided by the §9 placement probe on the DComp route (§6.2).
+4. **iOS:** in this round. The WKWebView code is shared with macOS (§6.5).
 5. **Module names and coordinates:** the API in `common`; one backend module per OS beside its
    window, `native-macos-webview` first (§3).
