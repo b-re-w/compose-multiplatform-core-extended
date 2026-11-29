@@ -17,6 +17,11 @@
   `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`) 와 링크되어 애플리케이션 옆에 로더 DLL 을
   두지 않습니다. 페이지에서 Tab 으로 나가는 것과 제목은 이제 어느 페이지에서든 받고, 메시지는
   여전히 애플리케이션 자신의 페이지에서만 받습니다.
+- **추가.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): Linux 의 웹뷰 호스트
+  `LinuxWebViewHost`. 네이티브 뷰 슬롯에 놓이는 GtkPlug 안의 WebKitGTK 4.1 입니다. GTK, WebKitGTK,
+  libsoup 은 `dlopen` 으로 열고, 뷰가 있는 동안 창 루프가 `pollDescriptors()` 를 기다리고 `pump()` 를
+  부릅니다. Windows 와 Linux 는 하나의 C 계약과 그 위의 Kotlin 계층, 공통 `NativeWebViewHost` 를
+  함께 씁니다.
 
 - **수정.** macOS Kotlin/Native의 전체 크기 콘텐츠 창은 전체 화면에서 도구 막대와 캡션을 숨겨 콘텐츠 위의
   불투명한 띠를 없앱니다. 전체 화면을 종료하거나 AppKit이 전체 화면에 진입하지 못하면 도구 막대가 보이던 상태와

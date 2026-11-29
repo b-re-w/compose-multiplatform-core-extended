@@ -39,7 +39,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            modules: "common scene native/macos native/macos-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
+            modules: "common scene native/macos native/macos-webview linux-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
             compose: "desktop macosArm64"
           # The scene is published from macOS only: it compiles against this fork's Compose
           # for macosArm64 as well as the JVM, and only a Mac builds the former. The GraalVM

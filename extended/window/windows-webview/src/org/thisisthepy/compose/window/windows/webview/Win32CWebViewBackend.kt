@@ -21,6 +21,11 @@ import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import cnames.structs.dxc_webview
+import org.thisisthepy.compose.window.NativeWebViewBackend
+import org.thisisthepy.compose.window.NativeWebViewCalls
+import org.thisisthepy.compose.window.NativeWebViewEvent
+import org.thisisthepy.compose.window.NativeWebViewSettings
+import org.thisisthepy.compose.window.NativeWebViewSink
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_available
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_callbacks
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_config
@@ -40,15 +45,15 @@ import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_set_zoom
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_source
 import org.thisisthepy.compose.window.windows.webview.c.dxc_webview_stop
 
-/** [Win32WebViewBackend] over `c/win32_webview.cpp`, through cinterop. */
-internal object Win32CWebViewBackend : Win32WebViewBackend {
+/** [NativeWebViewBackend] over `c/win32_webview.cpp`, through cinterop. */
+internal object Win32CWebViewBackend : NativeWebViewBackend {
     override fun available(): Pair<Boolean, String> = memScoped {
         val text = allocArray<ByteVar>(256)
         val ok = dxc_webview_available(text, 256) != 0
         ok to text.toKString()
     }
 
-    override fun create(parent: Long, settings: Win32WebViewSettings, sink: Win32WebViewSink): Win32WebViewNative? {
+    override fun create(parent: Long, settings: NativeWebViewSettings, sink: NativeWebViewSink): NativeWebViewCalls? {
         val ref = StableRef.create(sink)
         // The callbacks record lives as long as the view: the C keeps a copy of it, but the
         // StableRef it points at is let go only on destroy.
@@ -80,8 +85,8 @@ internal object Win32CWebViewBackend : Win32WebViewBackend {
         return CView(view, ref)
     }
 
-    private class CView(private val view: CPointer<dxc_webview>, private val ref: StableRef<Win32WebViewSink>) :
-        Win32WebViewNative {
+    private class CView(private val view: CPointer<dxc_webview>, private val ref: StableRef<NativeWebViewSink>) :
+        NativeWebViewCalls {
         private var live = true
 
         override fun navigate(url: String) = dxc_webview_navigate(view, url)
@@ -120,11 +125,11 @@ internal object Win32CWebViewBackend : Win32WebViewBackend {
 }
 
 private fun onEvent(user: COpaquePointer?, event: CPointer<dxc_webview_event>?) {
-    val sink = user?.asStableRef<Win32WebViewSink>()?.get() ?: return
+    val sink = user?.asStableRef<NativeWebViewSink>()?.get() ?: return
     val e = event?.pointed ?: return
     val length = e.body_length
     sink.event(
-        Win32WebViewEvent(
+        NativeWebViewEvent(
             kind = e.kind,
             success = e.success != 0,
             id = e.id,
@@ -139,6 +144,6 @@ private fun onEvent(user: COpaquePointer?, event: CPointer<dxc_webview_event>?) 
 }
 
 private fun onNavigation(user: COpaquePointer?, url: CPointer<ByteVar>?, mainFrame: Int, userInitiated: Int): Int {
-    val sink = user?.asStableRef<Win32WebViewSink>()?.get() ?: return 1
+    val sink = user?.asStableRef<NativeWebViewSink>()?.get() ?: return 1
     return if (sink.navigationStarting(url?.toKString() ?: "", mainFrame != 0, userInitiated != 0)) 1 else 0
 }

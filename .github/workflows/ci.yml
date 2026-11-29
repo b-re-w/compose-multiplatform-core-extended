@@ -173,6 +173,11 @@ jobs:
     if: contains(needs.plan.outputs.suites, ',extended_window_windows_webview,')
     uses: ./.github/workflows/extended-window-windows-webview.yml
     secrets: inherit
+  extended_window_linux_webview:
+    needs: plan
+    if: contains(needs.plan.outputs.suites, ',extended_window_linux_webview,')
+    uses: ./.github/workflows/extended-window-linux-webview.yml
+    secrets: inherit
   compose_publish_dry_run:
     needs: plan
     if: contains(needs.plan.outputs.suites, ',compose_publish_dry_run,')

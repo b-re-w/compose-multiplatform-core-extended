@@ -117,6 +117,7 @@ says so), so any Compose application can open a window through it.
 | `graalvm/graalvm-linux` | `org.thisisthepy.compose.window:graalvm-linux` | JVM (native image) | The X11 window for a native image: `x11_window.c` and its Kotlin side, and `x11WindowSurface`, the GL surface a `scene` draws into |
 | `graalvm/graalvm-windows` | `org.thisisthepy.compose.window:graalvm-windows` | JVM (native image) | The Win32 window for a native image: the `@CFunction` calls into `windows-shared`'s `win32_window.c`, the window object, the frame door and the upcall a resize draws through. It times its own frames from a monotonic `FrameClock` |
 | `windows-webview` | `org.thisisthepy.compose.window:windows-webview` | `mingwX64` | `WindowsWebViewHost`: WebView2 behind `common`'s `WebViewHost`, in a child window placed in a native view slot (docs/webview-host.md). Its C++ (`c/win32_webview.cpp`) is linked by the application's MSVC link with `WebView2LoaderStatic.lib`, which `fetch-webview2-sdk.sh` fetches |
+| `linux-webview` | `org.thisisthepy.compose.window:linux-webview` | `linuxX64`, `linuxArm64` | `LinuxWebViewHost`: WebKitGTK 4.1 in a GtkPlug behind `common`'s `WebViewHost`, placed in a native view slot (docs/webview-host.md). GTK, WebKitGTK and libsoup are opened with `dlopen`, so nothing is needed until a webview is made; the window loop pumps GTK while one lives |
 
 Each is at the fork's one version, `1.11.1-ext.6`. The "Extended window publish" workflow publishes them to the local
 Maven repository the way compose-rust consumes them; `native/linux` joins it in

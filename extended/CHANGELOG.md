@@ -18,6 +18,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   slot. Its C++ is linked with `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`), so no
   loader DLL ships beside the application. Tab out of a page and its title are now taken from
   any page; messages still only from the application's own.
+- **New.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): the webview host on
+  Linux, `LinuxWebViewHost`, on WebKitGTK 4.1 in a GtkPlug that goes in a native view slot.
+  GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on
+  `pollDescriptors()` and calls `pump()` while a view lives. Windows and Linux share one C
+  contract and one Kotlin layer above it, common's `NativeWebViewHost`.
 
 - **Fix.** The macOS Kotlin/Native full-size window hides its toolbar and clears the caption
   in full screen, removing the opaque band above the content. It restores the previous toolbar
