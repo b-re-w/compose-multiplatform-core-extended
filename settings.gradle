@@ -18,6 +18,7 @@ pluginManagement {
                 content {
                     excludeGroupByRegex("androidx(\\..*)?")
                     excludeGroupByRegex("com\\.android(\\..*)?")
+                    excludeGroup("com.google.testing.platform")
                     excludeModule("com.gradle", "develocity-gradle-plugin")
                     excludeModule("com.gradle", "common-custom-user-data-gradle-plugin")
                 }

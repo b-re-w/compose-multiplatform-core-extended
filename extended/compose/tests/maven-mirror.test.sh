@@ -74,6 +74,21 @@ central_at="$(index_of "$central" "$two_list")"
 [[ $a_at -gt 0 && $a_at -lt $b_at && $b_at -lt $central_at ]] || fail "two mirrors are not both before Maven Central, in order:
 $two_list"
 
+# What only Google's Maven has is never asked of Central or a mirror: either can answer 429 and
+# end the lookup before Google is asked. settings.gradle's plugin lookup keeps the same list.
+excludes() { # <file>: the exclude lines of its notOnMavenCentral list, normalised
+    awk '/notOnMavenCentral = |What Central does not have/ { on = 1 } on && /exclude/ { sub(/^ *(content\.)?/, ""); print } on && /^ *}/ { on = 0 }' "$1"
+}
+repos_excludes="$(excludes "$root/buildSrc/repos.gradle")"
+settings_excludes="$(excludes "$root/settings.gradle")"
+[[ -n "$repos_excludes" && "$repos_excludes" == "$settings_excludes" ]] || fail "settings.gradle and repos.gradle keep different lists of what Central does not have:
+$repos_excludes
+--
+$settings_excludes"
+# fork-train-23: com.google.testing.platform:core-proto is on Google's Maven only.
+grep -qF 'excludeGroup("com.google.testing.platform")' <<< "$repos_excludes" ||
+    fail "com.google.testing.platform is asked of Central"
+
 if [[ $failures -gt 0 ]]; then
     echo "$failures failed" >&2
     exit 1
