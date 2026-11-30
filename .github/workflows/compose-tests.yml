@@ -1,0 +1,407 @@
+name: Compose Tests
+on:
+  workflow_call: {}
+
+env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
+  # TODO: https://youtrack.jetbrains.com/issue/CMP-9497/Investgate-CfW-tests-flakiness-with-enabled-gradle-configuration-cache-on-CI
+  # Web Tests require running additional processes: karma in node, browser;
+  # To reduce the memory pressure, we change some defaults:
+  GRADLE_WEB_TESTS_FLAGS: >-
+    --no-daemon --stacktrace --no-parallel --no-configuration-cache
+    -Dorg.gradle.jvmargs="-Xmx6g -XX:+UseParallelGC"
+    -Porg.gradle.workers.max=1
+
+jobs:
+  compose-desktop-tests:
+    runs-on: ubuntu-24.04
+    name: Compose Desktop Tests
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup Prerequisites
+        uses: ./.github/actions/setup-prerequisites
+
+      - name: Start X Server
+        run: |
+          sudo Xvfb :1 -screen 0 1920x1080x24 -extension RANDR +extension GLX &
+          echo "DISPLAY=:1.0" >> $GITHUB_ENV
+
+      - name: Run Desktop Tests
+        run: |
+          ./gradlew testDesktop \
+            --no-daemon --stacktrace
+
+      - name: Upload Screenshots
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: screenshot-tests
+          path: |
+            golden/**/*_actual.png
+            golden/**/*_diff.png
+
+      - name: Test Summary
+        uses: test-summary/action@v2
+        with:
+          paths: "out/**/build/test-results/**/TEST-*.xml"
+        if: always()
+
+  compose-ios-tests:
+    runs-on: macos-15
+    name: Compose iOS Tests
+    env:
+      GRADLE_OPTS: -Xmx12g -Dorg.gradle.daemon=false
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup Prerequisites
+        uses: ./.github/actions/setup-prerequisites
+
+      - name: Setup Xcode
+        uses: ./.github/actions/setup-xcode
+
+      - name: Run iOS Tests
+        # 15 on upstream's macos-15-xlarge; the fork runs on macos-15 (3 cores, 7 GB).
+        timeout-minutes: 90
+        run: |
+          ./gradlew testIos \
+            --no-daemon --stacktrace
+
+      - name: Test Summary
+        uses: test-summary/action@v2
+        with:
+          paths: "out/**/build/test-results/**/TEST-*.xml"
+        if: always()
+
+  compose-ios-utils-tests:
+    runs-on: macos-15
+    name: Compose iOS Utils Tests
+    env:
+      GRADLE_OPTS: -Xmx12g -Dorg.gradle.daemon=false
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup Prerequisites
+        uses: ./.github/actions/setup-prerequisites
+
+      - name: Setup Xcode
+        uses: ./.github/actions/setup-xcode
+
+      - name: Run iOS Utils Tests
+        # 15 on upstream's macos-15-xlarge; the fork runs on macos-15 (3 cores, 7 GB).
+        timeout-minutes: 45
+        shell: bash
+        working-directory: compose/ui/ui-uikit/src/iosMain/objc/CMPUIKitUtils
+        # By id, on the iOS 18.6 runtime the instrumented tests use: a name alone means the
+        # newest runtime, which some macos-15 images lack an iPhone 16 on (fork-train-22).
+        run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | jq -r '
+            .devices | to_entries[]
+            | select(.key | (contains("18.6") or contains("18-6")))
+            | .value[] | select(.name == "iPhone 16") | .udid' | head -n 1)
+          if [ -z "$SIMULATOR_ID" ]; then
+            echo "No iPhone 16 on iOS 18.6; available:" >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
+          xcodebuild test \
+            -resultBundlePath TestResults.xcresult \
+            -scheme CMPUIKitUtilsTests \
+            -project CMPUIKitUtils.xcodeproj \
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID"
+
+      - name: Upload Test Results
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: TestResults-${{ github.run_number }}.xcresult
+          path: compose/ui/ui-uikit/src/iosMain/objc/CMPUIKitUtils/TestResults.xcresult
+
+  compose-ios-instrumented-tests:
+    runs-on: macos-15
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [ 'iPhone 16', 'iPad Pro 11-inch (M4)' ]
+    name: Compose iOS Instrumented Tests ${{ matrix.device }}
+    env:
+      GRADLE_OPTS: -Xmx12g -Dorg.gradle.daemon=false
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup Prerequisites
+        uses: ./.github/actions/setup-prerequisites
+
+      - name: Setup Xcode
+        uses: ./.github/actions/setup-xcode
+
+      - name: Get iOS Simulator UDID
+        id: get-simulator-udid
+        shell: bash
+        run: |
+          DEVICE_NAME="${{ matrix.device }}"
+          DEVICE_VERSION="18.6"
+          
+          DEVICE_DASH="${DEVICE_VERSION//./-}"   # 16.0 -> 16-0
+          
+          echo "Looking for device: '$DEVICE_NAME' ($DEVICE_VERSION)"
+          
+          SIMULATOR_ID=$(xcrun simctl list devices available -j \
+          | jq -r --arg device "$DEVICE_NAME" --arg vdot "$DEVICE_VERSION" --arg vdash "$DEVICE_DASH" '
+          .devices
+          | to_entries[]
+          | select(.key | (contains($vdot) or contains($vdash)))
+          | .value[]
+          | select(.name == $device)
+          | .udid
+          ' | head -n 1)
+          
+          if [ -z "$SIMULATOR_ID" ]; then
+          echo "Simulator not found for $DEVICE_NAME ($DEVICE_VERSION)"
+          echo "Available runtimes and matching devices:"
+          xcrun simctl list devices available -j | jq -r '
+          .devices | to_entries[] | "\(.key):\n  " + ( [.value[] | "\(.name) \(.udid) \(.state)"] | join("\n  ") )
+          '
+          exit 1
+          fi
+          
+          echo "Found simulator ID: $SIMULATOR_ID"
+
+          # make available to later steps
+          echo "simulator-id=$SIMULATOR_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Configure Simulator
+        run: |
+          xcrun simctl boot "${{ steps.get-simulator-udid.outputs.simulator-id }}"
+
+          # Write the accessibility flags inside the Simulator:
+          xcrun simctl spawn booted defaults write com.apple.Accessibility AccessibilityEnabled -bool true
+          xcrun simctl spawn booted defaults write com.apple.Accessibility ApplicationAccessibilityEnabled -bool true
+          xcrun simctl spawn booted defaults write com.apple.Accessibility AutomationEnabled -bool true
+
+          # Restart SpringBoard (so system services pick up the change)
+          xcrun simctl spawn booted launchctl stop com.apple.SpringBoard
+          xcrun simctl shutdown all
+
+      - name: Run iOS Instrumented Tests
+        # 30 on upstream's macos-15-xlarge; the fork runs on macos-15 (3 cores, 7 GB).
+        timeout-minutes: 120
+        shell: bash
+        working-directory: compose/ui/ui/src/uikitInstrumentedTest/launcher
+        run: |
+          xcodebuild test \
+            -resultBundlePath TestResults.xcresult \
+            -scheme Launcher \
+            -project Launcher.xcodeproj \
+            -destination 'platform=iOS Simulator,id=${{ steps.get-simulator-udid.outputs.simulator-id }}'
+
+      - name: Upload Test Results
+        uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: TestResults-${{ github.run_number }}.xcresult
+          path: compose/ui/ui/src/uikitInstrumentedTest/launcher/TestResults.xcresult
+
+      - name: Test Summary
+        uses: test-summary/action@v2
+        with:
+          paths: "**/reports/junit.xml"
+        if: always()
+
+  compose-web-chrome-tests:
+    runs-on: ubuntu-24.04
+    name: Compose Web Chrome Tests
+    strategy:
+      fail-fast: false
+      matrix:
+        chrome: [ '134', 'stable' ]
+        task: [ 'Js', 'Wasm' ]
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup Prerequisites
+        uses: ./.github/actions/setup-prerequisites
+
+      - name: Setup Google Chrome
+        uses: browser-actions/setup-chrome@v2
+        id: setup-chrome
+        with:
+          chrome-version: ${{ matrix.chrome }}
+          install-chromedriver: true
+          install-dependencies: true
+
+      # Compile tests as a separate step to reduce memory usage and potential OOM during running tests.
+      # We want to compile only the tests to be run later, so we extract the test tasks from --dry-run output.
+      - name: Compile web test executables
+        run: |
+          set -euo pipefail
+          # retry-network.sh runs a call the network failed again. It passes Gradle's output on,
+          # stderr included; tee puts it in the log as well (fork-train-21 failed here three times
+          # with nothing shown), and awk keeps only the lines that name a compile task.
+          TASKS=$(
+            ./extended/compose/retry-network.sh ./gradlew :mpp:testWeb${{ matrix.task }} -m --console=plain --no-configuration-cache \
+              --no-daemon --no-parallel --stacktrace -Porg.gradle.workers.max=1 \
+              -Dorg.gradle.configureondemand=false -Pkotlin.compiler.execution.strategy=in-process \
+              | tee /dev/stderr \
+              | awk '/^:.*compileTestDevelopmentExecutable/ {print $1}' \
+              | tr '\n' ' '
+          )
+
+          if [ -n "$TASKS" ]; then
+            ./extended/compose/retry-network.sh ./gradlew $TASKS \
+              --no-daemon --stacktrace --no-parallel --no-configuration-cache \
+              -Dorg.gradle.jvmargs="-Xmx12g -XX:+UseParallelGC" \
+              -Porg.gradle.workers.max=1 -Pkotlin.compiler.execution.strategy=in-process
+          fi
+
+      - name: Start X Server
+        run: |
+          sudo Xvfb :1 -screen 0 1920x1080x24 -extension RANDR +extension GLX &
+          echo "DISPLAY=:1.0" >> $GITHUB_ENV
+
+      - name: Memory snapshot
+        run: |
+          echo "=== free -h ==="
+          free -h
+          echo "=== meminfo ==="
+          head -n 5 /proc/meminfo
+
+      - name: Top memory consumers
+        run: |
+          ps -eo pid,ppid,cmd,%mem,%cpu --sort=-%mem | head -n 15
+
+      - name: Run Web Chrome Tests
+        run: |
+          set -euo pipefail
+          (while true; do
+            echo "=== meminfo $(date -u +%H:%M:%S) ==="
+            head -n 5 /proc/meminfo
+            sleep 10
+          done) &
+          MEM_SAMPLER_PID=$!
+          trap "kill ${MEM_SAMPLER_PID} || true" EXIT
+          echo 0 | sudo tee /proc/sys/kernel/apparmor_restrict_unprivileged_userns && \
+          CHROME_BIN=${{ steps.setup-chrome.outputs.chrome-path }} /usr/bin/time -v ./gradlew :mpp:testWeb${{ matrix.task }} ${{ env.GRADLE_WEB_TESTS_FLAGS }} \
+            -Pjetbrains.androidx.web.tests.enableFirefox=false \
+            -Pjetbrains.androidx.web.tests.enableChrome=true
+
+      - name: Post-test memory snapshot
+        if: always()
+        run: |
+          echo "=== free -h ==="
+          free -h
+          echo "=== meminfo ==="
+          head -n 5 /proc/meminfo
+
+      - name: Post-test top memory consumers
+        if: always()
+        run: |
+          ps -eo pid,ppid,cmd,%mem,%cpu --sort=-%mem | head -n 15
+
+      - name: Test Summary
+        uses: test-summary/action@v2
+        with:
+          paths: "out/**/build/test-results/**/TEST-*.xml"
+        if: always()
+
+  compose-web-firefox-tests:
+    runs-on: ubuntu-24.04
+    name: Compose Web Firefox Tests
+    strategy:
+      fail-fast: false
+      matrix:
+        # FIXME: Even after installation of '119.0', tests still use latest one. Fix and restore.
+        firefox: [ 'latest' ]
+        task: [ 'Wasm' ] # excluded Js for Firefox due to high flakiness
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v5
+
+      - name: Setup Prerequisites
+        uses: ./.github/actions/setup-prerequisites
+
+      # Compile tests as a separate step to reduce memory usage and potential OOM during running tests.
+      # We want to compile only the tests to be run later, so we extract the test tasks from --dry-run output.
+      - name: Compile web test executables
+        run: |
+          set -euo pipefail
+          # retry-network.sh runs a call the network failed again. It passes Gradle's output on,
+          # stderr included; tee puts it in the log as well (fork-train-21 failed here three times
+          # with nothing shown), and awk keeps only the lines that name a compile task.
+          TASKS=$(
+            ./extended/compose/retry-network.sh ./gradlew :mpp:testWeb${{ matrix.task }} -m --console=plain --no-configuration-cache \
+              --no-daemon --no-parallel --stacktrace -Porg.gradle.workers.max=1 \
+              -Dorg.gradle.configureondemand=false -Pkotlin.compiler.execution.strategy=in-process \
+              | tee /dev/stderr \
+              | awk '/^:.*compileTestDevelopmentExecutable/ {print $1}' \
+              | tr '\n' ' '
+          )
+
+          if [ -n "$TASKS" ]; then
+            ./extended/compose/retry-network.sh ./gradlew $TASKS \
+              --no-daemon --stacktrace --no-parallel --no-configuration-cache \
+              -Dorg.gradle.jvmargs="-Xmx12g -XX:+UseParallelGC" \
+              -Porg.gradle.workers.max=1 -Pkotlin.compiler.execution.strategy=in-process
+          fi
+
+      - name: Setup Missing Packages
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install libdbus-glib-1-2 -y
+
+      - name: Setup Firefox
+        uses: browser-actions/setup-firefox@v1
+        with:
+          firefox-version: ${{ matrix.firefox }}
+
+      - name: Start X Server
+        run: |
+          sudo Xvfb :1 -screen 0 1920x1080x24 -extension RANDR +extension GLX &
+          echo "DISPLAY=:1.0" >> $GITHUB_ENV
+
+      - name: Memory snapshot
+        run: |
+          echo "=== free -h ==="
+          free -h
+          echo "=== meminfo ==="
+          head -n 5 /proc/meminfo
+
+      - name: Top memory consumers
+        run: |
+          ps -eo pid,ppid,cmd,%mem,%cpu --sort=-%mem | head -n 15
+
+      - name: Run Web Firefox Tests
+        run: |
+          set -euo pipefail
+          (while true; do
+            echo "=== meminfo $(date -u +%H:%M:%S) ==="
+            head -n 5 /proc/meminfo
+            sleep 10
+          done) &
+          MEM_SAMPLER_PID=$!
+          trap "kill ${MEM_SAMPLER_PID} || true" EXIT
+          ./gradlew :mpp:testWeb${{ matrix.task }} ${{ env.GRADLE_WEB_TESTS_FLAGS }} \
+            -Pjetbrains.androidx.web.tests.enableFirefox=true \
+            -Pjetbrains.androidx.web.tests.enableChrome=false
+
+      - name: Test Summary
+        uses: test-summary/action@v2
+        with:
+          paths: "out/**/build/test-results/**/TEST-*.xml"
+        if: always()

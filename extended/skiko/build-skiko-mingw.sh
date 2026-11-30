@@ -37,9 +37,9 @@
 set -euo pipefail
 
 UPSTREAM="https://github.com/JetBrains/skiko.git"
-REVISION="9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0"
-PUBLISHED_AS="0.144.6"
-SKIA_RELEASE="m144-22f58c9fd4"
+REVISION="16bca5bed16bb926b6ae62c0a3fd937a7a159690"
+PUBLISHED_AS="0.156.1"
+SKIA_RELEASE="m156-6416302ae5"
 SKIA_URL="https://github.com/JetBrains/skia/releases/download/$SKIA_RELEASE/Skia-$SKIA_RELEASE-windows-Release-x64.zip"
 CENTRAL="https://repo1.maven.org/maven2/org/jetbrains/skiko/skiko/$PUBLISHED_AS"
 
