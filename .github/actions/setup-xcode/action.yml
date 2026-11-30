@@ -3,11 +3,13 @@ inputs:
   xcode-path:
     description: 'Path to the Xcode app bundle to select.'
     required: false
-    default: /Applications/Xcode_26.5.app
+    # The Xcode this fork's macOS images carry (macos-15-intel and macos-15 arm64); upstream's
+    # 26.5 is on neither (extended/compose/tests/macos_runners_test.py).
+    default: /Applications/Xcode_26.3.app
   cache-key-suffix:
     description: 'Suffix appended to the DerivedData cache key.'
     required: false
-    default: 26.5
+    default: 26.3
 runs:
   using: "composite"
   steps:
