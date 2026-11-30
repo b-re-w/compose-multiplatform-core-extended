@@ -34,7 +34,8 @@ object WebViewLayout {
     const val CONFIG_SCRIPT_COUNT = 32
     const val CONFIG_DEV_TOOLS = 36
     const val CONFIG_USER_AGENT_SUFFIX = 40
-    const val CONFIG_SIZE = 48
+    const val CONFIG_RUNTIME_DIRECTORY = 48
+    const val CONFIG_SIZE = 56
 }
 
 /** What a `dxc_webview_event` holds, as the native image reads it out of C memory. */

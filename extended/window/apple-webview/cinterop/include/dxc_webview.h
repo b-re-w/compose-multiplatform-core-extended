@@ -100,6 +100,11 @@ typedef struct dxc_webview_config {
     int32_t dev_tools;
     // Appended to the default user agent after a space; NULL for none.
     const char *user_agent_suffix;
+    // Windows: the folder of a Fixed Version WebView2 runtime (browserExecutableFolder); NULL for
+    // the installed Evergreen one. A folder without a runtime fails creation later, through
+    // DXC_WEBVIEW_FAILED, never inside dxc_webview_create. Ignored on Linux, macOS and iOS, where
+    // the webview is the system's.
+    const char *runtime_directory;
 } dxc_webview_config;
 
 // The layouts the native image reads and writes by offset (graalvm-webview's WebViewLayout),
@@ -123,7 +128,8 @@ DXC_WEBVIEW_LAYOUT(offsetof(dxc_webview_callbacks, tag) == 8 && offsetof(dxc_web
 DXC_WEBVIEW_LAYOUT(offsetof(dxc_webview_config, schemes) == 8 && offsetof(dxc_webview_config, scheme_count) == 16 &&
                        offsetof(dxc_webview_config, scripts) == 24 && offsetof(dxc_webview_config, script_count) == 32 &&
                        offsetof(dxc_webview_config, dev_tools) == 36 &&
-                       offsetof(dxc_webview_config, user_agent_suffix) == 40 && sizeof(dxc_webview_config) == 48,
+                       offsetof(dxc_webview_config, user_agent_suffix) == 40 &&
+                       offsetof(dxc_webview_config, runtime_directory) == 48 && sizeof(dxc_webview_config) == 56,
                    "dxc_webview_config as WebViewLayout writes it");
 
 // Whether this system has a usable webview: 1 with its version in `text`, or 0 with why not.

@@ -72,10 +72,10 @@ class WebViewLayoutTest {
         assertEquals(listOf(8, 16, 24, 32), listOf(
             WebViewLayout.CALLBACKS_TAG, WebViewLayout.CALLBACKS_EVENT, WebViewLayout.CALLBACKS_NAVIGATION, WebViewLayout.CALLBACKS_SIZE,
         ))
-        assertEquals(listOf(8, 16, 24, 32, 36, 40, 48), listOf(
+        assertEquals(listOf(8, 16, 24, 32, 36, 40, 48, 56), listOf(
             WebViewLayout.CONFIG_SCHEMES, WebViewLayout.CONFIG_SCHEME_COUNT, WebViewLayout.CONFIG_SCRIPTS,
             WebViewLayout.CONFIG_SCRIPT_COUNT, WebViewLayout.CONFIG_DEV_TOOLS, WebViewLayout.CONFIG_USER_AGENT_SUFFIX,
-            WebViewLayout.CONFIG_SIZE,
+            WebViewLayout.CONFIG_RUNTIME_DIRECTORY, WebViewLayout.CONFIG_SIZE,
         ))
     }
 

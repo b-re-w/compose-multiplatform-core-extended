@@ -179,6 +179,7 @@ struct dxc_webview {
     int script_count = 0;
     bool dev_tools = false;
     wchar_t *user_agent_suffix = nullptr;
+    wchar_t *runtime_directory = nullptr;
     char *failure = nullptr;
 
     ComPtr<ICoreWebView2Environment> environment;
@@ -202,6 +203,7 @@ void release(dxc_webview *view) {
     for (int i = 0; i < view->script_count; i++) free(view->scripts[i]);
     free(view->scripts);
     free(view->user_agent_suffix);
+    free(view->runtime_directory);
     free(view->failure);
     free(view->html);
     free(view->html_url);
@@ -740,6 +742,7 @@ dxc_webview *dxc_webview_create(int64_t parent, const dxc_webview_config *config
         view->scripts = wide_list(config->scripts, view->script_count);
         view->dev_tools = config->dev_tools != 0;
         view->user_agent_suffix = wide(config->user_agent_suffix);
+        view->runtime_directory = wide(config->runtime_directory);
     }
     if (!view->profile) view->profile = temporary_profile(view->schemes, view->scheme_count);
 
@@ -777,7 +780,7 @@ dxc_webview *dxc_webview_create(int64_t parent, const dxc_webview_config *config
 
     retain(view);
     HRESULT hr = CreateCoreWebView2EnvironmentWithOptions(
-        nullptr, view->profile, options.Get(),
+        view->runtime_directory, view->profile, options.Get(),
         handler<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler, HRESULT, ICoreWebView2Environment *>(
             [view](HRESULT result, ICoreWebView2Environment *environment) -> HRESULT {
                 if (!view->dead) {

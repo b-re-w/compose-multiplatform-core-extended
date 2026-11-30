@@ -119,6 +119,7 @@ data class WebViewConfig(
     val profileDirectory: String? = null,          // cookies, storage; null = ephemeral
     val devTools: Boolean = false,                 // inspector, off in release builds
     val userAgentSuffix: String? = null,
+    val runtimeDirectory: String? = null,          // Windows: a Fixed Version runtime; null = installed
 )
 
 interface WebView {
@@ -261,6 +262,12 @@ exceptions or RTTI like windows-shared's `win32_dcomp.cpp`, with its surface in
 - **Runtime:** the Evergreen WebView2 runtime, present on Windows 11 and on updated Windows 10.
   `availability` reads `GetAvailableCoreWebView2BrowserVersionString`. Where it is missing, the
   widget shows the caller's fallback, and the host can name the bootstrapper.
+- **Runtime directory:** `runtimeDirectory` names the folder of a Fixed Version runtime the
+  application ships, passed to `CreateCoreWebView2EnvironmentWithOptions` as
+  `browserExecutableFolder`; null takes the installed Evergreen runtime. A folder that holds no
+  runtime fails creation later, through `onFailed`, never inside `create`. `availability` still
+  reports the installed runtime: a named folder is checked when a view is created. The other
+  systems ignore it: their webview is the system's.
 - **Loader:** `WebView2LoaderStatic.lib`, linked by the application's MSVC link (§11, decision
   1): no `WebView2Loader.dll` ships beside the application. `fetch-webview2-sdk.sh` fetches the
   pinned SDK (headers and the static loader, checked by SHA-256) for CI and for the packager.
@@ -436,8 +443,9 @@ with `libwebkit2gtk-4.1` installed), checking:
   - the same frame after a DPI change (Windows).
 - **Focus:** focus in by click and by Tab, and out by Tab (`onFocusLeaving`).
 - **Shortcuts:** a shortcut (Ctrl/Cmd+W) reaches the application while the page has focus.
-- **Unavailable:** runtime missing → `availability` says so and `create` fails cleanly (Windows,
-  with the runtime path hidden; Linux without the library).
+- **Unavailable:** runtime missing → `availability` says so and `create` fails cleanly (Windows:
+  a `runtimeDirectory` that holds no runtime fails creation later, not inside `create`, since a
+  CI runner always has the Evergreen runtime installed; Linux without the library).
 
 macOS: `apple-webview/test@macos/AppleWebViewMacosTest.kt` (load, JavaScript values as JSON,
 messages both ways, the bridge off for a foreign page, a custom scheme answered from another

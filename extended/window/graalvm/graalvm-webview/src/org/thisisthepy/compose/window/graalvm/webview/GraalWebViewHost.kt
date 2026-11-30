@@ -84,6 +84,7 @@ internal object GraalWebViewBackend : NativeWebViewBackend {
             config.writeInt(WebViewLayout.CONFIG_SCRIPT_COUNT, settings.scripts.size)
             config.writeInt(WebViewLayout.CONFIG_DEV_TOOLS, if (settings.devTools) 1 else 0)
             config.writeLong(WebViewLayout.CONFIG_USER_AGENT_SUFFIX, cString(settings.userAgentSuffix))
+            config.writeLong(WebViewLayout.CONFIG_RUNTIME_DIRECTORY, cString(settings.runtimeDirectory))
             // `user` is this isolate thread, which the entry points need to be entered at all;
             // `tag` names the view's sink.
             callbacks.writeLong(WebViewLayout.CALLBACKS_USER, CurrentIsolate.getCurrentThread().rawValue())
