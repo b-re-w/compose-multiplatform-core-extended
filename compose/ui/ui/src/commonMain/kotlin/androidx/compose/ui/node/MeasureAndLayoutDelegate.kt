@@ -101,6 +101,8 @@ internal class MeasureAndLayoutDelegate(private val root: LayoutNode) {
                 "updateRootConstraints called while measuring"
             }
             rootConstraints = constraints
+            if (!root.isAttached) return
+
             if (root.lookaheadRoot != null) {
                 root.markLookaheadMeasurePending()
             }
@@ -817,6 +819,15 @@ internal class MeasureAndLayoutDelegate(private val root: LayoutNode) {
      * was detached.
      */
     fun onNodeDetached(node: LayoutNode) {
+        relayoutNodes.remove(node)
+        onPositionedDispatcher.remove(node)
+    }
+
+    /**
+     * Removes [node] from the list of LayoutNodes being scheduled for the remeasure/relayout as it
+     * was deactivated.
+     */
+    fun onNodeDeactivated(node: LayoutNode) {
         relayoutNodes.remove(node)
         onPositionedDispatcher.remove(node)
     }

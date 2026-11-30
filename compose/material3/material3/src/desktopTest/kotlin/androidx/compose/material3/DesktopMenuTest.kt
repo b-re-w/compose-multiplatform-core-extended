@@ -57,6 +57,7 @@ import org.junit.runners.JUnit4
 @RunWith(JUnit4::class)
 class DesktopMenuTest {
 
+    @Suppress("DEPRECATION")
     @get:Rule
     val rule = createComposeRule()
 
@@ -70,8 +71,9 @@ class DesktopMenuTest {
         val popupSize = IntSize(80, 50)
 
         val position = DropdownMenuPositionProvider(
-            DpOffset.Zero,
-            Density(1f)
+            contentOffset = DpOffset.Zero,
+            density = Density(1f),
+            dropdownMenuAnchorPosition = MenuAnchorPosition.Below
         ).calculatePosition(
             anchorBounds,
             windowSize,
