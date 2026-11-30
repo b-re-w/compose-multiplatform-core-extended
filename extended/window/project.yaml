@@ -10,6 +10,7 @@ modules:
   - common
   - native/macos
   - apple-webview
+  - apple-webview-ios-host
   - graalvm/graalvm-macos
   - graalvm/graalvm-linux
   - graalvm/graalvm-windows

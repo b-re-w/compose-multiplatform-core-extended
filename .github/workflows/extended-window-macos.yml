@@ -102,14 +102,13 @@ jobs:
         run: ./scripts/check-klib-names.sh --built .
 
       # WKWebView loads a page in a web content process of its own, which a simulator only
-      # starts once it has booted to the end; a test spawned into one still booting waited
-      # past four minutes for its first page (fork-train-24, 46359861007). Amper's iOS test
-      # takes no device option and picks the simulator itself, so this boots the one it will
-      # pick. Amper 0.13's selectBestIosDevice, read from the bytecode of its CLI: among the
-      # available iOS devices, the newest runtime, then an iPhone, the highest number from
-      # "iPhone-([0-9]+)", then NOT Pro, NOT Max, NOT Plus, NOT Air; on a tie the first one
-      # listed (maxWithOrNull). 46378598261 ranked Pro and Max first and booted another one.
-      - name: The iPhone simulator Amper tests on, booted to the end
+      # starts once it has booted to the end, and which iOS keeps running only for an app in
+      # the foreground. Amper's iOS test is a bare binary with no app (no first page in
+      # fork-train-24, 46423553176), so the iOS WebKit test runs in the app
+      # apple-webview-ios-host, launched in this simulator. The ranking is Amper 0.13's
+      # selectBestIosDevice (the newest runtime, an iPhone, the highest number, not Pro, Max,
+      # Plus or Air), so it is the simulator Amper's own iOS tests would pick.
+      - name: The iPhone simulator, booted to the end
         run: |
           id="$(xcrun simctl list devices available -j | python3 -I -c '
           import json, re, sys
@@ -136,12 +135,23 @@ jobs:
         run: |
           set -o pipefail
           ./kotlin test -p macosArm64 -m apple-webview
-          # The test prints the simulator it ran in; a different one means the ranking above
-          # no longer matches Amper's, and the test ran cold.
-          ./kotlin test -p iosSimulatorArm64 -m apple-webview 2>&1 | tee ios-test.log
-          ran="$(sed -n 's/.*simulator: \([0-9A-F-]\{36\}\).*/\1/p' ios-test.log | head -1)"
-          if [ "$ran" != "$BOOTED_SIMULATOR" ]; then
-            echo "::error::Amper ran the iOS test in $ran, not the booted $BOOTED_SIMULATOR"
+          # The iOS WebKit test, in its host app. Its runner calls each @Test of the test class;
+          # a test it does not name would not run.
+          tests="$(grep -c '@Test' apple-webview/test@ios/AppleWebViewIosTest.kt)"
+          named="$(grep -c '\" to {' apple-webview-ios-host/src/Runner.kt)"
+          if [ "$tests" != "$named" ]; then
+            echo "::error::AppleWebViewIosTest has $tests tests and the host app's runner names $named"
+            exit 1
+          fi
+          ./kotlin build -p iosSimulatorArm64 -m apple-webview-ios-host
+          app="$(find build -type d -name '*.app' -path '*apple-webview-ios-host*' | head -1)"
+          [ -n "$app" ] || { echo "::error::no apple-webview-ios-host .app was built"; find build -type d -name '*.app'; exit 1; }
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          echo "installing $app ($bundle) in $BOOTED_SIMULATOR"
+          xcrun simctl install "$BOOTED_SIMULATOR" "$app"
+          xcrun simctl launch --console-pty --terminate-running-process "$BOOTED_SIMULATOR" "$bundle" 2>&1 | tee ios-test.log
+          if ! grep -q '^AppleWebViewIosTest: [0-9]* passed, 0 failed' ios-test.log; then
+            echo "::error::the iOS WebKit test failed or did not finish in its host app"
             exit 1
           fi
           ./kotlin test -p macosArm64 -m macos
