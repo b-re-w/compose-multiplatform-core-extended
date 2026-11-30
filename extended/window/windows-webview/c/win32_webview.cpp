@@ -656,12 +656,23 @@ wchar_t **wide_list(const char *const *items, int count) {
 
 // The folder WebView2 keeps its data in when the caller names none: one per process, under
 // %TEMP%, so two views of one run share it and two runs do not.
-wchar_t *temporary_profile() {
+// The profile of a view that names none: one per process and set of custom schemes. WebView2 lets
+// environments share a profile folder only with the same options, and the schemes are options:
+// a second view with other schemes on the same folder fails to make its controller with
+// 0x8007139F (fork-train-24, the probe's two views). Views with the same schemes share it, and
+// with it one browser process. The set is hashed without regard to order.
+wchar_t *temporary_profile(wchar_t **schemes, int count) {
     wchar_t temp[MAX_PATH];
     DWORD n = GetTempPathW(MAX_PATH, temp);
-    if (n == 0 || n >= MAX_PATH - 40) return nullptr;
+    if (n == 0 || n >= MAX_PATH - 48) return nullptr;
+    unsigned long options = 0;
+    for (int i = 0; i < count; i++) {
+        unsigned long h = 2166136261ul;
+        for (const wchar_t *c = schemes[i]; c && *c; c++) h = (h ^ static_cast<unsigned long>(*c)) * 16777619ul;
+        options ^= h;
+    }
     wchar_t *out = static_cast<wchar_t *>(malloc(sizeof(wchar_t) * MAX_PATH));
-    if (out) wsprintfW(out, L"%sdxc-webview-%lu", temp, GetCurrentProcessId());
+    if (out) wsprintfW(out, L"%sdxc-webview-%lu-%08lx", temp, GetCurrentProcessId(), options);
     return out;
 }
 
@@ -729,7 +740,7 @@ dxc_webview *dxc_webview_create(int64_t parent, const dxc_webview_config *config
         view->dev_tools = config->dev_tools != 0;
         view->user_agent_suffix = wide(config->user_agent_suffix);
     }
-    if (!view->profile) view->profile = temporary_profile();
+    if (!view->profile) view->profile = temporary_profile(view->schemes, view->scheme_count);
 
     view->host = CreateWindowExW(0, HOST_CLASS, L"", WS_CHILD | WS_CLIPCHILDREN | WS_CLIPSIBLINGS, 0, 0, 0, 0,
                                  owner, nullptr, GetModuleHandleW(nullptr), nullptr);

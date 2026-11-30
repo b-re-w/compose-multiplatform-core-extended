@@ -283,7 +283,11 @@ exceptions or RTTI like windows-shared's `win32_dcomp.cpp`, with its surface in
   the last); Tab out through the §6.6 script; `AcceleratorKeyPressed` with the widget that
   routes shortcuts.
 - **Process crash:** `ProcessFailed`.
-- **Profile:** the user data folder is `profileDirectory`, or `%TEMP%\dxc-webview-<pid>`.
+- **Profile:** the user data folder is `profileDirectory`, or `%TEMP%\dxc-webview-<pid>-<schemes>`,
+  one per set of custom schemes. WebView2 shares a folder only between environments with the same
+  options, and the schemes are options, so views with other schemes get another folder; views with
+  the same ones share it and one browser process. A `profileDirectory` given to two views with
+  different schemes fails the second one's creation, reported as a failure.
   WebView2 always needs one.
 - **DPI:** the controller's `RasterizationScale` follows the window's DPI. Bounds are client
   pixels, the slot's units.
