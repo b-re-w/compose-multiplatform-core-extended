@@ -5,7 +5,8 @@ Usage: python3 -I extended/publish/tests/check_targets_test.py
 
 The first test is the red one: a bundle with what release 1.11.1-ext.1 held (the roots, desktop,
 macosArm64, linuxX64 and linuxArm64, and nothing of lifecycle, navigation, savedstate or window)
-must fail, naming the iOS, tvOS, watchOS, JavaScript and Wasm targets and the libraries.
+must fail, naming the iOS, tvOS, watchOS, JavaScript and Wasm targets and the libraries
+still published here (navigation and navigation3; lifecycle, savedstate and window no longer are).
 """
 
 import os
@@ -19,7 +20,7 @@ sys.path.insert(0, os.path.join(HERE, ".."))
 import check_targets as ct  # noqa: E402
 
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
-BUILD = os.path.join(ROOT, "buildSrc", "public", "src", "main", "kotlin", "org", "jetbrains", "androidx", "build")
+BUILD = os.path.join(ROOT, "buildSrc-fork", "public", "src", "main", "kotlin", "org", "jetbrains", "androidx", "build")
 CATALOG = os.path.join(BUILD, "JetBrainsPublication.kt")
 PLATFORMS = os.path.join(BUILD, "ComposePlatforms.kt")
 COORDINATES = os.path.join(ROOT, "extended", "COORDINATES.md")
@@ -93,28 +94,25 @@ class CheckTargets(unittest.TestCase):
     def test_catalogue_is_read(self):
         names = ct.read_platforms(PLATFORMS)
         paths = {project: supported for _, project, supported, _ in ct.read_catalog(CATALOG, names)}
-        self.assertIn(":lifecycle:lifecycle-common", paths)
-        self.assertNotIn("Android", paths[":lifecycle:lifecycle-common"])
+        # Lifecycle, SavedState, NavigationEvent and WindowManager are not published (upstream
+        # #3357, #3151): Google's androidx artifacts cover every target.
+        for gone in (":lifecycle:lifecycle-common", ":savedstate:savedstate", ":window:window-core"):
+            self.assertNotIn(gone, paths)
         self.assertEqual({"IosArm64", "IosSimulatorArm64"}, paths[":compose:ui:ui-uikit"])
         self.assertNotIn("MingwX64", paths[":navigation:navigation-common"])
-        self.assertIn("MingwX64", paths[":savedstate:savedstate"])
+        self.assertIn("MingwX64", paths[":compose:runtime:runtime"])
         self.assertIn("WasmJs", paths[":compose:ui:ui"])
         self.assertEqual({":compose:ui:ui-backhandler"}, ct.read_android_targets(CATALOG))
         self.assertNotIn("LinuxX64", paths[":compose:ui:ui"])
 
     def test_release_1_11_1_ext_1_fails(self):
         problems = self.run_check(
-            only=RELEASED, without=("lifecycle-common", "lifecycle-runtime", "lifecycle-viewmodel",
-                                    "lifecycle-viewmodel-savedstate", "lifecycle-runtime-compose",
-                                    "lifecycle-viewmodel-compose", "lifecycle-viewmodel-navigation3",
-                                    "navigation-compose", "navigation-common", "navigation-runtime",
-                                    "navigation3-ui", "navigationevent-compose", "savedstate",
-                                    "savedstate-compose", "window-core"))
+            only=RELEASED, without=("navigation-compose", "navigation-common", "navigation-runtime",
+                                    "navigation3-ui"))
         text = "\n".join(problems)
         for gap in ("ui-iosarm64", "ui-iossimulatorarm64", "ui-js", "ui-wasm-js", "runtime-tvosarm64",
-                    "runtime-watchosarm64", "runtime-mingwx64", "androidx.lifecycle:lifecycle-common",
-                    "androidx.navigation:navigation-compose", "androidx.savedstate:savedstate",
-                    "androidx.window:window-core"):
+                    "runtime-watchosarm64", "runtime-mingwx64", "androidx.navigation:navigation-compose",
+                    "androidx.navigation3:navigation3-ui"):
             self.assertIn(gap, text)
 
     def test_complete_bundle_passes(self):
