@@ -164,6 +164,7 @@ ext.repos.notOnMavenCentral = { content ->
     content.excludeGroupByRegex("androidx(\\..*)?")
     content.excludeGroupByRegex("com\\.android(\\..*)?")
     content.excludeGroup("com.google.testing.platform")
+    content.excludeGroup("org.nodejs")
     content.excludeModule("com.gradle", "develocity-gradle-plugin")
     content.excludeModule("com.gradle", "common-custom-user-data-gradle-plugin")
 }

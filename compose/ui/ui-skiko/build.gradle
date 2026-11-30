@@ -29,6 +29,8 @@ androidXMultiplatform {
         namespace = "androidx.compose.ui.skiko"
     }
     desktop()
+    linux()
+    mingwX64()
     mac()
     ios()
     js()
