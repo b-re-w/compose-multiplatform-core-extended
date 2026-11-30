@@ -53,9 +53,11 @@ common_modules=(
     compose:material:material-icons-core
     compose:material:material-ripple
     compose:material3:material3
+    compose:material3:material3-ripple
     compose:ui:ui
     compose:ui:ui-backhandler
     compose:ui:ui-geometry
+    compose:ui:ui-skiko
     compose:ui:ui-graphics
     compose:ui:ui-text
     compose:ui:ui-tooling-preview

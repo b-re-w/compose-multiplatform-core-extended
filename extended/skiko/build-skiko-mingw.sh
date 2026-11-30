@@ -141,7 +141,8 @@ fi
 skia_out="$skia/out/Release-windows-x64"
 
 # The C++ half, with skiko's own Windows defines (CommonTasksConfiguration.kt in the skiko
-# checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling.
+# checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling. C++20, as
+# Skia m156 headers use std::countl_zero, std::countr_zero and std::popcount from <bit>.
 out="$WORK/out/windows-x64"
 obj="$WORK/obj"
 rm -rf "$out" "$obj"
@@ -152,7 +153,7 @@ msvc_headers=(
     -imsvc "$xwin/sdk/include/um" -imsvc "$xwin/sdk/include/shared"
 )
 flags=(
-    --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++17 /O2 /MT /GR- /c /nologo
+    --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++20 /O2 /MT /GR- /c /nologo
     -Wno-everything "${msvc_headers[@]}"
     /DSK_ALLOW_STATIC_GLOBAL_INITIALIZERS=1 /DSK_FORCE_DISTANCE_FIELD_TEXT=0 /DSK_GAMMA_APPLY_TO_A8
     /DSK_GAMMA_SRGB /DSK_SCALAR_TO_FLOAT_EXCLUDED /DSK_SUPPORT_GPU=1 /DSK_GANESH /DSK_GL
