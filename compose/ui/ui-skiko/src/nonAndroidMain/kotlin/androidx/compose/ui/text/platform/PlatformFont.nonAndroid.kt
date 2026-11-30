@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.createPlatformFontFamilyResolver
 import androidx.compose.ui.util.fastMap
 import androidx.compose.ui.util.fastMapNotNull
 import kotlin.jvm.JvmName
+import org.jetbrains.skia.Data as SkData
 import org.jetbrains.skia.FontMgrWithFallback
 import org.jetbrains.skia.FontVariation as SkFontVariation
 import org.jetbrains.skia.Typeface as SkTypeface
@@ -158,6 +159,47 @@ fun Font(
     style = style,
     variationSettings = variationSettings,
 )
+
+/**
+ * Creates a Font from font file data Skia already holds.
+ *
+ * Every typeface loaded for this font refers to [data] instead of a copy of it, so the file
+ * is held in memory once, however many times the font is loaded. The other factories hand
+ * Skia a byte array, which Skia copies on every load while the array stays alive in the
+ * Kotlin heap as well.
+ *
+ * [data] must stay open for as long as the font is in use.
+ *
+ * @param identity Unique identity for a font. Used internally to distinguish fonts.
+ * @param data Skia data holding the font file.
+ * @param weight The weight of the font. The system uses this to match a font to a font request
+ * that is given in a [androidx.compose.ui.text.SpanStyle].
+ * @param style The style of the font, normal or italic. The system uses this to match a font to a
+ * font request that is given in a [androidx.compose.ui.text.SpanStyle].
+ *
+ * @see FontFamily
+ */
+@OptIn(InternalComposeUiApi::class)
+fun Font(
+    identity: String,
+    data: SkData,
+    weight: FontWeight = FontWeight.Normal,
+    style: FontStyle = FontStyle.Normal
+): Font = LoadedFont(
+    identity = identity,
+    getData = { data.bytes },
+    weight = weight,
+    style = style,
+    variationSettings = FontVariation.Settings(),
+    nativeData = data,
+)
+
+/**
+ * The font file as Skia data: the data the font was made from, shared rather than copied, or
+ * else a copy of the bytes [LoadedFont.data] returns.
+ */
+@OptIn(InternalComposeUiApi::class)
+internal fun LoadedFont.skiaData(): SkData = nativeData as? SkData ?: SkData.makeFromBytes(data)
 
 private class SkiaBackedTypeface(
     alias: String?,

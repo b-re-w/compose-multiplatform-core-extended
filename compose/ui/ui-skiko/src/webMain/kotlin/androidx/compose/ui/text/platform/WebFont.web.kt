@@ -35,7 +35,7 @@ internal actual fun loadTypeface(font: Font): SkTypeface {
         throw IllegalArgumentException("Unsupported font type: $font")
     }
     return when (font) {
-        is LoadedFont -> FontMgr.default.makeFromData(Data.makeFromBytes(font.data))
+        is LoadedFont -> FontMgr.default.makeFromData(font.skiaData())
             ?: error("loadTypeface makeFromData failed")
 
         is SystemFont -> FontMgr.default.legacyMakeTypeface(font.identity, font.skFontStyle)

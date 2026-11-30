@@ -92,6 +92,27 @@ class LoadedFont @InternalComposeUiApi constructor(
         style: FontStyle
     ) : this(identity, getData, weight, style, FontVariation.Settings())
 
+    /**
+     * The font file as the platform's own data, when the font was made from it (Skia's `Data` in
+     * ui-skiko): typefaces are made from it rather than from a copy of [data]. Not part of the
+     * font's identity.
+     */
+    @InternalComposeUiApi
+    var nativeData: Any? = null
+        private set
+
+    @InternalComposeUiApi
+    constructor(
+        identity: String,
+        getData: () -> ByteArray,
+        weight: FontWeight,
+        style: FontStyle,
+        variationSettings: FontVariation.Settings,
+        nativeData: Any,
+    ) : this(identity, getData, weight, style, variationSettings) {
+        this.nativeData = nativeData
+    }
+
     @ExperimentalTextApi
     override val loadingStrategy: FontLoadingStrategy = FontLoadingStrategy.Blocking
 
