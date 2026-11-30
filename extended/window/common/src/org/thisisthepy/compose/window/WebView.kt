@@ -43,6 +43,13 @@ data class WebViewConfig(
     val profileDirectory: String? = null,
     val devTools: Boolean = false,
     val userAgentSuffix: String? = null,
+    /**
+     * Windows only: the folder of a Fixed Version WebView2 runtime the application ships. Null
+     * takes the installed Evergreen runtime. A folder without a runtime fails creation through
+     * [WebViewListener.onFailed], never inside [WebViewHost.create]. Ignored elsewhere, where the
+     * webview is the system's.
+     */
+    val runtimeDirectory: String? = null,
 ) {
     init {
         require(url == null || html == null) { "url or html, not both" }

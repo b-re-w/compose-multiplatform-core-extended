@@ -72,6 +72,9 @@ typedef struct dxc_webview_config {
     int32_t script_count;
     int32_t dev_tools;
     const char *user_agent_suffix;
+    // Windows' Fixed Version WebView2 runtime (win32_webview.h); WebKitGTK is the system's, so
+    // this is ignored here.
+    const char *runtime_directory;
 } dxc_webview_config;
 
 int32_t dxc_webview_available(char *text, int32_t capacity);

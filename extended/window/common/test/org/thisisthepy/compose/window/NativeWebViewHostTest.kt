@@ -96,7 +96,7 @@ class NativeWebViewHostTest {
 
     @Test
     fun theViewIsMadeInTheParentWithTheBridgeScriptFirst() {
-        val (backend, _, _) = make(WebViewConfig(url = "app://x/", schemes = mapOf("app" to failing), documentStartScripts = listOf("mine()"), userAgentSuffix = "Ember/1", devTools = true))
+        val (backend, _, _) = make(WebViewConfig(url = "app://x/", schemes = mapOf("app" to failing), documentStartScripts = listOf("mine()"), userAgentSuffix = "Ember/1", devTools = true, runtimeDirectory = "C:\\apps\\ember\\webview2"))
         assertEquals(0x1234, backend.parent)
         val settings = backend.settings!!
         assertEquals(listOf("app"), settings.schemes)
@@ -104,6 +104,7 @@ class NativeWebViewHostTest {
         assertTrue("const post = ($POST);" in settings.scripts[0])
         assertEquals("mine()", settings.scripts[1])
         assertEquals("Ember/1", settings.userAgentSuffix)
+        assertEquals("C:\\apps\\ember\\webview2", settings.runtimeDirectory)
         assertTrue(settings.devTools)
         assertFailsWith<IllegalArgumentException> { NativeWebViewHost(0, FakeBackend(), POST).create(WebViewConfig(), Heard()) }
     }
