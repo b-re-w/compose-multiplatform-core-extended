@@ -66,6 +66,7 @@ object JetBrainsPublication {
             ComposeComponent(":compose:foundation:foundation-layout"),
             ComposeComponent(":compose:material:material"),
             ComposeComponent(":compose:material:material-navigation"),
+            ComposeComponent(":compose:material:material-icons-core"),
             ComposeComponent(":compose:material:material-ripple"),
             ComposeComponent(":compose:runtime:runtime", supportedPlatforms = ComposePlatforms.ALL),
             ComposeComponent(":compose:runtime:runtime-saveable", supportedPlatforms = ComposePlatforms.ALL),
