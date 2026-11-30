@@ -118,14 +118,30 @@ jobs:
       # starts once it has booted to the end; a test spawned into one still booting waited
       # past four minutes for its first page (fork-train-24, 46359861007). The newest iPhone is
       # booted here and waited for; the test prints the SIMULATOR_UDID it ran in.
-      - name: An iPhone simulator, booted to the end
+      # WKWebView loads a page in a web content process of its own, which a simulator only
+      # starts once it has booted to the end; a test spawned into one still booting waited
+      # past four minutes for its first page (fork-train-24, 46359861007). Amper's iOS test
+      # picks its simulator itself and takes no device option: the newest runtime, then an
+      # iPhone, the highest model number, Pro, Max, Plus, Air (Amper 0.13's selectBestIosDevice,
+      # read from its CLI). This boots that same one and waits for it; the test prints the
+      # SIMULATOR_UDID it ran in (46368627742 booted another and Amper's own was cold).
+      - name: The iPhone simulator Amper tests on, booted to the end
         run: |
           id="$(xcrun simctl list devices available -j | python3 -I -c '
-          import json, sys
-          devices = json.load(sys.stdin)["devices"]
-          ios = sorted((r for r in devices if "SimRuntime.iOS" in r), key=lambda r: [int(x) for x in r.rsplit("iOS-", 1)[1].split("-")])
-          phones = [d for d in devices[ios[-1]] if d["name"].startswith("iPhone")]
-          print(phones[-1]["udid"])')"
+          import json, re, sys
+          best = None
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-"):
+                  continue
+              version = [int(x) for x in runtime.rsplit("iOS-", 1)[1].split("-")]
+              for d in devices:
+                  kind = d["deviceTypeIdentifier"]
+                  number = re.search(r"(\d+)", kind.rsplit(".", 1)[-1])
+                  key = (version, "iPhone" in kind, int(number.group(1)) if number else 0,
+                         "Pro" in kind, "Max" in kind, "Plus" in kind, "Air" in kind)
+                  if best is None or key > best[0]:
+                      best = (key, d["udid"], d["name"])
+          print(best[1]); print(best[2], file=sys.stderr)')"
           echo "booting $id"
           xcrun simctl boot "$id" 2>/dev/null || true
           xcrun simctl bootstatus "$id" -b
