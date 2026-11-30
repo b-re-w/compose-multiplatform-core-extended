@@ -102,7 +102,7 @@ androidXMultiplatform {
             dependencies {
                 implementation(project(":compose:ui:ui-test-junit4"))
                 implementation("androidx.navigationevent:navigationevent-testing:$navigationEventVersion")
-                implementation(project(":navigationevent:navigationevent-compose"))
+                implementation("androidx.navigationevent:navigationevent-compose:${project.redirectVersions.get('androidx.navigationevent')}")
                 implementation(libs.truth)
                 implementation(libs.junit)
                 implementation(libs.skikoAwtRuntime)

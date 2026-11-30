@@ -98,7 +98,7 @@ androidXMultiplatform {
                 implementation(project(":compose:ui:ui"))
                 implementation(project(":compose:runtime:runtime"))
                 implementation("androidx.navigationevent:navigationevent-testing:$navigationEventVersion")
-                implementation(project(":navigationevent:navigationevent-compose"))
+                implementation("androidx.navigationevent:navigationevent-compose:${project.redirectVersions.get('androidx.navigationevent')}")
             }
         }
 

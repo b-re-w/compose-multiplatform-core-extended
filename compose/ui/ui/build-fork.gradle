@@ -108,7 +108,7 @@ androidXMultiplatform {
                 api(project(":compose:ui:ui-skiko"))
                 implementation(libs.atomicFu)
 
-                implementation(project(":navigationevent:navigationevent-compose"))
+                implementation("androidx.navigationevent:navigationevent-compose:${project.redirectVersions.get('androidx.navigationevent')}")
                 implementation("androidx.lifecycle:lifecycle-viewmodel-compose:$lifecycleVersion")
                 implementation("androidx.lifecycle:lifecycle-viewmodel-savedstate:$lifecycleVersion")
             }

@@ -72,7 +72,7 @@ androidXMultiplatform {
             implementation(libs.kotlinTest)
             implementation(project(":compose:ui:ui-test"))
             implementation("androidx.navigationevent:navigationevent-testing:$navigationEventVersion")
-            implementation(project(":navigationevent:navigationevent-compose"))
+            implementation("androidx.navigationevent:navigationevent-compose:${project.redirectVersions.get('androidx.navigationevent')}")
         }
 
         // TODO: Align naming: nonAndroidMain
