@@ -23,10 +23,27 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on
   `pollDescriptors()` and calls `pump()` while a view lives. Windows and Linux share one C
   contract and one Kotlin layer above it, common's `NativeWebViewHost`.
-
+- **Fix.** A modifier key pressed or let go alone reaches the scene, and
+  `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
+  focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the
+  key's press or release (`AppKitModifierKeys`, shared), the X11 windows number the modifier
+  keysyms, and the scene's window info reads what the window heard instead of Compose's global,
+  which only the AWT window set. Losing the keyboard lets go of every modifier.
+- **Change.** The Win32 window's events are in the shared numbering, as the macOS and X11
+  windows' are: a key as its AppKit key code and modifiers as NSEvent's bits (common's
+  `Win32Keys`, applied by both readers), with Shift, Control and Alt sided. A consumer that
+  mapped the raw virtual keys and the 1/2/4/8 modifier bits itself reads the shared ones now.
+  The scene also knows the punctuation keys and Caps Lock.
 - **Fix.** The macOS Kotlin/Native full-size window hides its toolbar and clears the caption
   in full screen, removing the opaque band above the content. It restores the previous toolbar
   visibility and windowed caption when full screen ends or AppKit cannot enter it. (#323)
+
+### Design systems (`org.thisisthepy.compose.designsystem`)
+
+- **New.** `ColorRole.HoverHighlight`, the see-through highlight behind a hovered or found range
+  in a code editor (compose-rust #1090). Each system's accent at Code-OSS's 15 % (light) and
+  25 % (dark); Fluent takes Code-OSS's own `editor.hoverHighlightBackground`. Liquid Glass
+  takes Cupertino's.
 
 ### Packaging templates (`extended/packaging`)
 
