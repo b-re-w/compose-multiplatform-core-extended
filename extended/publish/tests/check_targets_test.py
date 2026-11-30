@@ -45,7 +45,7 @@ def component(bundle, group, artifact, variants=()):
 
 
 def suffix(target):
-    """The artifact suffix; lifecycle-common (a jvm() module) is made special by the caller."""
+    """The artifact suffix of a target's component."""
     return {"Desktop": "desktop", "WasmJs": "wasm-js"}.get(target, target.lower())
 
 
@@ -78,8 +78,7 @@ def make_bundle(bundle, only=None, without=(), no_variants_for=()):
         component(bundle, group, artifact, variants)
         if not custom:
             for target in built:
-                name = "jvm" if target == "Desktop" and project in ct.SPECIAL_JVM_COMPONENTS else suffix(target)
-                component(bundle, group, f"{artifact}-{name}")
+                component(bundle, group, f"{artifact}-{suffix(target)}")
 
 
 class CheckTargets(unittest.TestCase):

@@ -41,7 +41,9 @@ jobs:
           # Only files whose net change against the base is non-empty count. A commit that
           # adds a line another commit reverts leaves no net change and is ignored.
           net=$(git diff --name-only origin/base...HEAD -- '*.api' ':!extended' || true)
-          for c in $(git rev-list --no-merges origin/base..HEAD); do
+          # The branch's own commits only (--first-parent): a base move merges upstream's history,
+          # whose commits are upstream's and were never this fork's to label (#355, v1.13.0-rc01).
+          for c in $(git rev-list --first-parent --no-merges origin/base..HEAD); do
             [ -z "$net" ] && break
             files=$(git diff-tree --no-commit-id --name-only -r "$c" | grep -x -F "$net" || true)
             [ -z "$files" ] && continue
