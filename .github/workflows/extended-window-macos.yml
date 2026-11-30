@@ -103,15 +103,12 @@ jobs:
 
       # WKWebView loads a page in a web content process of its own, which a simulator only
       # starts once it has booted to the end; a test spawned into one still booting waited
-      # past four minutes for its first page (fork-train-24, 46359861007). The newest iPhone is
-      # booted here and waited for; the test prints the SIMULATOR_UDID it ran in.
-      # WKWebView loads a page in a web content process of its own, which a simulator only
-      # starts once it has booted to the end; a test spawned into one still booting waited
       # past four minutes for its first page (fork-train-24, 46359861007). Amper's iOS test
-      # picks its simulator itself and takes no device option: the newest runtime, then an
-      # iPhone, the highest model number, Pro, Max, Plus, Air (Amper 0.13's selectBestIosDevice,
-      # read from its CLI). This boots that same one and waits for it; the test prints the
-      # SIMULATOR_UDID it ran in (46368627742 booted another and Amper's own was cold).
+      # takes no device option and picks the simulator itself, so this boots the one it will
+      # pick. Amper 0.13's selectBestIosDevice, read from the bytecode of its CLI: among the
+      # available iOS devices, the newest runtime, then an iPhone, the highest number from
+      # "iPhone-([0-9]+)", then NOT Pro, NOT Max, NOT Plus, NOT Air; on a tie the first one
+      # listed (maxWithOrNull). 46378598261 ranked Pro and Max first and booted another one.
       - name: The iPhone simulator Amper tests on, booted to the end
         run: |
           id="$(xcrun simctl list devices available -j | python3 -I -c '
@@ -123,20 +120,30 @@ jobs:
               version = [int(x) for x in runtime.rsplit("iOS-", 1)[1].split("-")]
               for d in devices:
                   kind = d["deviceTypeIdentifier"]
-                  number = re.search(r"(\d+)", kind.rsplit(".", 1)[-1])
+                  number = re.search(r"iPhone-([0-9]+)", kind)
                   key = (version, "iPhone" in kind, int(number.group(1)) if number else 0,
-                         "Pro" in kind, "Max" in kind, "Plus" in kind, "Air" in kind)
+                         "Pro" not in kind, "Max" not in kind, "Plus" not in kind,
+                         "Air" not in kind)
                   if best is None or key > best[0]:
                       best = (key, d["udid"], d["name"])
           print(best[1]); print(best[2], file=sys.stderr)')"
           echo "booting $id"
           xcrun simctl boot "$id" 2>/dev/null || true
           xcrun simctl bootstatus "$id" -b
+          echo "BOOTED_SIMULATOR=$id" >> "$GITHUB_ENV"
 
       - name: Test
         run: |
+          set -o pipefail
           ./kotlin test -p macosArm64 -m apple-webview
-          ./kotlin test -p iosSimulatorArm64 -m apple-webview
+          # The test prints the simulator it ran in; a different one means the ranking above
+          # no longer matches Amper's, and the test ran cold.
+          ./kotlin test -p iosSimulatorArm64 -m apple-webview 2>&1 | tee ios-test.log
+          ran="$(sed -n 's/.*simulator: \([0-9A-F-]\{36\}\).*/\1/p' ios-test.log | head -1)"
+          if [ "$ran" != "$BOOTED_SIMULATOR" ]; then
+            echo "::error::Amper ran the iOS test in $ran, not the booted $BOOTED_SIMULATOR"
+            exit 1
+          fi
           ./kotlin test -p macosArm64 -m macos
 
       - name: What the test link was given (on failure)
