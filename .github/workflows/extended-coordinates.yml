@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
   # answers runners that share an address with 429 Too Many Requests (fork-train-16).
   COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
 
@@ -27,8 +27,8 @@ jobs:
             extended/skiko
             extended/publish-local-all.sh
             extended/window/scripts
-            buildSrc/repos.gradle
-            settings.gradle
+            buildSrc-fork/repos.gradle
+            settings-plugin-management-fork.gradle
             gradlew
             gradle/wrapper
             .github/workflows
@@ -52,7 +52,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: The Maven mirror in buildSrc/repos.gradle
+      - name: The Maven mirror in buildSrc-fork/repos.gradle
         run: extended/compose/tests/maven-mirror.test.sh
 
       - name: Every workflow running the Gradle build names the Maven mirror

@@ -45,6 +45,8 @@ androidXMultiplatform {
         }
     }
     desktop()
+    linux()
+    mingwX64()
     mac()
     ios()
     js()
@@ -96,7 +98,7 @@ androidXMultiplatform {
                 implementation(project(":compose:ui:ui"))
                 implementation(project(":compose:runtime:runtime"))
                 implementation("androidx.navigationevent:navigationevent-testing:$navigationEventVersion")
-                implementation("androidx.navigationevent:navigationevent-compose:$navigationEventVersion")
+                implementation(project(":navigationevent:navigationevent-compose"))
             }
         }
 

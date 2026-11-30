@@ -2,7 +2,7 @@
 # stability (VersionTest) and the other tests under buildSrc-tests/src/test/java/org/jetbrains.
 # `:buildSrc-tests` is not part of the fork's build (settings.gradle includes the COMPOSE
 # subset only), so extended/compose/buildsrc-tests compiles them against the buildSrc jars the
-# fork's build leaves in out/buildSrc and runs them.
+# fork's build leaves in out/buildSrc-fork and runs them.
 name: Fork buildSrc tests
 
 on:

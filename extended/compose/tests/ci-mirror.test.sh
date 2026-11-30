@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that every workflow running this fork's Gradle build names the Maven mirror
-# (COMPOSE_MAVEN_MIRROR, which buildSrc/repos.gradle asks before Maven Central), and every one
+# (COMPOSE_MAVEN_MIRROR, which buildSrc-fork/repos.gradle asks before Maven Central), and every one
 # running the Kotlin toolchain (Amper: ./kotlin, kotlin.bat) points its Maven Central at it
 # (KOTLIN_DEFAULT_MAVEN_CENTRAL_URL, which Amper reads in place of repo1.maven.org), in its own
 # top-level env. A workflow called with workflow_call does not inherit its caller's env, so each
@@ -33,7 +33,7 @@ for workflow in "$workflows"/*.yml; do
         fail "$(basename "$workflow") runs the Gradle build and does not set COMPOSE_MAVEN_MIRROR in its top-level env"
     # The Gradle Plugin Portal answers what it does not host with a redirect to Maven Central,
     # so as a mirror it hands Central's 429 back and Gradle disables it, failing the build
-    # (fork-train-23). buildSrc/repos.gradle asks it for the one module it hosts that Google's
+    # (fork-train-23). buildSrc-fork/repos.gradle asks it for the one module it hosts that Google's
     # copy of Central lacks, and nothing else.
     elif top_level_env "$workflow" | grep -E '^  COMPOSE_MAVEN_MIRROR:' | grep -qF "$plugin_portal"; then
         fail "$(basename "$workflow") names $plugin_portal in COMPOSE_MAVEN_MIRROR, which redirects to Maven Central"
