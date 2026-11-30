@@ -52,8 +52,11 @@ jobs:
         run: |
           set -euo pipefail
           cc -c -O1 -fPIC -Ilinux-webview/cinterop/include -o build/x11_webview.o linux-webview/cinterop/include/x11_webview.c
+          # nm read once: grep -q stops at the first match, and nm writing into the closed pipe dies
+          # of SIGPIPE, which pipefail turned into a missing symbol (fork-train-24, macosArm64).
+          symbols="$(nm build/x11_webview.o)"
           for name in $(grep -hoE 'dxc_webview_[a-z_]+\(' linux-webview/cinterop/include/dxc_webview.h | tr -d '(' | sort -u); do
-            nm build/x11_webview.o | grep -q " T $name\$" || { echo "x11_webview.c defines no $name" >&2; exit 1; }
+            grep -q " T $name\$" <<< "$symbols" || { echo "x11_webview.c defines no $name" >&2; exit 1; }
           done
 
       - name: The probe, against WebKitGTK

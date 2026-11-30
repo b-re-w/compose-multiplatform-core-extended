@@ -163,9 +163,62 @@ static COLORREF screen_pixel(int x, int y) {
     return c;
 }
 
-int main(void) {
+static HWND make_parent(void) {
+    WNDCLASSEXW wc = {sizeof(wc)};
+    wc.lpfnWndProc = parent_proc;
+    wc.hInstance = GetModuleHandleW(NULL);
+    wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
+    wc.lpszClassName = L"DxcWebViewProbe";
+    RegisterClassExW(&wc);
+    return CreateWindowExW(WS_EX_TOPMOST, L"DxcWebViewProbe", L"webview probe", WS_POPUP | WS_VISIBLE, 50, 50, 400,
+                           300, NULL, NULL, wc.hInstance, NULL);
+}
+
+// A missing runtime, in a process of its own (the probe run again with --missing-runtime): the
+// runtime folder is set before anything asks WebView2 for its runtime, and nothing it starts
+// shares the main view's profile. Creation fails later, never inside create.
+static int missing_runtime(void) {
+    HWND parent = make_parent();
+    CHECK(parent != NULL, "no parent window");
+    dxc_webview_callbacks callbacks = {NULL, 7, on_event, on_navigation};
+    dxc_webview *missing = dxc_webview_create((int64_t)(intptr_t)parent, NULL, &callbacks);
+    CHECK(missing != NULL, "create returned NULL for a missing runtime");
+    CHECK(!failed && !ready, "a missing runtime was reported inside create");
+    pump_until(is_ready, 30);
+    CHECK(failed && !ready, "a missing runtime did not fail creation (%s)", ready ? "it became ready" : "no answer");
+    printf("webview probe: missing runtime: %s\n", last_failure);
+    dxc_webview_destroy(missing);
+    DestroyWindow(parent);
+    return failures ? 1 : 0;
+}
+
+static int run_missing_runtime(void) {
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(NULL, self, MAX_PATH);
+    wchar_t line[MAX_PATH + 32];
+    wsprintfW(line, L"\"%s\" --missing-runtime", self);
+    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\no-such-webview2-runtime");
+    STARTUPINFOW si = {sizeof(si)};
+    PROCESS_INFORMATION pi;
+    BOOL started = CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", NULL);
+    if (!started) return -1;
+    WaitForSingleObject(pi.hProcess, 60000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return (int)code;
+}
+
+int main(int argc, char **argv) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(NULL);
+    setvbuf(stdout, NULL, _IONBF, 0);
+    if (argc > 1 && strcmp(argv[1], "--missing-runtime") == 0) return missing_runtime();
+
+    int missing = run_missing_runtime();
+    CHECK(missing == 0, "the missing-runtime probe failed (%d)", missing);
 
     char version[256];
     int available = dxc_webview_available(version, sizeof(version));
@@ -173,27 +226,9 @@ int main(void) {
     CHECK(available, "the WebView2 runtime is not found: %s", version);
     if (!available) return 1;
 
-    WNDCLASSEXW wc = {sizeof(wc)};
-    wc.lpfnWndProc = parent_proc;
-    wc.hInstance = GetModuleHandleW(NULL);
-    wc.hbrBackground = (HBRUSH)GetStockObject(WHITE_BRUSH);
-    wc.lpszClassName = L"DxcWebViewProbe";
-    RegisterClassExW(&wc);
-    HWND parent = CreateWindowExW(WS_EX_TOPMOST, L"DxcWebViewProbe", L"webview probe", WS_POPUP | WS_VISIBLE, 50, 50,
-                                  400, 300, NULL, NULL, wc.hInstance, NULL);
+    HWND parent = make_parent();
     CHECK(parent != NULL, "no parent window");
-
-    // A missing runtime: creation fails later, never inside create.
-    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\no-such-webview2-runtime");
     dxc_webview_callbacks callbacks = {NULL, 7, on_event, on_navigation};
-    dxc_webview *missing = dxc_webview_create((int64_t)(intptr_t)parent, NULL, &callbacks);
-    CHECK(missing != NULL, "create returned NULL for a missing runtime");
-    CHECK(!failed && !ready, "a missing runtime was reported inside create");
-    CHECK(pump_until(is_ready, 30) && failed && !ready, "a missing runtime did not fail creation");
-    printf("webview probe: missing runtime: %s\n", last_failure);
-    dxc_webview_destroy(missing);
-    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", NULL);
-    failed = 0;
 
     const char *schemes[] = {"app"};
     dxc_webview_config config = {0};
