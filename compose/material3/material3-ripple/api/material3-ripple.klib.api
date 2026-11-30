@@ -1,11 +1,11 @@
 // Klib ABI Dump
-// Targets: [iosArm64, iosSimulatorArm64, js, macosArm64, wasmJs]
+// Targets: [iosArm64, iosSimulatorArm64, js, linuxArm64, linuxX64, macosArm64, mingwX64, wasmJs]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
 // - Show declarations: true
 
-// Library unique name: <org.jetbrains.compose.material3:material3-ripple>
+// Library unique name: <org.thisisthepy.compose.material3:material3-ripple>
 final class androidx.compose.material3.ripple/RippleNodeConfiguration { // androidx.compose.material3.ripple/RippleNodeConfiguration|null[0]
     constructor <init>(kotlin/Boolean, androidx.compose.ui.unit/Dp, androidx.compose.ui.graphics/ColorProducer, androidx.compose.material3.ripple/RippleNodeConfiguration.PressConfiguration, androidx.compose.material3.ripple/RippleNodeConfiguration.FocusConfiguration, androidx.compose.material3.ripple/RippleNodeConfiguration.HoverConfiguration, androidx.compose.material3.ripple/RippleNodeConfiguration.DragConfiguration) // androidx.compose.material3.ripple/RippleNodeConfiguration.<init>|<init>(kotlin.Boolean;androidx.compose.ui.unit.Dp;androidx.compose.ui.graphics.ColorProducer;androidx.compose.material3.ripple.RippleNodeConfiguration.PressConfiguration;androidx.compose.material3.ripple.RippleNodeConfiguration.FocusConfiguration;androidx.compose.material3.ripple.RippleNodeConfiguration.HoverConfiguration;androidx.compose.material3.ripple.RippleNodeConfiguration.DragConfiguration){}[0]
 

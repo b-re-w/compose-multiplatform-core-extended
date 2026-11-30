@@ -131,8 +131,8 @@ public final class androidx/compose/ui/CombinedModifier : androidx/compose/ui/Mo
 public final class androidx/compose/ui/ComposableSingletons$ImageComposeScene_skikoKt {
 	public static final field INSTANCE Landroidx/compose/ui/ComposableSingletons$ImageComposeScene_skikoKt;
 	public fun <init> ()V
-	public final fun getLambda$-120220721$org_jetbrains_compose_ui_ui ()Lkotlin/jvm/functions/Function2;
-	public final fun getLambda$1296475654$org_jetbrains_compose_ui_ui ()Lkotlin/jvm/functions/Function2;
+	public final fun getLambda$-120220721$org_thisisthepy_compose_ui_ui ()Lkotlin/jvm/functions/Function2;
+	public final fun getLambda$1296475654$org_thisisthepy_compose_ui_ui ()Lkotlin/jvm/functions/Function2;
 }
 
 public abstract interface class androidx/compose/ui/ComposeDesktopEntryPoint {
@@ -2779,7 +2779,7 @@ public abstract interface class androidx/compose/ui/layout/BeyondBoundsLayoutPro
 public final class androidx/compose/ui/layout/ComposableSingletons$SubcomposeLayoutKt {
 	public static final field INSTANCE Landroidx/compose/ui/layout/ComposableSingletons$SubcomposeLayoutKt;
 	public fun <init> ()V
-	public final fun getLambda$641200809$org_jetbrains_compose_ui_ui ()Lkotlin/jvm/functions/Function2;
+	public final fun getLambda$641200809$org_thisisthepy_compose_ui_ui ()Lkotlin/jvm/functions/Function2;
 }
 
 public abstract interface class androidx/compose/ui/layout/ContentScale {
@@ -4349,6 +4349,7 @@ public final class androidx/compose/ui/semantics/SemanticsProperties {
 	public final fun getError ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
 	public final fun getFillableData ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
 	public final fun getFocused ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
+	public final fun getHasPopup ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
 	public final fun getHeading ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
 	public final fun getHideFromAccessibility ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
 	public final fun getHintText ()Landroidx/compose/ui/semantics/SemanticsPropertyKey;
@@ -4414,6 +4415,7 @@ public final class androidx/compose/ui/semantics/SemanticsPropertiesKt {
 	public static final fun getEditableText (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)Landroidx/compose/ui/text/AnnotatedString;
 	public static final fun getFillableData (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)Landroidx/compose/ui/autofill/FillableData;
 	public static final fun getFocused (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)Z
+	public static final fun getHasPopup (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)Z
 	public static final fun getHintText (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)Ljava/lang/String;
 	public static final fun getHorizontalScrollAxisRange (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)Landroidx/compose/ui/semantics/ScrollAxisRange;
 	public static final fun getImeAction (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;)I
@@ -4496,6 +4498,7 @@ public final class androidx/compose/ui/semantics/SemanticsPropertiesKt {
 	public static final fun setEditableText (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Landroidx/compose/ui/text/AnnotatedString;)V
 	public static final fun setFillableData (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Landroidx/compose/ui/autofill/FillableData;)V
 	public static final fun setFocused (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Z)V
+	public static final fun setHasPopup (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Z)V
 	public static final fun setHintText (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Ljava/lang/String;)V
 	public static final fun setHorizontalScrollAxisRange (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;Landroidx/compose/ui/semantics/ScrollAxisRange;)V
 	public static final fun setImeAction-4L7nppU (Landroidx/compose/ui/semantics/SemanticsPropertyReceiver;I)V
@@ -4602,7 +4605,7 @@ public final class androidx/compose/ui/window/AwtWindow_desktopKt {
 public final class androidx/compose/ui/window/ComposableSingletons$Tray_desktopKt {
 	public static final field INSTANCE Landroidx/compose/ui/window/ComposableSingletons$Tray_desktopKt;
 	public fun <init> ()V
-	public final fun getLambda$-2071755610$org_jetbrains_compose_ui_ui ()Lkotlin/jvm/functions/Function3;
+	public final fun getLambda$-2071755610$org_thisisthepy_compose_ui_ui ()Lkotlin/jvm/functions/Function3;
 }
 
 public final class androidx/compose/ui/window/DesktopPopup_desktopKt {

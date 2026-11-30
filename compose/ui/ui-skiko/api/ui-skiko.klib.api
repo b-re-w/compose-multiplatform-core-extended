@@ -1,11 +1,11 @@
 // Klib ABI Dump
-// Targets: [iosArm64, iosSimulatorArm64, js, macosArm64, wasmJs]
+// Targets: [iosArm64, iosSimulatorArm64, js, linuxArm64, linuxX64, macosArm64, mingwX64, wasmJs]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
 // - Show declarations: true
 
-// Library unique name: <org.jetbrains.compose.ui:ui-skiko>
+// Library unique name: <org.thisisthepy.compose.ui:ui-skiko>
 final class androidx.compose.ui.text.platform/FontLoadResult { // androidx.compose.ui.text.platform/FontLoadResult|null[0]
     constructor <init>(org.jetbrains.skia/Typeface?, kotlin.collections/List<kotlin/String>) // androidx.compose.ui.text.platform/FontLoadResult.<init>|<init>(org.jetbrains.skia.Typeface?;kotlin.collections.List<kotlin.String>){}[0]
 
@@ -72,6 +72,7 @@ final fun androidx.compose.ui.text.platform/Font(kotlin/String, kotlin/ByteArray
 final fun androidx.compose.ui.text.platform/Font(kotlin/String, kotlin/ByteArray, androidx.compose.ui.text.font/FontWeight = ..., androidx.compose.ui.text.font/FontStyle = ..., androidx.compose.ui.text.font/FontVariation.Settings = ...): androidx.compose.ui.text.font/Font // androidx.compose.ui.text.platform/Font|Font(kotlin.String;kotlin.ByteArray;androidx.compose.ui.text.font.FontWeight;androidx.compose.ui.text.font.FontStyle;androidx.compose.ui.text.font.FontVariation.Settings){}[0]
 final fun androidx.compose.ui.text.platform/Font(kotlin/String, kotlin/Function0<kotlin/ByteArray>, androidx.compose.ui.text.font/FontWeight = ..., androidx.compose.ui.text.font/FontStyle = ...): androidx.compose.ui.text.font/Font // androidx.compose.ui.text.platform/Font|Font(kotlin.String;kotlin.Function0<kotlin.ByteArray>;androidx.compose.ui.text.font.FontWeight;androidx.compose.ui.text.font.FontStyle){}[0]
 final fun androidx.compose.ui.text.platform/Font(kotlin/String, kotlin/Function0<kotlin/ByteArray>, androidx.compose.ui.text.font/FontWeight = ..., androidx.compose.ui.text.font/FontStyle = ..., androidx.compose.ui.text.font/FontVariation.Settings = ...): androidx.compose.ui.text.font/Font // androidx.compose.ui.text.platform/Font|Font(kotlin.String;kotlin.Function0<kotlin.ByteArray>;androidx.compose.ui.text.font.FontWeight;androidx.compose.ui.text.font.FontStyle;androidx.compose.ui.text.font.FontVariation.Settings){}[0]
+final fun androidx.compose.ui.text.platform/Font(kotlin/String, org.jetbrains.skia/Data, androidx.compose.ui.text.font/FontWeight = ..., androidx.compose.ui.text.font/FontStyle = ...): androidx.compose.ui.text.font/Font // androidx.compose.ui.text.platform/Font|Font(kotlin.String;org.jetbrains.skia.Data;androidx.compose.ui.text.font.FontWeight;androidx.compose.ui.text.font.FontStyle){}[0]
 final fun androidx.compose.ui.text.platform/Typeface(org.jetbrains.skia/Typeface, kotlin/String? = ...): androidx.compose.ui.text.font/Typeface // androidx.compose.ui.text.platform/Typeface|Typeface(org.jetbrains.skia.Typeface;kotlin.String?){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop_getter|androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop_getter|androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop_getter(){}[0]
