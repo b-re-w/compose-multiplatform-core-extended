@@ -148,6 +148,9 @@ add_module() {
     add_task "${optional}:$1:publish$2PublicationToMavenLocal"
     add_task "?:$1:publishKotlinMultiplatformPublicationToMavenLocal"
     add_task "?:$1:publishKotlinMultiplatformDecoratedPublicationToMavenLocal"
+    # From v1.13.0-rc01 a root's Android variant is this fork's own -android coordinate, an
+    # empty AAR that redirects to androidx, so whatever publishes the root publishes it too.
+    add_task "?:$1:publishAndroidPublicationToMavenLocal"
 }
 windows=0
 js=0

@@ -19,31 +19,32 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.Dispatchers
-import org.jetbrains.skia.Surface
-import org.thisisthepy.compose.window.WindowEvent
 import kotlin.test.Test
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Surface
+import org.thisisthepy.compose.window.WindowEvent
 
 /** What the scene does when the window says the pointer or the keyboard went to a native view. */
 class SceneNativeViewTest {
 
     private fun withScene(content: @androidx.compose.runtime.Composable () -> Unit, body: (ComposeScene, () -> Unit) -> Unit) {
+        val recomposer = sceneTestRecomposer()
         val scene = CanvasLayersComposeScene(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            frameRecomposer = recomposer,
         )
         val canvas = Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas()
         var time = 0L
-        val frame = { scene.render(canvas, time); time += 16_000_000L }
+        val frame = { scene.renderFrame(recomposer, canvas, time); time += 16_000_000L }
         try {
             scene.setContent(content)
             frame()
             body(scene, frame)
         } finally {
             scene.close()
+            recomposer.close()
         }
     }
 

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asComposeCanvas
@@ -18,13 +19,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.verticalScroll
-import kotlinx.coroutines.Dispatchers
-import org.jetbrains.skia.Surface
-import org.thisisthepy.compose.window.WindowEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Surface
+import org.thisisthepy.compose.window.WindowEvent
 
 /**
  * A scroll reaches the scene where the pointer is.
@@ -43,10 +42,11 @@ class SceneScrollTest {
         val corner = ArrayList<Heard>()
         val far = ArrayList<Heard>()
         val pointer = ScenePointer()
+        val recomposer = sceneTestRecomposer()
         val scene = CanvasLayersComposeScene(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            frameRecomposer = recomposer,
         )
         fun Modifier.scrolls(into: MutableList<Heard>) = pointerInput(Unit) {
             awaitPointerEventScope {
@@ -64,10 +64,11 @@ class SceneScrollTest {
                 Box(Modifier.size(30.dp).scrolls(corner))
                 Box(Modifier.offset { IntOffset(60, 60) }.size(30.dp).scrolls(far))
             }
-            scene.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
+            scene.renderFrame(recomposer, Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
             body({ scene.receive(it, pointer) }, corner, far)
         } finally {
             scene.close()
+            recomposer.close()
         }
     }
 
@@ -113,14 +114,15 @@ class SceneScrollTest {
     @Test
     fun a_scroll_asking_for_what_is_below_moves_a_column_forward_and_back() {
         val state = ScrollState(0)
+        val recomposer = sceneTestRecomposer()
         val scene = CanvasLayersComposeScene(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            frameRecomposer = recomposer,
         )
         val canvas = Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas()
         var time = 0L
-        fun frames() = repeat(60) { scene.render(canvas, time); time += 16_000_000L }
+        fun frames() = repeat(60) { scene.renderFrame(recomposer, canvas, time); time += 16_000_000L }
         val pointer = ScenePointer()
         try {
             scene.setContent {
@@ -139,6 +141,7 @@ class SceneScrollTest {
             assertTrue(state.value in 1 until down, "a line asking for what is above moves it back, from $down to ${state.value}")
         } finally {
             scene.close()
+            recomposer.close()
         }
     }
 }
