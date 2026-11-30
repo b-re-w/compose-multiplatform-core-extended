@@ -11,6 +11,7 @@ import kotlinx.cinterop.interpretObjCPointerOrNull
 import kotlinx.cinterop.toCPointer
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
+import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
@@ -93,6 +94,8 @@ class AppleWebViewIosTest {
 
     @Test
     fun the_handle_is_a_uiview_and_a_page_answers_scripts_as_json() {
+        // Which simulator the test runs in, to read against the one the workflow booted.
+        println("simulator: ${NSProcessInfo.processInfo.environment["SIMULATOR_UDID"]}")
         assertEquals(WebViewAvailability.Available, AppleWebViewHost().availability)
         val (view, heard) = open(WebViewConfig(html = "<!doctype html><title>T</title>", baseUrl = "app://test/", schemes = noScheme))
         val handle = interpretObjCPointerOrNull<UIView>(view.handle.toCPointer<CPointed>()!!.rawValue)

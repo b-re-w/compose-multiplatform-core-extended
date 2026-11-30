@@ -101,6 +101,22 @@ jobs:
       - name: Check that every window klib has a globally unique name
         run: ./scripts/check-klib-names.sh --built .
 
+      # WKWebView loads a page in a web content process of its own, which a simulator only
+      # starts once it has booted to the end; a test spawned into one still booting waited
+      # past four minutes for its first page (fork-train-24, 46359861007). The newest iPhone is
+      # booted here and waited for; the test prints the SIMULATOR_UDID it ran in.
+      - name: An iPhone simulator, booted to the end
+        run: |
+          id="$(xcrun simctl list devices available -j | python3 -I -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          ios = sorted((r for r in devices if "SimRuntime.iOS" in r), key=lambda r: [int(x) for x in r.rsplit("iOS-", 1)[1].split("-")])
+          phones = [d for d in devices[ios[-1]] if d["name"].startswith("iPhone")]
+          print(phones[-1]["udid"])')"
+          echo "booting $id"
+          xcrun simctl boot "$id" 2>/dev/null || true
+          xcrun simctl bootstatus "$id" -b
+
       - name: Test
         run: |
           ./kotlin test -p macosArm64 -m apple-webview
