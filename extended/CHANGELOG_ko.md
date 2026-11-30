@@ -17,10 +17,25 @@
   `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`) 와 링크되어 애플리케이션 옆에 로더 DLL 을
   두지 않습니다. 페이지에서 Tab 으로 나가는 것과 제목은 이제 어느 페이지에서든 받고, 메시지는
   여전히 애플리케이션 자신의 페이지에서만 받습니다.
-
+- **수정.** 수정 키만 눌렀다 떼도 장면에 키로 도착하고, `LocalWindowInfo.current.keyboardModifiers` 가
+  포인터 이동이나 포커스된 필드 없이도 눌린 키를 따릅니다 (#337, compose-rust #1089). 두 macOS 창은
+  `flagsChanged:` 를 그 키의 누름이나 뗌으로 바꾸고(공유 `AppKitModifierKeys`), X11 창은 수정 키의
+  keysym 에 번호를 붙이며, 장면의 창 정보는 AWT 창만 설정하던 Compose 전역값 대신 창이 들은 것을
+  읽습니다. 키보드를 잃으면 모든 수정 키를 뗀 것으로 봅니다.
+- **바뀐 것.** Win32 창의 이벤트가 macOS 와 X11 창처럼 공유 번호 체계를 씁니다. 키는 AppKit 키 코드로,
+  수정 키는 NSEvent 비트로 옵니다(공통 `Win32Keys`, 두 리더 모두 적용). Shift, Control, Alt 는 좌우를
+  구분합니다. 원래 가상 키와 1/2/4/8 수정 비트를 직접 해석하던 소비자는 이제 공유 값을 읽습니다.
+  장면은 문장 부호 키와 Caps Lock 도 압니다.
 - **수정.** macOS Kotlin/Native의 전체 크기 콘텐츠 창은 전체 화면에서 도구 막대와 캡션을 숨겨 콘텐츠 위의
   불투명한 띠를 없앱니다. 전체 화면을 종료하거나 AppKit이 전체 화면에 진입하지 못하면 도구 막대가 보이던 상태와
   창 모드의 캡션을 복원합니다. (#323)
+
+### 디자인 시스템 (`org.thisisthepy.compose.designsystem`)
+
+- **추가.** `ColorRole.HoverHighlight`: 코드 편집기에서 마우스를 올린 범위나 찾은 범위 뒤에 칠하는 비치는
+  강조색입니다 (compose-rust #1090). 각 시스템의 강조색을 Code-OSS 처럼 밝은 모드 15 %, 어두운 모드 25 %
+  로 씁니다. Fluent 는 Code-OSS 의 `editor.hoverHighlightBackground` 그대로이고, Liquid Glass 는
+  Cupertino 의 값을 씁니다.
 
 ### 패키징 템플릿 (`extended/packaging`)
 
