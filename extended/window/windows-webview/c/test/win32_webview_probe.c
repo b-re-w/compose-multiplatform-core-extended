@@ -168,59 +168,34 @@ static HWND make_parent(void) {
                            300, NULL, NULL, wc.hInstance, NULL);
 }
 
-// A missing runtime, in a process of its own (the probe run again with --missing-runtime): the
-// runtime folder is set before anything asks WebView2 for its runtime, and nothing it starts
-// shares the main view's profile. Creation fails later, never inside create.
-static int missing_runtime(void) {
-    HWND parent = make_parent();
-    CHECK(parent != NULL, "no parent window");
-    dxc_webview_callbacks callbacks = {NULL, on_event, on_navigation};
-    dxc_webview *missing = dxc_webview_create((int64_t)(intptr_t)parent, NULL, &callbacks);
+// A missing runtime: a runtime_directory that holds none (a CI runner always has the Evergreen
+// runtime installed, and it wins over WEBVIEW2_BROWSER_EXECUTABLE_FOLDER). Creation fails later,
+// through DXC_WEBVIEW_FAILED, never inside create.
+static void missing_runtime(HWND parent, const dxc_webview_callbacks *callbacks) {
+    char empty[MAX_PATH];
+    DWORD n = GetTempPathA(MAX_PATH, empty);
+    CHECK(n > 0 && n < MAX_PATH - 40, "no temporary folder");
+    if (n == 0 || n >= MAX_PATH - 40) return;
+    wsprintfA(empty + n, "dxc-no-webview2-runtime-%lu", GetCurrentProcessId());
+    CreateDirectoryA(empty, NULL);
+    dxc_webview_config config = {0};
+    config.runtime_directory = empty;
+    dxc_webview *missing = dxc_webview_create((int64_t)(intptr_t)parent, &config, callbacks);
     CHECK(missing != NULL, "create returned NULL for a missing runtime");
     CHECK(!failed && !ready, "a missing runtime was reported inside create");
     pump_until(is_ready, 30);
     CHECK(failed && !ready, "a missing runtime did not fail creation (%s)", ready ? "it became ready" : "no answer");
     printf("webview probe: missing runtime: %s\n", last_failure);
     dxc_webview_destroy(missing);
-    DestroyWindow(parent);
-    return failures ? 1 : 0;
+    RemoveDirectoryA(empty);
+    failed = 0;
+    ready = 0;
 }
 
-static int run_missing_runtime(void) {
-    wchar_t self[MAX_PATH];
-    GetModuleFileNameW(NULL, self, MAX_PATH);
-    wchar_t line[MAX_PATH + 32];
-    wsprintfW(line, L"\"%s\" --missing-runtime", self);
-    // A folder that exists and holds no runtime: one that does not exist is taken as unset, and
-    // the installed runtime is used (fork-train-24, both runners).
-    wchar_t empty[MAX_PATH];
-    DWORD n = GetTempPathW(MAX_PATH, empty);
-    if (n == 0 || n >= MAX_PATH - 40) return -1;
-    wsprintfW(empty + n, L"dxc-no-webview2-runtime-%lu", GetCurrentProcessId());
-    CreateDirectoryW(empty, NULL);
-    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", empty);
-    STARTUPINFOW si = {sizeof(si)};
-    PROCESS_INFORMATION pi;
-    BOOL started = CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
-    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", NULL);
-    if (!started) return -1;
-    WaitForSingleObject(pi.hProcess, 60000);
-    DWORD code = 1;
-    GetExitCodeProcess(pi.hProcess, &code);
-    CloseHandle(pi.hThread);
-    CloseHandle(pi.hProcess);
-    RemoveDirectoryW(empty);
-    return (int)code;
-}
-
-int main(int argc, char **argv) {
+int main(void) {
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     OleInitialize(NULL);
     setvbuf(stdout, NULL, _IONBF, 0);
-    if (argc > 1 && strcmp(argv[1], "--missing-runtime") == 0) return missing_runtime();
-
-    int missing = run_missing_runtime();
-    CHECK(missing == 0, "the missing-runtime probe failed (%d)", missing);
 
     char version[256];
     int available = dxc_webview_available(version, sizeof(version));
@@ -231,6 +206,7 @@ int main(int argc, char **argv) {
     HWND parent = make_parent();
     CHECK(parent != NULL, "no parent window");
     dxc_webview_callbacks callbacks = {NULL, on_event, on_navigation};
+    missing_runtime(parent, &callbacks);
 
     const char *schemes[] = {"app"};
     dxc_webview_config config = {0};

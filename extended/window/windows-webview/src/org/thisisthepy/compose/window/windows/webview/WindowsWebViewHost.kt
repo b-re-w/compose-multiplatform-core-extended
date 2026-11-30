@@ -56,6 +56,8 @@ data class Win32WebViewSettings(
     val scripts: List<String>,
     val devTools: Boolean,
     val userAgentSuffix: String?,
+    /** A Fixed Version runtime's folder, or null for the installed one. */
+    val runtimeDirectory: String? = null,
 )
 
 /** One WebView2 view of the C (`dxc_webview_*`), or a test's own. */
@@ -115,6 +117,7 @@ class WindowsWebViewHost internal constructor(
             scripts = listOf(WebViewBridge.documentStartScript(POST)) + config.documentStartScripts,
             devTools = config.devTools,
             userAgentSuffix = config.userAgentSuffix,
+            runtimeDirectory = config.runtimeDirectory,
         )
         view.native = requireNotNull(backend.create(parentHandle, settings, view)) {
             "$parentHandle is not a window: the host is made with the window's NativeViews.parentHandle"
