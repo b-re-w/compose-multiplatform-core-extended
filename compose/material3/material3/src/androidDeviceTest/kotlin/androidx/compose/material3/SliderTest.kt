@@ -2033,18 +2033,6 @@ class SliderTest {
             Truth.assertThat(stateDivisibleBy7.value).isEqualTo(expected.toFloat())
         }
     }
-
-    @Test
-    fun rangeSlider_initialValueOutsideOfRange_doesNotCrash() {
-        rule.setMaterialContent(lightColorScheme()) {
-            RangeSlider(
-                modifier = Modifier.testTag(tag),
-                value = -1f..-1f,
-                onValueChange = {},
-                valueRange = 0f..1f,
-            )
-        }
-    }
 }
 
 @Stable

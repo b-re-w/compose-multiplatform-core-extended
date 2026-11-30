@@ -630,8 +630,8 @@ internal class ParagraphBuilder(
         }
 
         val lineHeight = computedStyle.lineHeight
-        val lineHeightStyle = style.lineHeightStyle ?: LineHeightStyle.Default
-        if (lineHeight != null && (lineHeight > computedStyle.fontSize || lineHeightStyle.trim == LineHeightStyle.Trim.None)) {
+        if (lineHeight != null && lineHeight > computedStyle.fontSize) {
+            val lineHeightStyle = style.lineHeightStyle ?: LineHeightStyle.Default
             pStyle.heightMode = lineHeightStyle.trim.toHeightMode()
         } else {
             /*
