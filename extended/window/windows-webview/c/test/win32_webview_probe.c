@@ -191,7 +191,14 @@ static int run_missing_runtime(void) {
     GetModuleFileNameW(NULL, self, MAX_PATH);
     wchar_t line[MAX_PATH + 32];
     wsprintfW(line, L"\"%s\" --missing-runtime", self);
-    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", L"C:\\no-such-webview2-runtime");
+    // A folder that exists and holds no runtime: one that does not exist is taken as unset, and
+    // the installed runtime is used (fork-train-24, both runners).
+    wchar_t empty[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, empty);
+    if (n == 0 || n >= MAX_PATH - 40) return -1;
+    wsprintfW(empty + n, L"dxc-no-webview2-runtime-%lu", GetCurrentProcessId());
+    CreateDirectoryW(empty, NULL);
+    SetEnvironmentVariableW(L"WEBVIEW2_BROWSER_EXECUTABLE_FOLDER", empty);
     STARTUPINFOW si = {sizeof(si)};
     PROCESS_INFORMATION pi;
     BOOL started = CreateProcessW(NULL, line, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
@@ -202,6 +209,7 @@ static int run_missing_runtime(void) {
     GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
+    RemoveDirectoryW(empty);
     return (int)code;
 }
 
