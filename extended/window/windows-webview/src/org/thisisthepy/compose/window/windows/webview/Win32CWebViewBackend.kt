@@ -70,6 +70,7 @@ internal object Win32CWebViewBackend : NativeWebViewBackend {
                 script_count = settings.scripts.size
                 dev_tools = if (settings.devTools) 1 else 0
                 user_agent_suffix = settings.userAgentSuffix?.cstr?.ptr
+                runtime_directory = settings.runtimeDirectory?.cstr?.ptr
             }
             val callbacks = alloc<dxc_webview_callbacks>().apply {
                 user = ref.asCPointer()

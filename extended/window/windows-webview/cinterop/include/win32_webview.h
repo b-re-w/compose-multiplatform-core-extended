@@ -91,6 +91,10 @@ typedef struct dxc_webview_config {
     int32_t dev_tools;
     // Appended to the default user agent after a space; NULL for none.
     const char *user_agent_suffix;
+    // The folder of a Fixed Version WebView2 runtime (browserExecutableFolder); NULL for the
+    // installed Evergreen one. A folder without a runtime fails creation later, through
+    // DXC_WEBVIEW_FAILED, never inside dxc_webview_create.
+    const char *runtime_directory;
 } dxc_webview_config;
 
 // Whether a WebView2 runtime is installed: 1 with its version in `text`, or 0 with why not.
