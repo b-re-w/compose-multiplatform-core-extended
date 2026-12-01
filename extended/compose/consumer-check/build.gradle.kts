@@ -28,8 +28,8 @@ val wantedTargets = (providers.gradleProperty("targets").orNull ?: "jvm,macosArm
 val withWindow = providers.gradleProperty("window").orNull?.toBoolean() ?: true
 // The androidx runtime version the fork's runtime stubs redirect to.
 val runtimeVersion = providers.gradleProperty("runtimeVersion").orNull
-    ?: rootDir.resolve("../../../gradle.properties").takeIf { it.isFile }?.readLines()
-        ?.firstOrNull { it.startsWith("artifactRedirection.version.androidx.compose=") }?.substringAfter("=")?.trim()
+    ?: rootDir.resolve("../../../redirectversions.toml").takeIf { it.isFile }?.readLines()
+        ?.firstOrNull { it.startsWith("\"androidx.compose\" =") }?.substringAfter("=")?.trim()?.removeSurrounding("\"")
     ?: error("no androidx runtime version: pass -PruntimeVersion or run from the fork's checkout")
 
 kotlin {

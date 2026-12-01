@@ -51,6 +51,8 @@ SYSTEM_LIBRARIES = [
     "advapi32.lib", "gdi32.lib", "dwmapi.lib", "ole32.lib", "propsys.lib", "shcore.lib",
     "shlwapi.lib", "user32.lib", "uuid.lib", "opengl32.lib", "d3d12.lib", "dxgi.lib",
     "d3dcompiler.lib", "dwrite.lib", "windowscodecs.lib", "usp10.lib",
+    # timeGetTime, for the partition allocator Skia m156 links in (allocator_base time_win).
+    "winmm.lib",
 ]
 
 

@@ -39,7 +39,7 @@ class SceneNativeViewTest {
         var time = 0L
         val frame = { scene.renderFrame(recomposer, canvas, time); time += 16_000_000L }
         try {
-            scene.setContent(content)
+            scene.setContent(content = content)
             frame()
             body(scene, frame)
         } finally {
