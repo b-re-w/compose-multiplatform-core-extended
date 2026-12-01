@@ -5,6 +5,12 @@
 //
 // Usage: gradle -p extended/compose/consumer-check checkResolution [-PforkVersion=1.13.0-rc01-ext.1]
 //        [-Ptargets=jvm,macosArm64,linuxX64,linuxArm64,mingwX64] [-Pwindow=true]
+//        gradle -p extended/compose/consumer-check -Plink=true -Ptargets=macosArm64,linuxX64 \
+//            linkReleaseExecutableMacosArm64 linkReleaseExecutableLinuxX64
+//
+// With -Plink=true each macOS and Linux target also links an executable (src/nativeMain), so
+// what resolves is also all a program needs: every klib's native half and skiko's are there.
+// mingwX64 is linked with MSVC on Windows, by mingw-program.
 //
 // The Compose runtime that ships is Google's androidx.compose.runtime, at the version JetBrains'
 // own Compose maps to (artifactRedirection.version.androidx.compose in gradle.properties: 1.11.2
@@ -26,6 +32,7 @@ val forkVersion = providers.gradleProperty("forkVersion").orNull ?: "1.13.0-rc01
 val wantedTargets = (providers.gradleProperty("targets").orNull ?: "jvm,macosArm64,linuxX64,linuxArm64,mingwX64")
     .split(",").map { it.trim() }.filter { it.isNotEmpty() }
 val withWindow = providers.gradleProperty("window").orNull?.toBoolean() ?: true
+val link = providers.gradleProperty("link").orNull?.toBoolean() ?: false
 // The androidx runtime version the fork's runtime stubs redirect to.
 val runtimeVersion = providers.gradleProperty("runtimeVersion").orNull
     ?: rootDir.resolve("../../../redirectversions.toml").takeIf { it.isFile }?.readLines()
@@ -38,6 +45,11 @@ kotlin {
     if ("linuxX64" in wantedTargets) linuxX64()
     if ("linuxArm64" in wantedTargets) linuxArm64()
     if ("mingwX64" in wantedTargets) mingwX64()
+    if (link) {
+        targets.withType<org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget>()
+            .matching { it.name != "mingwX64" }
+            .configureEach { binaries.executable { entryPoint = "check.main" } }
+    }
 
     sourceSets.commonMain.dependencies {
         implementation("org.thisisthepy.compose.foundation:foundation:$forkVersion")
@@ -45,6 +57,8 @@ kotlin {
         implementation("org.thisisthepy.compose.material3:material3:$forkVersion")
         // Icons.Default (#342): published for every target, at the fork's version.
         implementation("org.thisisthepy.compose.material:material-icons-core:$forkVersion")
+        // registerSkikoComposeImplementation, which the linked program calls (rc01).
+        implementation("org.thisisthepy.compose.ui:ui-skiko:$forkVersion")
         if (withWindow) implementation("org.thisisthepy.compose.window:common:$forkVersion")
     }
     if (withWindow && "jvm" in wantedTargets) sourceSets.jvmMain.dependencies {

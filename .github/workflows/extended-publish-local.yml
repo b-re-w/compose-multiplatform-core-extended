@@ -137,6 +137,7 @@ jobs:
           sparse-checkout: |
             extended
             gradle.properties
+            redirectversions.toml
 
       - uses: actions/setup-java@v4
         with:
@@ -159,6 +160,22 @@ jobs:
           set -euo pipefail
           ./extended/publish-local-all.sh "$RUNNER_TEMP/publish" $PUBLISH_DEV_ARG
           find ~/.m2/repository/org/thisisthepy/compose/window -path '*native-linux*' -name '*.module' | sort
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.0'
+
+      # A consumer's linuxX64 program, linked against the Mac's repository and native/linux and
+      # run: the link needs the system's X11, GL, fontconfig and FreeType, so it is done here and
+      # not on the Mac (whose consumer job resolves Linux but cannot link it).
+      - name: A linuxX64 program links from the repository and draws
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)$DEV_SUFFIX"
+          project=extended/compose/consumer-check
+          gradle -p "$project" linkReleaseExecutableLinuxX64 --no-daemon --console=plain \
+            "-PforkVersion=$version" -Plink=true -Ptargets=linuxX64
+          "$project/build/bin/linuxX64/releaseExecutable/consumer-check.kexe"
 
       - uses: actions/upload-artifact@v4
         with:
