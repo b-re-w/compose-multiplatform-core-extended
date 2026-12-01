@@ -147,7 +147,9 @@ internal class DisplayClock(
     /** macOS 14 and later: the view's CADisplayLink, which follows the view's screen. */
     private class ViewLinkSource(view: NSView, tick: (Long) -> Unit) : Source {
         private val target = LinkTarget(tick)
-        private val link: CADisplayLink = view.displayLinkWithTarget(target, NSSelectorFromString("tick:")).also {
+        // AppKit declares the link it returns as a forward class (it does not import QuartzCore);
+        // the object is QuartzCore's CADisplayLink.
+        private val link: CADisplayLink = (view.displayLinkWithTarget(target, NSSelectorFromString("tick:")) as Any as CADisplayLink).also {
             it.addToRunLoop(NSRunLoop.mainRunLoop, NSRunLoopCommonModes)
         }
 
