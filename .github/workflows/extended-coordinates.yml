@@ -26,6 +26,8 @@ jobs:
             extended/compose
             extended/skiko
             extended/publish-local-all.sh
+            extended/dev-version.sh
+            extended/tests
             extended/window/scripts
             buildSrc-fork/repos.gradle
             settings-plugin-management-fork.gradle
@@ -63,6 +65,9 @@ jobs:
 
       - name: The web test compiles retry a call the network failed
         run: extended/compose/tests/web-compile-retry.test.sh
+
+      - name: publish-local-all.sh --dev rewrites every version outside Gradle, and puts it back
+        run: extended/tests/dev-version.test.sh
 
       - name: republish-skiko-mingw.py
         run: extended/skiko/tests/republish-skiko-mingw.test.sh
