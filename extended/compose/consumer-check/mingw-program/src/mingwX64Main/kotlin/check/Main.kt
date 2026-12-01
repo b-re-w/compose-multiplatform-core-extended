@@ -1,11 +1,15 @@
+@file:OptIn(InternalComposeUiApi::class)
+
 package check
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextPainter
 import androidx.compose.ui.text.TextStyle
@@ -25,6 +29,9 @@ import kotlin.system.exitProcess
 // syllable is drawn into its own bitmap: both have to ink pixels, and differently, which a
 // missing font or failed shaping (nothing drawn, or the same empty box twice) does not.
 fun main() {
+    // Since rc01 Compose's graphics find Skia through a registry an application fills, as
+    // upstream's Application and ComposeContainer do.
+    registerSkikoComposeImplementation()
     val bitmap = ImageBitmap(8, 8)
     Canvas(bitmap).drawRect(Rect(0f, 0f, 8f, 8f), Paint().apply { color = Color.Red })
     val pixels = IntArray(64)

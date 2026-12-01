@@ -28,5 +28,7 @@ kotlin {
     sourceSets.mingwX64Main.dependencies {
         implementation("org.thisisthepy.compose.ui:ui-graphics:$forkVersion")
         implementation("org.thisisthepy.compose.ui:ui-text:$forkVersion")
+        // rc01: the Skia implementation of Compose's graphics, registered by main().
+        implementation("org.thisisthepy.compose.ui:ui-skiko:$forkVersion")
     }
 }
