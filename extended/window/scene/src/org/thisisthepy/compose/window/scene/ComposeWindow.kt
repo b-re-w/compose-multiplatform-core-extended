@@ -148,6 +148,10 @@ class ComposeWindowHost(
     private var painted = false
 
     private val listener = object : WindowListener {
+        override fun onDisplayTick() {
+            drawFrame()
+        }
+
         override fun onEvent(event: WindowEvent) {
             when (event.kind) {
                 WindowEvent.PREEDIT_START -> ime.preeditStart()
@@ -400,10 +404,32 @@ class ComposeWindowHost(
         val measuredCaption = platform.caption()
         if (measuredCaption != caption) caption = measuredCaption
         val asked = requests.take()
-        var drew = false
-        if (!painted || heard.isNotEmpty() || asked || current.hasInvalidations()) {
-            drew = frames?.draw() == true && drewLast
+        val wanted = !painted || heard.isNotEmpty() || asked || current.hasInvalidations()
+        if (platform.drawsOnDisplayClock) {
+            // The display's clock draws (docs/frame-clock.md): the turn only asks it, and any
+            // number of asks before its next tick are one frame.
+            if (wanted) platform.requestFrame()
+            placeInputMethod()
+            return
         }
+        val drew = wanted && frames?.draw() == true && drewLast
+        afterFrame(drew)
+    }
+
+    /**
+     * Draws one frame, for a platform whose display clock draws ([WindowPlatform.drawsOnDisplayClock])
+     * and calls this on its tick. True when a frame was drawn.
+     */
+    fun drawFrame(): Boolean {
+        if (scene == null || closed) return false
+        val drew = frames?.draw() == true && drewLast
+        afterFrame(drew)
+        return drew
+    }
+
+    // What follows a frame: the input method placed at the caret it drew, readers told what it
+    // shows, and the menu it is for put up.
+    private fun afterFrame(drew: Boolean) {
         placeInputMethod()
         describeForReaders(drew)
         showSystemMenu()
