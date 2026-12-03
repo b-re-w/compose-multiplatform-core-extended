@@ -32,6 +32,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   destroyed no longer ends the process. The server needs SHAPE 1.1: without it `attach`
   refuses every view and says so once on standard error. Building the module needs
   `X11/extensions/shape.h` (libXext's development headers). `parentHandle` is 0 after `close`.
+- **Change.** The X11 native views' requests and their error trap are one C file,
+  `extended/window/linux-shared/c/x11_native_views.c`, which `native-linux` compiles into its klib
+  and the GraalVM X11 window compiles into its image (#374). An application that links
+  `native-linux` links `-lX11 -lXext`; `-lXext` is required, for the SHAPE calls. The trap is one
+  X error handler per process that chains to the one before it.
 - **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
   backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
   share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).

@@ -1,8 +1,49 @@
 # Native views in an X11 window (#361, #362, compose-rust darkpyonix #932)
 
 This SPEC covers both X11 windows: the Kotlin/Native one (`native/linux`, #361) and the GraalVM
-one (`graalvm/graalvm-linux`, #362). It describes X requests and events, not bindings. Kotlin/Native
-calls Xlib through cinterop. GraalVM calls `c/x11_window.c` through `@CFunction`.
+one (`graalvm/graalvm-linux`, #362). It describes X requests and events, not bindings.
+
+The slots' X requests and the error trap are one C file that both windows use,
+`linux-shared/c/x11_native_views.c` with its header `x11_native_views.h`. This is how
+`windows-shared/c` is shared on Windows. Neither window has a second copy of these calls:
+
+- Kotlin/Native: `native/linux/cinterop/x11.def` lists the header (through
+  `cinterop/include/dxc_x11_native_views.h`) and includes the C file after its `---`, so
+  cinterop compiles it into the klib. `LinuxNativeViewsBackend` calls it.
+- GraalVM: the image compiles the same file beside `c/x11_window.c`
+  (`cc -c -I../../linux-shared/c ../../linux-shared/c/x11_native_views.c`), links the object and
+  binds the calls with `@CFunction`.
+- Linking: `-lX11 -lXext`. **`-lXext` is a requirement**, because the SHAPE calls are in libXext
+  even though their header is under `X11/extensions`. Building needs libXext's development
+  headers (`X11/extensions/shape.h`).
+
+### The C surface
+
+Every entry point takes the `Display *` and the top-level `Window` whose slot it is, and runs its
+requests inside the trap (below). Calls that name a slot's windows answer
+`DXC_NATIVE_VIEW_OK`, or `DXC_NATIVE_VIEW_GONE` when a `BadWindow` named the slot's child or
+container. The caller then marks the slot gone. `attach` answers `DXC_NATIVE_VIEW_FAILED` after
+any error.
+
+| Call | Does |
+|---|---|
+| `dxc_x11_error_trap_install()` | installs the process's one handler (also done by every call below) |
+| `dxc_native_view_shape_version(display, &major, &minor)` | `XShapeQueryExtension` + `XShapeQueryVersion`, 0 where there is no SHAPE |
+| `dxc_native_view_has_input_shape(major, minor)` | SHAPE 1.1 or later |
+| `dxc_native_view_attach(display, window, child, &container, &child_mask)` | attach steps 2–4 below |
+| `dxc_native_view_place(display, window, child, container, flags, bounds…, child rect…, rects, count)` | `MOVE_CONTAINER`, `MOVE_CHILD`, `SET_SHAPE` (`rects` are `visibleRects()` as four ints each, NULL clears) |
+| `dxc_native_view_set_visible(display, window, child, container, visible)` | maps or unmaps the container |
+| `dxc_native_view_focus(display, window, child)` / `_focus_scene(display, window)` | `XSetInputFocus(…, RevertToParent, CurrentTime)` |
+| `dxc_native_view_detach(display, window, child, container, child_mask, child_gone)` | detach step 2–3 below |
+| `dxc_native_view_restack(display, window, containers, count)` | `XRestackWindows`, top first |
+| `dxc_native_view_focus_owner(display, window, slot_windows, count, &found, &focused)` | the focus read below: outside, scene, or the slot window found walking up |
+
+What a slot was asked for, and what was last given to the server, stay with each window's
+backend, over common's `NativeViewSlots`.
+
+SHAPE 1.1 is checked at run time, once per connection. The Kotlin/Native window asks through
+`X11Connection.shapeVersionQuery`, which calls `dxc_native_view_shape_version`. It stays a test
+seam: a test replaces it to play a server with SHAPE 1.0.
 
 ## What is wrong
 
@@ -203,14 +244,16 @@ Only their order among themselves matters: each slot is above every slot attache
   destroys every window a client made when its connection closes, and the shared connection
   closes with the process's last window, so the caller owns that lifetime: it keeps another
   window open, or makes its views on a connection of its own.
-- **Errors.** Slot requests run in a scoped error trap, between an `XSync` before and one after:
-  an `XSetErrorHandler` that records the error instead of exiting. Xlib has one handler per
-  process, so the first connection installs it. Inside a trap every error is one of the slot's
-  own requests (the queue was synced first) and is recorded; a trap inside a trap is part of the
-  outer one. Only a
-  `BadWindow` on a slot's child or container marks the slot gone. A `BadMatch` is transient:
-  `XSetInputFocus` on a child its own client has just unmapped is refused this once, and the slot
-  works again when the child shows. Errors outside a trap go to the previous handler.
+- **Errors.** The trap is in the shared C (`x11_native_views.c`). Each entry point runs its
+  requests in it, between an `XSync` before and one after. The trap is an `XSetErrorHandler` that
+  records the error instead of exiting. Xlib has one handler per process, so it is installed once
+  (the first connection to open calls `dxc_x11_error_trap_install`), and it chains to the handler
+  that was there before. Inside a trap every error comes from that call's own requests, because
+  the queue was synced first, and is recorded. Only a `BadWindow` on the slot's child or container
+  marks the slot gone (`DXC_NATIVE_VIEW_GONE`). A `BadMatch` is transient: `XSetInputFocus` on a
+  child its own client has just unmapped is refused this once, and the slot works again when the
+  child shows. Errors outside a trap go to the previous handler. `linux-shared/c/test/x11_native_views_test.c`
+  checks all of this under Xvfb.
 
 ## Shared logic
 
@@ -239,10 +282,11 @@ whose C reports native view focus itself, never calls it.
 
 ## GraalVM Linux (#362)
 
-The same rules, with the X calls in `c/x11_window.c` as `dxc_native_view_parent`, `_attach`,
-`_place` (rectangles as words), `_set_visible`, `_focus`, `_focus_scene`, `_focus_now` (read by the window and passed to `focusChanged`),
-`_restack` and `_detach`. They are bound with `@CFunction` in `X11Natives`. That file includes
-`X11/extensions/shape.h` and links `-lXext`.
+The same rules, through the same C: `linux-shared/c/x11_native_views.c` ("The C surface"
+above), compiled into the image and bound with `@CFunction` in `X11Natives`. `c/x11_window.c`
+keeps no slot requests of its own. Its `dxc_native_view_parent` gives the top level to pass as
+`window`, and `dxc_native_view_focus_owner`'s answer is passed to `focusChanged`. The image
+links `-lX11 -lXext`.
 
 The C pump must:
 
