@@ -10,6 +10,12 @@ interface WindowListener {
     /** One input or lifecycle event, in the order the operating system produced it. */
     fun onEvent(event: WindowEvent)
 
+    /**
+     * The window's display ticked and a frame was asked for: draw it now. Called only by a
+     * platform whose [WindowPlatform.drawsOnDisplayClock] is true (docs/frame-clock.md).
+     */
+    fun onDisplayTick() {}
+
     /** The system appearance changed. */
     fun onThemeChanged(theme: SystemTheme) {}
 
@@ -88,6 +94,14 @@ interface WindowPlatform {
 
     /** Asks for one frame. Any number of calls before the frame coalesce into one. */
     fun requestFrame()
+
+    /**
+     * True when the window is drawn on its display's clock (docs/frame-clock.md): [requestFrame]
+     * schedules one frame on the next display tick, and on that tick the platform calls the
+     * host's `drawFrame`. The host's turn then never draws; it asks for a frame instead. False,
+     * the default, has the turn draw whenever there is something to draw.
+     */
+    val drawsOnDisplayClock: Boolean get() = false
 
     /**
      * When the frame about to be drawn will be on the screen, in nanoseconds on a monotonic
