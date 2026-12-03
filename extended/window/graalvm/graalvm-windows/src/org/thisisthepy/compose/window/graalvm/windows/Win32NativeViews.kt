@@ -5,7 +5,6 @@ import org.graalvm.nativeimage.c.function.CFunction
 import org.graalvm.nativeimage.c.type.CIntPointer
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
-import org.thisisthepy.compose.window.FocusAnswer
 import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewRegion
 import org.thisisthepy.compose.window.NativeViewSlotsBackend
@@ -111,13 +110,6 @@ internal class Win32GraalNativeViewsBackend(private val window: Long) : NativeVi
     override fun focusScene() = nativeViewFocusScene(WordFactory.pointer(window))
 
     override fun detach(id: Int) = nativeViewDetach(WordFactory.pointer(window), id)
-
-    // The C reads the focus itself, at the end of every pump (GetFocus) and on WM_ACTIVATE, and
-    // reports it through its own event queue, so the slot logic is never asked where it is: this
-    // window does not call NativeViewSlots.focusChanged. Any answer made up here would be
-    // reported a second time, so being asked is a mistake and says so.
-    override fun focusNow(): FocusAnswer =
-        throw UnsupportedOperationException("the Win32 window reports native view focus itself")
 
     // Nothing to do: the order asked for is already the windows' order. The C puts each
     // container at HWND_TOP when it is attached (dxc_native_view_attach) and moves it after that

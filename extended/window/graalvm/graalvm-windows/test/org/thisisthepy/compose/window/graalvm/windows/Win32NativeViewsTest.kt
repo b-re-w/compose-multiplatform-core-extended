@@ -2,7 +2,6 @@
 
 package org.thisisthepy.compose.window.graalvm.windows
 
-import org.thisisthepy.compose.window.FocusAnswer
 import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewRegion
 import org.thisisthepy.compose.window.NativeViewSlotsBackend
@@ -30,7 +29,6 @@ private class RecordingBackend(private val log: MutableList<String>) : NativeVie
         log += "detach $id"
     }
 
-    override fun focusNow(): FocusAnswer = FocusAnswer.Scene
     override fun restack(order: List<Int>) {}
 }
 

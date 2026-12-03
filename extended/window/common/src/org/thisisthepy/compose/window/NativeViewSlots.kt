@@ -5,7 +5,7 @@ import kotlin.math.floor
 import kotlin.math.sqrt
 
 /**
- * Where the platform says the keyboard focus is, when [NativeViewSlotsBackend.focusNow] asks:
+ * Where the platform says the keyboard focus is, as the window reads it for [NativeViewSlots.focusChanged]:
  * outside the window, in the window but in no slot (the scene), or inside slot [Slot.id].
  */
 @InternalWindowApi
@@ -46,9 +46,6 @@ interface NativeViewSlotsBackend {
 
     /** Takes slot [id] out of the window, hidden and kept for its caller. */
     fun detach(id: Int)
-
-    /** Where the keyboard focus is now, read from the system rather than from what was asked. */
-    fun focusNow(): FocusAnswer
 
     /**
      * Stacks the slots in [order], top first: each slot above every slot attached before it.
@@ -181,15 +178,16 @@ class NativeViewSlots(private val backend: NativeViewSlotsBackend, key: Boolean 
         slots.values.any { it.visible && it.region.contains(x, y) }
 
     /**
-     * Asks the platform where the focus is now ([NativeViewSlotsBackend.focusNow]) and answers
-     * the events to report. The window calls it when the system said the focus may have moved.
+     * Takes where the platform says the focus is now, [answer], read from the system rather than
+     * from what was asked, and answers the events to report. A window that reads the focus itself
+     * (X11) calls it when the system said the focus may have moved; one whose system reports
+     * native view focus by itself (Win32) never calls it.
      *
      * When the window has the focus again, with a shown slot remembered and the focus not in it,
      * the slot is given the focus back and nothing is reported until the platform says it has
      * it. If the next answer is the scene again, the slot is forgotten.
      */
-    fun focusChanged(): List<WindowEvent> {
-        val answer = backend.focusNow()
+    fun focusChanged(answer: FocusAnswer): List<WindowEvent> {
         if (answer == FocusAnswer.Outside) {
             key = false
             restoring = null

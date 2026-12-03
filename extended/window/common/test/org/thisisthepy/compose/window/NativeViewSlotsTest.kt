@@ -8,12 +8,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** What the platform was asked, in order, and what it answers when asked where the focus is. */
+/** What the platform was asked, in order. */
 private class FakeSlotsBackend : NativeViewSlotsBackend {
     val calls = ArrayList<String>()
     val placed = ArrayList<Pair<Int, NativeViewRegion>>()
     val restacks = ArrayList<List<Int>>()
-    val answers = ArrayDeque<FocusAnswer>()
     var refuse = false
     override var parentHandle: Long = 0x1234
 
@@ -42,8 +41,6 @@ private class FakeSlotsBackend : NativeViewSlotsBackend {
     override fun detach(id: Int) {
         calls += "detach $id"
     }
-
-    override fun focusNow(): FocusAnswer = answers.removeFirst()
 
     // Kept apart from the calls: the order is asked for after most changes, and the call lists
     // read better without it.
@@ -231,17 +228,16 @@ class NativeViewSlotsTest {
         val views = NativeViewSlots(backend)
         views.attach(1, 10L)
         views.setVisible(1, true)
-        backend.answers += listOf(FocusAnswer.Slot(1), FocusAnswer.Outside, FocusAnswer.Scene, FocusAnswer.Slot(1))
         backend.calls.clear()
 
-        assertEquals(listOf(WindowEvent.NativeViewFocusIn(1)), views.focusChanged(), "the slot took the focus")
-        assertEquals(listOf(WindowEvent.NativeViewFocusOut(1)), views.focusChanged(), "the window lost it")
+        assertEquals(listOf(WindowEvent.NativeViewFocusIn(1)), views.focusChanged(FocusAnswer.Slot(1)), "the slot took the focus")
+        assertEquals(listOf(WindowEvent.NativeViewFocusOut(1)), views.focusChanged(FocusAnswer.Outside), "the window lost it")
         assertFalse(views.isKey)
         assertEquals(1, views.focused, "the slot is remembered")
-        assertEquals(emptyList(), views.focusChanged(), "key again, the focus on the top level")
+        assertEquals(emptyList(), views.focusChanged(FocusAnswer.Scene), "key again, the focus on the top level")
         assertTrue(views.isKey)
         assertEquals(listOf("focus 1"), backend.calls, "the slot is given its focus back")
-        assertEquals(listOf(WindowEvent.NativeViewFocusIn(1)), views.focusChanged(), "and has it")
+        assertEquals(listOf(WindowEvent.NativeViewFocusIn(1)), views.focusChanged(FocusAnswer.Slot(1)), "and has it")
         assertEquals(listOf("focus 1"), backend.calls)
     }
 
@@ -251,11 +247,10 @@ class NativeViewSlotsTest {
         val views = NativeViewSlots(backend)
         views.attach(1, 10L)
         views.setVisible(1, true)
-        backend.answers += listOf(FocusAnswer.Slot(1), FocusAnswer.Outside, FocusAnswer.Scene, FocusAnswer.Scene)
-        views.focusChanged()
-        views.focusChanged()
-        assertEquals(emptyList(), views.focusChanged())
-        assertEquals(emptyList(), views.focusChanged(), "the focus stayed on the scene: nothing to report")
+        views.focusChanged(FocusAnswer.Slot(1))
+        views.focusChanged(FocusAnswer.Outside)
+        assertEquals(emptyList(), views.focusChanged(FocusAnswer.Scene))
+        assertEquals(emptyList(), views.focusChanged(FocusAnswer.Scene), "the focus stayed on the scene: nothing to report")
         assertNull(views.focused)
         assertTrue(views.isKey)
     }
@@ -282,11 +277,10 @@ class NativeViewSlotsTest {
         views.attach(2, 20L)
         views.setVisible(1, true)
         views.setVisible(2, true)
-        backend.answers += listOf(FocusAnswer.Slot(1), FocusAnswer.Slot(2))
-        views.focusChanged()
+        views.focusChanged(FocusAnswer.Slot(1))
         backend.calls.clear()
         views.setVisible(1, false)
-        views.focusChanged()
+        views.focusChanged(FocusAnswer.Slot(2))
         views.detach(2)
         assertEquals(listOf("scene", "visible 1 false", "scene", "detach 2"), backend.calls)
     }
@@ -295,8 +289,7 @@ class NativeViewSlotsTest {
     fun an_answer_naming_no_slot_of_this_window_is_the_scene() {
         val backend = FakeSlotsBackend()
         val views = NativeViewSlots(backend)
-        backend.answers += FocusAnswer.Slot(5)
-        assertEquals(emptyList(), views.focusChanged())
+        assertEquals(emptyList(), views.focusChanged(FocusAnswer.Slot(5)))
         assertNull(views.focused)
     }
 

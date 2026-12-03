@@ -3,7 +3,6 @@ package org.thisisthepy.compose.window.windows
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import org.thisisthepy.compose.window.FocusAnswer
 import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewRegion
 import org.thisisthepy.compose.window.NativeViewSlotsBackend
@@ -85,13 +84,6 @@ internal class Win32CNativeViewsBackend(private val window: COpaquePointer) : Na
     override fun focusScene() = dxc_native_view_focus_scene(window)
 
     override fun detach(id: Int) = dxc_native_view_detach(window, id)
-
-    // The C reads the focus itself, at the end of every pump (GetFocus) and on WM_ACTIVATE, and
-    // reports it through its own event queue, so the slot logic is never asked where it is: a
-    // Win32 window does not call NativeViewSlots.focusChanged. Any answer made up here would be
-    // reported a second time, so being asked is a mistake and says so.
-    override fun focusNow(): FocusAnswer =
-        throw UnsupportedOperationException("the Win32 window reports native view focus itself")
 
     // Nothing to do: the order asked for is already the windows' order. The C puts each
     // container at HWND_TOP when it is attached (dxc_native_view_attach) and moves it after that
