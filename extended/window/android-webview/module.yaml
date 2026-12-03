@@ -15,6 +15,13 @@ test-dependencies:
   - $kotlin.test
 
 settings:
+  jvm:
+    jdk:
+      version: 21
+    # Class files for Java 11 (major 55), as the fork's Compose and the other window modules; the
+    # JDK above only compiles. Without it the runner's JDK 25 wrote major 69, which the bundle
+    # check refuses.
+    release: 11
   publishing:
     enabled: true
     group: org.thisisthepy.compose.window
