@@ -19,6 +19,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
+  backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
+  share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews`;
+  `WindowsNativeViews` and `Win32NativeViewsBackend` are gone (#363).
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the

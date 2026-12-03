@@ -19,6 +19,9 @@ import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.Win32Chrome
 import org.thisisthepy.compose.window.CursorShape
+import org.thisisthepy.compose.window.InternalWindowApi
+import org.thisisthepy.compose.window.NativeViewSlots
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.WindowConfig
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
@@ -139,7 +142,15 @@ class Win32NativeWindow private constructor(
      * The platform views placed in this window, such as a web view's host window the caller
      * made against [window]. Every call names this window, so none needs it selected.
      */
-    val nativeViews: WindowsNativeViews by lazy { WindowsNativeViews(Win32CNativeViewsBackend(window)) }
+    @OptIn(InternalWindowApi::class)
+    val nativeViews: NativeViews get() = viewSlots
+
+    @OptIn(InternalWindowApi::class)
+    private val viewSlots by lazy { NativeViewSlots(Win32CNativeViewsBackend(window)) }
+
+    /** Detaches every native view, as the window is about to be destroyed. */
+    @OptIn(InternalWindowApi::class)
+    internal fun detachNativeViews() = viewSlots.detachAll()
 
     companion object {
         /**
