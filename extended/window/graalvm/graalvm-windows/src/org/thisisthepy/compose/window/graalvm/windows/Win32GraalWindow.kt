@@ -139,10 +139,25 @@ class Win32GraalWindow @OptIn(InternalWindowApi::class) internal constructor(
     val queue: Long,
     val adapter: Long,
     val swapchain: Long,
-    source: () -> Long = ::monotonicNanos,
-    viewsBackend: NativeViewSlotsBackend = Win32GraalNativeViewsBackend(window),
+    source: () -> Long,
+    viewsBackend: NativeViewSlotsBackend,
     private val destroyWindow: (Long) -> Unit = ::destroyNativeWindow,
 ) {
+
+    /**
+     * The window over the five pointers, its views placed through Win32. Kept apart from the
+     * constructor above so that a caller is not made to opt in to [InternalWindowApi] by a
+     * parameter it never passes.
+     */
+    @OptIn(InternalWindowApi::class)
+    internal constructor(
+        window: Long,
+        device: Long,
+        queue: Long,
+        adapter: Long,
+        swapchain: Long,
+        source: () -> Long = ::monotonicNanos,
+    ) : this(window, device, queue, adapter, swapchain, source, Win32GraalNativeViewsBackend(window))
 
     private val clock = FrameClock(source)
 
