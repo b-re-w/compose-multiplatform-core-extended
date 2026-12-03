@@ -195,7 +195,7 @@ internal class Win32CWindowBackend(private val native: Win32NativeWindow) : Win3
     override fun destroy() = on(Unit) {
         // The window takes the views out itself as it goes; through the views here, so they
         // forget their slots and the keyboard is given back first.
-        native.nativeViews.detachAll()
+        native.detachNativeViews()
         dxc_native_window_destroy(native.window)
     }
 
