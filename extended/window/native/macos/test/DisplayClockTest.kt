@@ -15,6 +15,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.test.Test
 import kotlin.test.assertTrue
+import kotlin.time.TimeSource
 import platform.AppKit.NSApplication
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
@@ -68,8 +69,8 @@ class DisplayClockTest {
     }
 
     private fun runFor(seconds: Double) {
-        val until = NSDate.dateWithTimeIntervalSinceNow(seconds)
-        while (NSDate().timeIntervalSinceDate(until) < 0) {
+        val start = TimeSource.Monotonic.markNow()
+        while (start.elapsedNow().inWholeMilliseconds < seconds * 1000) {
             NSRunLoop.currentRunLoop.runMode(NSDefaultRunLoopMode, beforeDate = NSDate.dateWithTimeIntervalSinceNow(0.05))
         }
     }
