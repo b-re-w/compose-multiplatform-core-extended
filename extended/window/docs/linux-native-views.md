@@ -78,10 +78,11 @@ Each decision is proposed below with its reason. Any of them can be vetoed.
 
 ## Clipping and holes
 
-- `XShapeQueryExtension` and `XShapeQueryVersion` run once per connection. SHAPE ≥ 1.1 gives
-  `ShapeInput`. On 1.0 only `ShapeBounding` is set, and the window says so once on standard error.
-  On Xorg the bounding shape also limits hit-testing, so clicks still pass through holes there.
-  Without SHAPE, holes are not cut, and the window says that too.
+- `XShapeQueryExtension` and `XShapeQueryVersion` run once per connection. Native views need
+  SHAPE 1.1 or later, for `ShapeInput`: a hole has to pass clicks to the scene, not only show it.
+  On a server without SHAPE, or with SHAPE 1.0, there is no degraded mode. `nativeViews` is still
+  there, but `attach` refuses every view (returns false). The first refusal writes one line on
+  standard error that names the server's SHAPE version and says native views need 1.1.
 - `attach(id, handle)`:
   1. Fails as the contract says: handle 0, the window not open, the id in use, or the handle
      already attached.
@@ -91,6 +92,11 @@ Each decision is proposed below with its reason. Any of them can be vetoed.
   3. `XUnmapWindow(child)`, then `XReparentWindow(child, container, 0, 0)`, then `XMapWindow(child)`.
      The child shows when its container is mapped.
   4. If the guarded sequence fails, the container is destroyed and `attach` returns false.
+- **Placement waits for the frame.** What is asked for during a frame is given to the X windows
+  after that frame is presented (after `glXSwapBuffers`), and otherwise at the end of the next
+  pump. This matches Windows (`windows-shared/README.md`, "Native views"). A view never moves
+  ahead of the scene that draws around it, so a scroll keeps the view and its surroundings in the
+  same frame.
 - `place(region)` runs only when the region differs from the last one placed, as in
   `WindowsNativeViews.place`:
   - It calls `XMoveResizeWindow(container, bounds)` and `XMoveResizeWindow(child, frame − bounds.origin, frame size)`.
@@ -174,8 +180,9 @@ and no slot holds it.
 Every child window is above its parent's own drawing, so containers are always above the scene.
 Only their order among themselves matters: each slot is above every slot attached before it.
 
-- At the end of any turn in which a slot was attached, mapped or placed, the window calls
-  `XRestackWindows` once with the shown containers, last attached first. This is cheap, and it
+- When pending placements are given to the windows (after a present, or at the end of a pump), if
+  a slot was attached, mapped or placed, the window calls `XRestackWindows` once with the shown
+  containers, last attached first. This is cheap, and it
   covers the issue's "checked again after a view is re-placed".
 - A window with mapped children cannot page-flip its GL buffer under Present, so it presents by
   copying. This is expected, and the Windows GDI route has the same cost.
@@ -261,8 +268,12 @@ test pumps until the condition holds or 2 s pass:
   on the child gives 200×120. The container (`XQueryTree` parent) gives 200×60 at 10, 20. A
   scroll moves the child, not its size.
 - **The shape.** One hole at 50, 40, 40×30. `XShapeGetRectangles` on the container gives
-  `visibleRects` for `ShapeBounding`, and for `ShapeInput` when 1.1 is present. Without holes
-  there are no shape rectangles beyond the bounds.
+  `visibleRects` for `ShapeBounding` and for `ShapeInput`. Without holes there are no shape
+  rectangles beyond the bounds.
+- **After the present.** A `place` asked for during a frame leaves the container where it was
+  until that frame is presented, then moves it (`XGetGeometry` before and after).
+- **No SHAPE 1.1, no views.** With the version check made to answer 1.0 (a test seam on the
+  query), `attach` returns false, and one line on standard error names the version.
 - **Stacking.** Attach 1, then 2, then re-place 1. `XQueryTree(top)` lists the container of 2
   after the container of 1.
 - **Inferior is not unfocus.** With the window key, `XSendEvent` a `FocusOut` with detail
