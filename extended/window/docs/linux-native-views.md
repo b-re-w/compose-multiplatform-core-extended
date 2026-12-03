@@ -203,9 +203,14 @@ Only their order among themselves matters: each slot is above every slot attache
   destroys every window a client made when its connection closes, and the shared connection
   closes with the process's last window, so the caller owns that lifetime: it keeps another
   window open, or makes its views on a connection of its own.
-- **Errors.** Slot requests run between `XSync` and a scoped error trap: an `XSetErrorHandler` that
-  records the error instead of exiting, and that is installed once per connection. A
-  `BadWindow`/`BadMatch` on a slot marks it gone. Other errors go to the previous handler.
+- **Errors.** Slot requests run in a scoped error trap, between an `XSync` before and one after:
+  an `XSetErrorHandler` that records the error instead of exiting. Xlib has one handler per
+  process, so the first connection installs it. Inside a trap every error is one of the slot's
+  own requests (the queue was synced first) and is recorded; a trap inside a trap is part of the
+  outer one. Only a
+  `BadWindow` on a slot's child or container marks the slot gone. A `BadMatch` is transient:
+  `XSetInputFocus` on a child its own client has just unmapped is refused this once, and the slot
+  works again when the child shows. Errors outside a trap go to the previous handler.
 
 ## Shared logic
 
@@ -292,6 +297,9 @@ test pumps until the condition holds or 2 s pass:
 - **Enter and exit.** Move the pointer with `XWarpPointer` (or XTest) into a slot, into a hole,
   and back. The events are `POINTER_EXIT`, `POINTER_ENTER`, `POINTER_EXIT`, `POINTER_ENTER`, and no
   `POINTER_MOVE` is heard while inside the slot.
+- **BadMatch is transient.** The caller unmaps its own child while the slot is shown, and
+  `focus(1)` is refused with `BadMatch`: nothing is reported and the window stays key. Once the
+  caller maps the child again, `focus(1)` gives `NATIVE_VIEW_FOCUS_IN 1`.
 - **Close.** `parentHandle` is 0 after `close`. The child still exists (`XGetWindowAttributes`
   succeeds), it is unmapped, and its parent is the root. A second window stays open, so the
   shared connection, and with it the child, outlives the closed one.
