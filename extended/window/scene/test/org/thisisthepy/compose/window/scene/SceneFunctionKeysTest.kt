@@ -20,12 +20,11 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.Dispatchers
-import org.jetbrains.skia.Surface
-import org.thisisthepy.compose.window.WindowEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
+import org.jetbrains.skia.Surface
+import org.thisisthepy.compose.window.WindowEvent
 
 /**
  * Shift with F10 and the menu key, which ask for a context menu from the keyboard, reach the
@@ -42,14 +41,15 @@ class SceneFunctionKeysTest {
     fun shift_f10_and_the_menu_key_reach_the_focused_node() {
         val heard = ArrayList<KeyEvent>()
         val requester = FocusRequester()
+        val recomposer = sceneTestRecomposer()
         val scene = CanvasLayersComposeScene(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            frameRecomposer = recomposer,
         )
         val canvas = Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas()
         var time = 0L
-        val frame = { scene.render(canvas, time); time += 16_000_000L }
+        val frame = { scene.renderFrame(recomposer, canvas, time); time += 16_000_000L }
         try {
             scene.setContent {
                 Box(
@@ -68,6 +68,7 @@ class SceneFunctionKeysTest {
             frame()
         } finally {
             scene.close()
+            recomposer.close()
         }
         assertEquals(3, heard.size, "every key reached the focused node: $heard")
         assertEquals(Key.F10, heard[0].key)

@@ -39,13 +39,13 @@ import androidx.compose.ui.unit.LayoutDirection
  * screen, using either [left][WindowInsets.getLeft] or [right][WindowInsets.getRight], depending on
  * the [LayoutDirection].
  *
- * When used, the [WindowInsets][android.view.WindowInsets] will respect the consumed insets from
- * [windowInsetsPadding] and [consumeWindowInsets], but won't consume any insets.
+ * When used, the [WindowInsets] will respect the consumed insets from [windowInsetsPadding] and
+ * [consumeWindowInsets], but won't consume any insets.
  *
  * @sample androidx.compose.foundation.layout.samples.insetsStartWidthSample
  */
 @Stable
-fun Modifier.windowInsetsStartWidth(insets: WindowInsets) =
+public fun Modifier.windowInsetsStartWidth(insets: WindowInsets): Modifier =
     this then
         DerivedWidthModifierElement(
             insets,
@@ -73,13 +73,13 @@ private val startCalc = WindowInsetsWidthCalculator { insets, layoutDirection, d
  * using either [left][WindowInsets.getLeft] or [right][WindowInsets.getRight], depending on the
  * [LayoutDirection].
  *
- * When used, the [WindowInsets][android.view.WindowInsets] will respect the consumed insets from
- * [windowInsetsPadding] and [consumeWindowInsets], but won't consume any insets.
+ * When used, the [WindowInsets] will respect the consumed insets from [windowInsetsPadding] and
+ * [consumeWindowInsets], but won't consume any insets.
  *
  * @sample androidx.compose.foundation.layout.samples.insetsEndWidthSample
  */
 @Stable
-fun Modifier.windowInsetsEndWidth(insets: WindowInsets) =
+public fun Modifier.windowInsetsEndWidth(insets: WindowInsets): Modifier =
     this then
         DerivedWidthModifierElement(
             insets,
@@ -101,13 +101,13 @@ private val endCalc = WindowInsetsWidthCalculator { insets, layoutDirection, den
 /**
  * Sets the height to that of [insets] at the [top][WindowInsets.getTop] of the screen.
  *
- * When used, the [WindowInsets][android.view.WindowInsets] will respect the consumed insets from
- * [windowInsetsPadding] and [consumeWindowInsets], but won't consume any insets.
+ * When used, the [WindowInsets] will respect the consumed insets from [windowInsetsPadding] and
+ * [consumeWindowInsets], but won't consume any insets.
  *
  * @sample androidx.compose.foundation.layout.samples.insetsTopHeightSample
  */
 @Stable
-fun Modifier.windowInsetsTopHeight(insets: WindowInsets) =
+public fun Modifier.windowInsetsTopHeight(insets: WindowInsets): Modifier =
     this then
         DerivedHeightModifierElement(
             insets,
@@ -127,13 +127,13 @@ private val topCalc = WindowInsetsHeightCalculator { insets, density -> insets.g
 /**
  * Sets the height to that of [insets] at the [bottom][WindowInsets.getBottom] of the screen.
  *
- * When used, the [WindowInsets][android.view.WindowInsets] will respect the consumed insets from
- * [windowInsetsPadding] and [consumeWindowInsets], but won't consume any insets.
+ * When used, the [WindowInsets] will respect the consumed insets from [windowInsetsPadding] and
+ * [consumeWindowInsets], but won't consume any insets.
  *
  * @sample androidx.compose.foundation.layout.samples.insetsBottomHeightSample
  */
 @Stable
-fun Modifier.windowInsetsBottomHeight(insets: WindowInsets) =
+public fun Modifier.windowInsetsBottomHeight(insets: WindowInsets): Modifier =
     this then
         DerivedHeightModifierElement(
             insets,

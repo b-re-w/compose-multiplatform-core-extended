@@ -26,8 +26,9 @@ English: [README.md](https://github.com/thisisthepy/compose-multiplatform-core-e
 
 [JetBrains/compose-multiplatform-core](https://github.com/JetBrains/compose-multiplatform-core)
 를 thisisthepy 가 포크한 저장소입니다. 작업은 `extended` 브랜치에 있으며, JetBrains
-`release/1.11` 의 `73ac849` ("Copy Jetpack Compose 1.11.2") 위에 쌓여 있습니다. 저장소 루트는
-업스트림 그대로 둡니다. 포크가 더한 것은 Compose 모듈 안의 플랫폼 소스 세트이거나 `extended/`
+의 태그 `v1.13.0-rc01`(`f39822e6`, Jetpack Compose 1.12.0-beta01 소스) 위에 쌓여 있습니다. 저장소 루트는
+업스트림 그대로 두고, 업스트림의 포크 모드(`build-fork.gradle`, `settings-*-fork.gradle`, `buildSrc-fork/`)로
+빌드합니다. 포크가 더한 것은 Compose 모듈 안의 플랫폼 소스 세트, 포크 모드 빌드 파일의 한 줄, 또는 `extended/`
 아래의 스크립트입니다.
 
 ## 더한 것
@@ -42,7 +43,7 @@ English: [README.md](https://github.com/thisisthepy/compose-multiplatform-core-e
 | 툴킷 없는 native image 에 Swing 과 `UIManager` 가 남지 않도록 AWT 스위치를 단 skiko-awt | 구현 | `extended/skiko/build-skiko-awt.sh` |
 | 창 모듈: 두 경로의 창, 입력, IME, 메뉴, 크롬 | macOS 와 Linux 구현, Windows 는 [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32) 에서 열려 있음 | [`extended/window`](#창-모듈) |
 | Windows 용 Compose 창 프로시저 (캡션, 제목 표시줄, 아이콘) | 계획 | 브랜치 [`feature/windows-window-chrome`](https://github.com/thisisthepy/compose-multiplatform-core-extended/tree/feature/windows-window-chrome), [DarkPyonix/compose-rust#26](https://github.com/DarkPyonix/compose-rust/issues/26) |
-| `org.thisisthepy.compose` 좌표, 한 버전 줄 `1.11.1-ext.<N>` | 구현됨 | [`extended/COORDINATES.md`](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/COORDINATES.md), [Maven 좌표](#maven-좌표) |
+| `org.thisisthepy.compose` 좌표, 한 버전 줄 `1.13.0-rc01-ext.<N>` | 구현됨 | [`extended/COORDINATES.md`](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/COORDINATES.md), [Maven 좌표](#maven-좌표) |
 | compose-rust에 있던 그대로의 디자인 시스템 여섯 개와 Liquid Glass 재질 | 가져옴 | [`extended/design-systems`](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/design-systems/README.md) |
 | `org.thisisthepy.compose.*` 라이브러리로 나오는 디자인 시스템 | 계획 | [DarkPyonix/compose-rust#39](https://github.com/DarkPyonix/compose-rust/issues/39) |
 
@@ -60,7 +61,7 @@ Kotlin/Native 가 Windows 에서 지원하는 타깃은 MinGW 하나뿐인데, C
 배포하지 않습니다. 플랫폼 선언 대부분은 Linux 것을 그대로 씁니다. Windows 고유의 것은 여섯 가지로,
 스레드 식별, 휠 이동량, 포인터 아이콘, URI 핸들러, 로케일, Win32 클립보드입니다.
 
-skiko 는 ABI 가 다른 두 부분으로 나뉩니다. Kotlin 쪽은 고정한 skiko (v0.144.6) 에 패치를 적용해
+skiko 는 ABI 가 다른 두 부분으로 나뉩니다. Kotlin 쪽은 고정한 skiko (v0.156.1) 에 패치를 적용해
 `mingwX64` 로 빌드합니다. C++ 쪽은 MSVC 모드로 컴파일해 정적 라이브러리 `skiko-bridges.lib` 로
 만듭니다. JetBrains 가 Windows 용 Skia 를 MSVC 로 빌드하기 때문입니다. skiko 를 포크하지 않은
 이유와 두 부분이 만나는 방식은
@@ -118,7 +119,7 @@ Windows 에서 Skia 는 실행 파일 옆의 `icudtl.dat` 를 찾고, 없으면 
 | `graalvm/graalvm-macos` | `org.thisisthepy.compose.window:graalvm-macos` | JVM (native image) | native image 용 AppKit 창: `appkit_window.m` 과 그 Kotlin 쪽, 그리고 `scene`이 그리는 Metal 표면 `appKitWindowSurface` |
 | `graalvm/graalvm-linux` | `org.thisisthepy.compose.window:graalvm-linux` | JVM (native image) | native image 용 X11 창: `x11_window.c` 와 그 Kotlin 쪽, 그리고 `scene`이 그리는 GL 표면 `x11WindowSurface` |
 
-버전은 모두 포크의 한 버전 `1.11.1-ext.6` 입니다. "Extended window publish" 워크플로가 compose-rust 가 쓰는 방식대로 이를
+버전은 모두 포크의 한 버전 `1.13.0-rc01-ext.1` 입니다. "Extended window publish" 워크플로가 compose-rust 가 쓰는 방식대로 이를
 로컬 Maven 저장소에 배포합니다. `native/linux` 는 [#111](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/111) 에서 여기에 더해집니다.
 아직 공개 저장소에 올린 것은 없습니다. Windows 창 `windows-shared` 는 [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32) 에서
 열려 있습니다.
@@ -252,7 +253,7 @@ python3 extended/compose/check-local.py             # ~/.m2 에 남은 것이 �
 않는다는 답을 받습니다. Material 2 의 navigation, adaptive 계열, navigation suite 는 목록에 없습니다.
 각각 Linux 변형이 없는 배포 아티팩트에 의존하기 때문입니다.
 
-runtime, `runtime-saveable`, 내부용 annotation 과 collection 라이브러리도 목록에 있습니다. 클래스는
+runtime 과 `runtime-saveable` 도 목록에 있습니다. 클래스는
 없습니다. JetBrains 의 것과 같이 androidx 아티팩트를 가리키는 호환 스텁이고, 위 모듈들이 이 포크의
 버전으로 그것들을 찾기 때문입니다.
 
@@ -271,7 +272,7 @@ skiko 를 먼저, 그다음 Compose 모듈을 빌드합니다. Compose 빌드는
 extended/skiko/build-skiko-mingw.sh <work-dir>          # 처음부터 다시 하려면 --clean
 ```
 
-이 스크립트는 `org.jetbrains.skiko:skiko-mingwx64:0.144.6` 을 배포하고, C++ 쪽을
+이 스크립트는 `org.jetbrains.skiko:skiko-mingwx64:0.156.1` 을 배포하고, C++ 쪽을
 `<work-dir>/out/windows-x64/` (`skiko-bridges.lib`, `skia/`, `skia-include/`) 에 씁니다. git, curl,
 unzip, python3, JDK 17 또는 21, `~/.konan` 의 Kotlin/Native LLVM, 그리고 cargo-xwin 이 배치한 MSVC
 런타임과 Windows SDK 가 필요합니다 (`cargo xwin build --target x86_64-pc-windows-msvc` 를 한 번
@@ -310,24 +311,24 @@ JetBrains 의 것 그대로이고 그룹과 버전만 다릅니다. 모든 좌�
 
 | 대상 | 좌표 |
 |---|---|
-| Compose 모듈 | `org.thisisthepy.compose.<group>:<artifact>:1.11.1-ext.6`. 예: `org.thisisthepy.compose.ui:ui:1.11.1-ext.6` 과 그 타깃 `ui-desktop`, `ui-linuxx64`, `ui-mingwx64`, `ui-macosarm64` |
-| Material 3 | `org.thisisthepy.compose.material3:material3:1.11.1-ext.6` |
-| JetBrains 가 `org.jetbrains.androidx.*` 로 내는 라이브러리 | `org.thisisthepy.compose.androidx.<library>`. 예: `org.thisisthepy.compose.androidx.lifecycle:lifecycle-runtime-compose:1.11.1-ext.6` |
-| runtime, `runtime-saveable`, annotation, collection | `org.thisisthepy.compose.runtime:runtime:1.11.1-ext.6` 등. JetBrains 의 것과 같이 클래스 없이 `androidx.compose.runtime` 을 가리키는 스텁입니다 |
-| 창 모듈 | `org.thisisthepy.compose.window:<module>:1.11.1-ext.6` |
-| `mingwX64` 용 skiko | `org.thisisthepy.compose.skiko:skiko-mingwx64:1.11.1-ext.6`. C++ 쪽, Skia, ICU 데이터는 그 `msvc` zip 에 있고, Compose 의 mingwX64 모듈이 이것에 의존합니다 |
-| 실제로 도는 Compose runtime | `androidx.compose.runtime:runtime` `1.11.2`(Google 의 것). JetBrains 의 Compose 1.11.1 과 같습니다 |
-| AWT 스위치를 단 skiko-awt | `org.thisisthepy.compose.skiko:skiko-awt:1.11.1-ext.6`. `extended/skiko/build-skiko-awt.sh` 가 만들고, `org.jetbrains.skiko:skiko-awt` 를 대신합니다 |
+| Compose 모듈 | `org.thisisthepy.compose.<group>:<artifact>:1.13.0-rc01-ext.1`. 예: `org.thisisthepy.compose.ui:ui:1.13.0-rc01-ext.1` 과 그 타깃 `ui-desktop`, `ui-linuxx64`, `ui-mingwx64`, `ui-macosarm64` |
+| Material 3 | `org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.1` |
+| JetBrains 가 `org.jetbrains.androidx.*` 로 내는 라이브러리 | `org.thisisthepy.compose.androidx.<library>`. 예: `org.thisisthepy.compose.androidx.navigation:navigation-compose:1.13.0-rc01-ext.1` |
+| runtime, `runtime-saveable` | `org.thisisthepy.compose.runtime:runtime:1.13.0-rc01-ext.1` 등. JetBrains 의 것과 같이 클래스 없이 `androidx.compose.runtime` 을 가리키는 스텁입니다 |
+| 창 모듈 | `org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.1` |
+| `mingwX64` 용 skiko | `org.thisisthepy.compose.skiko:skiko-mingwx64:1.13.0-rc01-ext.1`. C++ 쪽, Skia, ICU 데이터는 그 `msvc` zip 에 있고, Compose 의 mingwX64 모듈이 이것에 의존합니다 |
+| 실제로 도는 Compose runtime | `androidx.compose.runtime:runtime` `1.13.0-rc01`(Google 의 것). JetBrains 의 Compose 1.13.0-rc01 과 같습니다 |
+| AWT 스위치를 단 skiko-awt | `org.thisisthepy.compose.skiko:skiko-awt:1.13.0-rc01-ext.1`. `extended/skiko/build-skiko-awt.sh` 가 만들고, `org.jetbrains.skiko:skiko-awt` 를 대신합니다 |
 
 runtime 의 클래스는 Google 의 것입니다. 이 포크는 시작한 JetBrains 릴리스에 비해 `compose/runtime` 아래를
-바꾸지 않았고, JetBrains 자신의 `org.jetbrains.compose.runtime:runtime:1.11.1` 도
-`androidx.compose.runtime:runtime:1.11.2` 에 의존하는 스텁입니다. 포크의 스텁도 같은 아티팩트를 가리킵니다
+바꾸지 않았고, JetBrains 자신의 `org.jetbrains.compose.runtime:runtime:1.13.0-rc01` 도
+`androidx.compose.runtime:runtime:1.13.0-rc01` 에 의존하는 스텁입니다. 포크의 스텁도 같은 아티팩트를 가리킵니다
 (`artifactRedirection.version.androidx.compose`). 그 옆에 runtime 이 하나 더 있으면 같은 클래스가 두 번
 들어가므로, `extended/compose/consumer-check` 가 그 좌표를 고정합니다. JVM 과 모든 Kotlin/Native 타깃에서
 runtime 은 그 버전의 `androidx.compose.runtime` 에서만 와야 하고, 포크나 JetBrains 그룹의 어떤 것에서도
 와서는 안 됩니다.
 
-모든 것이 한 버전 줄 `<Compose Multiplatform version>-ext.<N>`(`1.11.1-ext.6`)에 있습니다. Compose
+모든 것이 한 버전 줄 `<Compose Multiplatform version>-ext.<N>`(`1.13.0-rc01-ext.1`)에 있습니다. Compose
 라이브러리와 다른 라이브러리 줄, 창 모듈, skiko-awt, Gradle 플러그인이 모두 그렇습니다. 그래서 사용하는
 쪽은 한 벌만 고정합니다. `N` 은 그 Compose 에 대한 이 포크의 릴리스 횟수입니다. 각 아티팩트의 소스가
 어느 업스트림 버전인지는 POM 의 description 에 있습니다. 릴리스가 아닌 로컬 빌드는
@@ -337,7 +338,7 @@ runtime 은 그 버전의 `androidx.compose.runtime` 에서만 와야 하고, �
 skiko 는 JetBrains 그룹을 유지합니다. 모든 Compose 모듈이 skiko 를 그 그룹으로 찾기 때문입니다. 다만
 패치한 skiko-awt 는 이 포크의 `org.thisisthepy.compose.skiko:skiko-awt` 입니다. 그 메타데이터의 각 variant 는
 자기 좌표만 capability 로 선언합니다(Amper 는 그 외를 받지 않습니다). 포크의 데스크톱 모듈은 JetBrains 의
-skiko 대신 이것에 의존하므로, 클래스패스에는 skiko-awt 가 하나만 올라옵니다. 네이티브는 JetBrains 의 `0.144.6` 런타임 jar 입니다.
+skiko 대신 이것에 의존하므로, 클래스패스에는 skiko-awt 가 하나만 올라옵니다. 네이티브는 JetBrains 의 `0.156.1` 런타임 jar 입니다.
 
 아직 공개 저장소에 올린 것은 없습니다. 사용하는 쪽은 `mavenLocal()` 을 맨 앞에 둡니다.
 
@@ -357,8 +358,8 @@ dependencyResolutionManagement {
 kotlin {
     linuxX64()
     sourceSets.commonMain.dependencies {
-        implementation("org.thisisthepy.compose.foundation:foundation:1.11.1-ext.6")
-        implementation("org.thisisthepy.compose.material3:material3:1.11.1-ext.6")
+        implementation("org.thisisthepy.compose.foundation:foundation:1.13.0-rc01-ext.1")
+        implementation("org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.1")
     }
 }
 ```

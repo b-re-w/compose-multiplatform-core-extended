@@ -25,6 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Placeable.PlacementScope
 import androidx.compose.ui.layout.WindowInsetsRulers.Companion.DisplayCutout
+import androidx.compose.ui.layout.WindowInsetsRulers.Companion.StatusBars
 import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.test.UIKitInstrumentedTest
 import androidx.compose.ui.test.runUIKitInstrumentedTest
@@ -33,19 +34,16 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.toPlatformInsets
 import kotlin.math.roundToInt
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
 import kotlinx.cinterop.ExperimentalForeignApi
-import org.jetbrains.skiko.OS
-import org.jetbrains.skiko.OSVersion
-import org.jetbrains.skiko.available
-import platform.UIKit.UIDevice
-import platform.UIKit.UIInterfaceOrientationMaskLandscapeLeft
-import platform.UIKit.UIInterfaceOrientationMaskLandscapeRight
-import platform.UIKit.UIInterfaceOrientationMaskPortrait
-import platform.UIKit.UIInterfaceOrientationMaskPortraitUpsideDown
-import platform.UIKit.UIUserInterfaceIdiomPad
+import platform.UIKit.UIInterfaceOrientationLandscapeLeft
+import platform.UIKit.UIInterfaceOrientationLandscapeRight
+import platform.UIKit.UIInterfaceOrientationPortrait
+import platform.UIKit.UIInterfaceOrientationPortraitUpsideDown
 import platform.UIKit.UIView
 
 @OptIn(ExperimentalForeignApi::class)
@@ -55,12 +53,17 @@ class WindowInsetsRulersTest {
     private var insetsRect: IntRect? = null
     private val displayCutoutRects = mutableObjectListOf<IntRect?>()
 
+    @AfterTest
+    fun tearDown() {
+        areWindowInsetsRulersEnabled = true
+    }
+
     @Test
     fun testDisplayCutoutsForPortrait() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS < 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskPortrait) {
+        setContent(interfaceOrientation = UIInterfaceOrientationPortrait) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
@@ -74,44 +77,86 @@ class WindowInsetsRulersTest {
 
     @Test
     fun testDisplayCutoutsForLandscapeLeft() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS <= 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskLandscapeLeft) {
+        setContent(interfaceOrientation = UIInterfaceOrientationLandscapeLeft) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
         assertNotNull(insetsRect)
-        assertEquals(1, displayCutoutRects.size)
-        assertEquals(
-            IntRect(screenSizePx.width - viewController.view.safeAreaPlatformInsets.right,0,screenSizePx.width,screenSizePx.height),
-            displayCutoutRects.first()
-        )
+
+        val hasRightCutout = viewController.view.safeAreaPlatformInsets.right > 0
+        val expectedDisplayCutoutRectsSize = if (hasRightCutout) 1 else 0
+
+        assertEquals(expectedDisplayCutoutRectsSize, displayCutoutRects.size)
+
+        if (hasRightCutout) {
+            assertEquals(
+                IntRect(screenSizePx.width - viewController.view.safeAreaPlatformInsets.right,0,screenSizePx.width,screenSizePx.height),
+                displayCutoutRects.first()
+            )
+        }
     }
 
     @Test
     fun testDisplayCutoutsForLandscapeRight() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS <= 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskLandscapeRight) {
+        setContent(interfaceOrientation = UIInterfaceOrientationLandscapeRight) {
+            SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
+        }
+
+        assertNotNull(insetsRect)
+
+        val hasLeftCutout = viewController.view.safeAreaPlatformInsets.left > 0
+        val expectedDisplayCutoutRectsSize = if (hasLeftCutout) 1 else 0
+
+        assertEquals(expectedDisplayCutoutRectsSize, displayCutoutRects.size)
+
+        if (hasLeftCutout) {
+            assertEquals(
+                IntRect(0, 0, viewController.view.safeAreaPlatformInsets.left, screenSizePx.height),
+                displayCutoutRects.first()
+            )
+        }
+    }
+
+    @Test
+    fun testDisplayCutouts_iPad() = runUIKitInstrumentedTest(
+        ignoreIf = UIKitInstrumentedTest.iPadOrientationChangesNotSupported,
+        ignoreNotes = "Run for iPad only",
+        params = listOf(
+            UIInterfaceOrientationPortrait,
+            UIInterfaceOrientationLandscapeRight,
+            UIInterfaceOrientationLandscapeLeft,
+            UIInterfaceOrientationPortraitUpsideDown
+        )
+    ) { interfaceOrientation ->
+        setContent(interfaceOrientation = interfaceOrientation) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
         assertNotNull(insetsRect)
         assertEquals(1, displayCutoutRects.size)
+
         assertEquals(
-            IntRect(0,0,viewController.view.safeAreaPlatformInsets.left,screenSizePx.height),
+            IntRect(
+                0, 0,
+                screenSizePx.width,
+                viewController.view.safeAreaPlatformInsets.top
+            ),
             displayCutoutRects.first()
         )
     }
 
     @Test
     fun testDisplayCutoutWindowInsetsRulersBoundedByDisplayCutoutsPortrait() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS <= 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskPortrait) {
+        setContent(interfaceOrientation = UIInterfaceOrientationPortrait) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
@@ -120,10 +165,10 @@ class WindowInsetsRulersTest {
 
     @Test
     fun testDisplayCutoutWindowInsetsRulersBoundedByDisplayCutoutsLandscapeLeft() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS <= 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskLandscapeLeft) {
+        setContent(interfaceOrientation = UIInterfaceOrientationLandscapeLeft) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
@@ -132,10 +177,10 @@ class WindowInsetsRulersTest {
 
     @Test
     fun testDisplayCutoutWindowInsetsRulersBoundedByDisplayCutoutsLandscapeRight() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS <= 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskLandscapeRight) {
+        setContent(interfaceOrientation = UIInterfaceOrientationLandscapeRight) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
@@ -144,14 +189,62 @@ class WindowInsetsRulersTest {
 
     @Test
     fun testDisplayCutoutWindowInsetsRulersBoundedByDisplayCutoutsPortraitUpsideDown() = runUIKitInstrumentedTest(
-        ignoreIf = !available(OS.Ios to OSVersion(16)) || UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad,
-        ignoreNotes = "Device rotation does not work for iOS <= 16 and iPad"
+        ignoreIf = UIKitInstrumentedTest.isRunningOnIPad,
+        ignoreNotes = "Run for iPhone only"
     ) {
-        setContent(interfaceOrientation = UIInterfaceOrientationMaskPortraitUpsideDown) {
+        setContent(interfaceOrientation = UIInterfaceOrientationPortraitUpsideDown) {
             SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
         }
 
         assertEquals(boundingRectFromDisplayCutouts, insetsRect)
+    }
+
+    @Test
+    fun testDisplayCutoutWindowInsetsRulersBoundedByDisplayCutouts_iPad() = runUIKitInstrumentedTest(
+        ignoreIf = UIKitInstrumentedTest.iPadOrientationChangesNotSupported,
+        ignoreNotes = "Run for iPad only",
+        params = listOf(
+            UIInterfaceOrientationPortrait,
+            UIInterfaceOrientationLandscapeRight,
+            UIInterfaceOrientationLandscapeLeft,
+            UIInterfaceOrientationPortraitUpsideDown
+        )
+    ) { interfaceOrientation ->
+        setContent(interfaceOrientation = interfaceOrientation) {
+            SimpleRulerContent(rulerState = mutableStateOf(DisplayCutout))
+        }
+
+        assertEquals(boundingRectFromDisplayCutouts, insetsRect)
+    }
+
+    @Test
+    fun testDisableWindowInsetsRulers() = runUIKitInstrumentedTest {
+        WindowInsetsRulers.disable()
+
+        var left = 0f
+        var top = 0f
+        var right = 0f
+        var bottom = 0f
+
+        setContent {
+            Box(
+                Modifier.fillMaxSize().layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints)
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                        left = StatusBars.current.left.current(Float.NaN)
+                        top = StatusBars.current.top.current(Float.NaN)
+                        right = StatusBars.current.right.current(Float.NaN)
+                        bottom = StatusBars.current.bottom.current(Float.NaN)
+                    }
+                }
+            )
+        }
+
+        assertTrue(left.isNaN())
+        assertTrue(top.isNaN())
+        assertTrue(right.isNaN())
+        assertTrue(bottom.isNaN())
     }
 
     private val boundingRectFromDisplayCutouts: IntRect get() {

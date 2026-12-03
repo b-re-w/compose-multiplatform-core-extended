@@ -30,6 +30,7 @@ import kotlin.coroutines.resume
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Dispatchers
@@ -471,16 +472,41 @@ class PausableCompositionTests {
         }
 
     @Test
+    fun pausableComposition_throwInResumeWithReuse_preservesOriginalException() = runTest {
+        val recomposer = Recomposer(coroutineContext)
+        val pausableComposition = PausableComposition(EmptyApplier(), recomposer)
+        val expectedException = IllegalStateException("Test error")
+
+        try {
+            val actualException: Throwable? =
+                try {
+                    val handle = pausableComposition.setPausableContentWithReuse {
+                        throw expectedException
+                    }
+                    handle.resume { false }
+                    null
+                } catch (t: Throwable) {
+                    t
+                }
+
+            assertSame(expectedException, actualException)
+        } finally {
+            pausableComposition.dispose()
+            recomposer.cancel()
+            recomposer.close()
+        }
+    }
+
+    @Test
     fun pausableComposition_throwInApply() =
         runTest(expected = IllegalStateException::class) {
             val recomposer = Recomposer(coroutineContext)
             val pausableComposition = PausableComposition(EmptyApplier(), recomposer)
 
             try {
-                val handle =
-                    pausableComposition.setPausableContent {
-                        DisposableEffect(Unit) { throw IllegalStateException("test") }
-                    }
+                val handle = pausableComposition.setPausableContent {
+                    DisposableEffect(Unit) { throw IllegalStateException("test") }
+                }
                 handle.resume { false }
                 handle.apply()
             } finally {
@@ -514,8 +540,9 @@ class PausableCompositionTests {
         val pausableComposition = PausableComposition(EmptyApplier(), recomposer)
 
         try {
-            val handle =
-                pausableComposition.setPausableContent { DisposableEffect(Unit) { onDispose {} } }
+            val handle = pausableComposition.setPausableContent {
+                DisposableEffect(Unit) { onDispose {} }
+            }
             assertFalse(handle.isApplied)
             handle.resume { false }
             assertFalse(handle.isApplied)
@@ -533,8 +560,9 @@ class PausableCompositionTests {
         val pausableComposition = PausableComposition(EmptyApplier(), recomposer)
 
         try {
-            val handle =
-                pausableComposition.setPausableContent { DisposableEffect(Unit) { onDispose {} } }
+            val handle = pausableComposition.setPausableContent {
+                DisposableEffect(Unit) { onDispose {} }
+            }
             assertFalse(handle.isCancelled)
             handle.resume { false }
             assertFalse(handle.isCancelled)
