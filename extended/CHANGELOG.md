@@ -23,6 +23,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
   detaches every view, in the order attached, before it destroys the window, and
   `parentHandle` is 0 after it (#363).
+- **Fix.** Native views in the Kotlin/Native X11 window follow the common contract (#361). Each
+  view sits in a container window of the window's own, which clips it without resizing it and
+  is shaped around the holes, for drawing and for the pointer; placement waits for the frame
+  to be presented; focus is what the server says (`XGetInputFocus`), so focus moving into a
+  view no longer unfocuses the window; the pointer crossing into a view gives the scene
+  `POINTER_EXIT`, and a hole gives it `POINTER_ENTER`. An X error on a view the caller
+  destroyed no longer ends the process. The server needs SHAPE 1.1: without it `attach`
+  refuses every view and says so once on standard error. Building the module needs
+  `X11/extensions/shape.h` (libXext's development headers). `parentHandle` is 0 after `close`.
 - **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
   backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
   share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).

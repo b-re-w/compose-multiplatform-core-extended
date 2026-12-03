@@ -41,6 +41,8 @@ import x11.PropertyNotify
 import x11.XPending
 import x11.XRootWindow
 import x11.XSelectInput
+import x11.XShapeQueryExtension
+import x11.XShapeQueryVersion
 
 /**
  * What the process has once however many windows it opens: the connection to the display
@@ -79,9 +81,29 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
     init {
         // Only this client's interest in the root window: what other clients select there is theirs.
         XSelectInput(display, root, PropertyChangeMask)
+        X11ErrorTrap.install()
     }
 
+    /**
+     * The server's SHAPE extension version, null where it has none. Asked once, when the
+     * connection opens, through [shapeVersionQuery].
+     */
+    val shapeVersion: Pair<Int, Int>? = shapeVersionQuery(display)
+
+    /**
+     * Whether native views can be shaped here. A hole has to pass the pointer to the scene as
+     * well as show it, and the input shape that does so came with SHAPE 1.1.
+     */
+    val hasInputShape: Boolean = shapeVersion.let { it != null && (it.first > 1 || it.first == 1 && it.second >= 1) }
+
+    /** Whether the line that says this server takes no native views has been written, so it is written once. */
+    var shapeRefusalWritten = false
+
     private val windows = LinkedHashMap<Window, X11Window>()
+
+    // The windows of native view slots, the caller's windows and the containers around them, by
+    // the window whose slots they are. Kept apart from [windows], which are the top levels.
+    private val slotWindows = HashMap<Window, X11Window>()
     private var references = 0
     private var reading = false
     private var method: XimMethod? = null
@@ -102,6 +124,15 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
 
     fun unregister(id: Window) {
         windows.remove(id)
+    }
+
+    /** Routes the events of [id], a window in one of [owner]'s native view slots, to [owner]. */
+    fun registerSlotWindow(id: Window, owner: X11Window) {
+        slotWindows[id] = owner
+    }
+
+    fun unregisterSlotWindow(id: Window) {
+        slotWindows.remove(id)
     }
 
     /** The one input method, opened when the first window asks; null where there is none. */
@@ -206,7 +237,7 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
                     val event = alloc<XEvent>()
                     while (XPending(display) > 0) {
                         XNextEvent(display, event.ptr)
-                        val owner = windows[event.xany.window]
+                        val owner = windows[event.xany.window] ?: slotWindows[event.xany.window]
                         if (owner != null) {
                             owner.handle(event)
                         } else if (event.xany.window == root && event.type == PropertyNotify) {
@@ -252,6 +283,28 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
         private const val RESOURCE_MAX_WORDS = 1L shl 20
 
         private var shared: X11Connection? = null
+
+        /**
+         * How a connection asks the server for its SHAPE version: major and minor, or null where
+         * the server has no SHAPE. A test replaces it to play a server without SHAPE 1.1. It is
+         * read when a connection opens, so a test that changes it opens one of its own
+         * ([forgetShared]).
+         */
+        internal var shapeVersionQuery: (CPointer<Display>) -> Pair<Int, Int>? = { display ->
+            memScoped {
+                val eventBase = alloc<IntVar>()
+                val errorBase = alloc<IntVar>()
+                val major = alloc<IntVar>()
+                val minor = alloc<IntVar>()
+                if (XShapeQueryExtension(display, eventBase.ptr, errorBase.ptr) == 0 ||
+                    XShapeQueryVersion(display, major.ptr, minor.ptr) == 0
+                ) {
+                    null
+                } else {
+                    major.value to minor.value
+                }
+            }
+        }
 
         /** The process's connection with one more user, opening it if there is none; null where there is no display server. */
         fun acquire(): X11Connection? {
