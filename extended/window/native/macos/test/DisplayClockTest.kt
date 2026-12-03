@@ -14,6 +14,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.time.TimeSource
 import platform.AppKit.NSApplication
@@ -51,13 +52,19 @@ class DisplayClockTest {
             runFor(WARM_UP_SECONDS)
 
             val ticksBefore = window.clock.ticks
+            val drawnBefore = window.clock.drawn
             val presentedBefore = presented
             runFor(MEASURED_SECONDS)
             val ticks = window.clock.ticks - ticksBefore
+            val drawn = window.clock.drawn - drawnBefore
             val frames = presented - presentedBefore
 
-            println("display clock: $ticks ticks, $frames frames in $MEASURED_SECONDS s")
-            assertTrue(ticks >= MEASURED_SECONDS * 30, "the display clock ticked only $ticks times in $MEASURED_SECONDS s")
+            println("display clock: $ticks ticks, $drawn drawn on them, $frames frames in $MEASURED_SECONDS s")
+            // How often the display ticks depends on the machine: a busy main thread makes the
+            // link drop ticks. What the clock owes is to keep running while the scene animates.
+            // A tick that found the window clean would have paused it.
+            assertEquals(ticks, drawn, "the display clock paused during the animation: $drawn of $ticks ticks had a frame to draw")
+            assertTrue(ticks >= MEASURED_SECONDS * STALLED_BELOW_HZ, "the display clock stalled: $ticks ticks in $MEASURED_SECONDS s")
             assertTrue(frames <= ticks, "$frames frames reached the layer on $ticks display ticks: a second clock draws")
             assertTrue(frames >= ticks * 95 / 100, "$frames frames on $ticks display ticks: the animation missed ticks")
         } finally {
@@ -78,5 +85,6 @@ class DisplayClockTest {
     private companion object {
         const val WARM_UP_SECONDS = 0.5
         const val MEASURED_SECONDS = 2.0
+        const val STALLED_BELOW_HZ = 10
     }
 }
