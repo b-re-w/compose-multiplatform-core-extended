@@ -199,7 +199,10 @@ Only their order among themselves matters: each slot is above every slot attache
 
   The caller still owns its window and destroys it.
 - `close` calls `detachAll` before `XDestroyWindow` (already so at `X11Window.kt:1235`). Then the
-  caller's windows survive the top level.
+  caller's windows survive the top level for as long as the connection that made them lives. X
+  destroys every window a client made when its connection closes, and the shared connection
+  closes with the process's last window, so the caller owns that lifetime: it keeps another
+  window open, or makes its views on a connection of its own.
 - **Errors.** Slot requests run between `XSync` and a scoped error trap: an `XSetErrorHandler` that
   records the error instead of exiting, and that is installed once per connection. A
   `BadWindow`/`BadMatch` on a slot marks it gone. Other errors go to the previous handler.
@@ -287,9 +290,12 @@ test pumps until the condition holds or 2 s pass:
   and back. The events are `POINTER_EXIT`, `POINTER_ENTER`, `POINTER_EXIT`, `POINTER_ENTER`, and no
   `POINTER_MOVE` is heard while inside the slot.
 - **Close.** `parentHandle` is 0 after `close`. The child still exists (`XGetWindowAttributes`
-  succeeds), it is unmapped, and its parent is the root.
+  succeeds), it is unmapped, and its parent is the root. A second window stays open, so the
+  shared connection, and with it the child, outlives the closed one.
 
 The existing `fr81_linux_native_views_attach_place_focus_and_detach` expects `focus` to report at
-once. It changes to pump before it asserts.
+once. It changes to pump after each step until the server has done it: the window is made key
+and the slot shown before `focus(1)`, since the server gives no focus to an unmapped container or
+in a window that is not key, and `focusScene` waits for `IN 1`. Its assertion is unchanged.
 
 `graalvm-linux/test` runs the same Xvfb list against the C backend.
