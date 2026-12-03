@@ -40,6 +40,7 @@ static int failures;
 
 @implementation TestView
 - (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
 - (void)scrollWheel:(NSEvent *)event { (void)event; self.scrolls++; }
 - (void)mouseDown:(NSEvent *)event { (void)event; self.presses++; }
 @end

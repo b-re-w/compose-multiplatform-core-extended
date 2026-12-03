@@ -452,7 +452,7 @@ int32_t dxc_appkit_native_view_attach(int32_t id, int64_t handle) {
     @autoreleasepool {
         DxcSlotRoot *root = dxc_nv_root;
         if (root == nil || handle == 0 || dxc_nv_slot(id) != nil) return;
-        id object = (__bridge id)(void *)(intptr_t)handle;
+        NSObject *object = (__bridge NSObject *)(void *)(intptr_t)handle;
         if (![object isKindOfClass:[NSView class]]) return;
         NSView *view = object;
         if (view == root || view == dxc_scene_view(root.window) || dxc_nv_slot_of(view) != nil) return;
