@@ -38,6 +38,9 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.onPointerEvent
@@ -47,6 +50,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.InternalTestApi
 import androidx.compose.ui.test.v2.runInternalSkikoComposeUiTest
 import androidx.compose.ui.touch
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -131,6 +135,96 @@ class InputEventDispatchTest {
         )
 
         assertNotEquals(0, scrollState.value)
+    }
+
+    // extended: a trackpad pan at the edge reaches nested scroll, as a touch drag does
+    // (thisisthepy/compose-multiplatform-core-extended#372, option A of
+    // extended/window/docs/trackpad-pan.md, "Question 1: findings").
+    @Test
+    fun panAtEdgeDispatchesPostScroll() = runInternalSkikoComposeUiTest {
+        val scrollState = ScrollState(0)
+        val postScrollAvailable = mutableListOf<Offset>()
+        var preFlingCount = 0
+        val connection = object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available != Offset.Zero) postScrollAvailable += available
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                preFlingCount++
+                return Velocity.Zero
+            }
+        }
+        setContent {
+            Box(
+                modifier = Modifier.size(100.dp)
+                    .nestedScroll(connection)
+                    .verticalScroll(scrollState)
+            ) {
+                Box(Modifier.size(200.dp))
+            }
+        }
+
+        scene.sendPointerEvent(
+            eventType = PointerEventType.PanStart,
+            position = Offset(50f, 50f),
+        )
+        scene.sendPointerEvent(
+            eventType = PointerEventType.PanMove,
+            position = Offset(50f, 50f),
+            panGestureOffset = Offset(0f, -40f)
+        )
+        scene.sendPointerEvent(
+            eventType = PointerEventType.PanEnd,
+            position = Offset(50f, 50f),
+        )
+        waitForIdle()
+
+        assertEquals(0, scrollState.value)
+        assertEquals(listOf(Offset(0f, 40f)), postScrollAvailable)
+        assertEquals(1, preFlingCount)
+    }
+
+    // The wheel keeps the upstream filter: at the edge it hands the event on and nested scroll
+    // sees nothing.
+    @Test
+    fun wheelAtEdgeDispatchesNoPostScroll() = runInternalSkikoComposeUiTest {
+        val scrollState = ScrollState(0)
+        val postScrollAvailable = mutableListOf<Offset>()
+        val connection = object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                if (available != Offset.Zero) postScrollAvailable += available
+                return Offset.Zero
+            }
+        }
+        setContent {
+            Box(
+                modifier = Modifier.size(100.dp)
+                    .nestedScroll(connection)
+                    .verticalScroll(scrollState)
+            ) {
+                Box(Modifier.size(200.dp))
+            }
+        }
+
+        scene.sendPointerEvent(
+            eventType = PointerEventType.Scroll,
+            position = Offset(50f, 50f),
+            scrollDelta = Offset(0f, -40f)
+        )
+        waitForIdle()
+
+        assertEquals(0, scrollState.value)
+        assertEquals(emptyList(), postScrollAvailable)
     }
 
     @Test
