@@ -41,8 +41,9 @@ import x11.PropertyNotify
 import x11.XPending
 import x11.XRootWindow
 import x11.XSelectInput
-import x11.XShapeQueryExtension
-import x11.XShapeQueryVersion
+import x11.dxc_native_view_has_input_shape
+import x11.dxc_native_view_shape_version
+import x11.dxc_x11_error_trap_install
 
 /**
  * What the process has once however many windows it opens: the connection to the display
@@ -81,7 +82,8 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
     init {
         // Only this client's interest in the root window: what other clients select there is theirs.
         XSelectInput(display, root, PropertyChangeMask)
-        X11ErrorTrap.install()
+        // The process's one X error handler, which the native views' C traps in (x11_native_views.c).
+        dxc_x11_error_trap_install()
     }
 
     /**
@@ -94,7 +96,7 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
      * Whether native views can be shaped here. A hole has to pass the pointer to the scene as
      * well as show it, and the input shape that does so came with SHAPE 1.1.
      */
-    val hasInputShape: Boolean = shapeVersion.let { it != null && (it.first > 1 || it.first == 1 && it.second >= 1) }
+    val hasInputShape: Boolean = shapeVersion.let { it != null && dxc_native_view_has_input_shape(it.first, it.second) != 0 }
 
     /** Whether the line that says this server takes no native views has been written, so it is written once. */
     var shapeRefusalWritten = false
@@ -292,17 +294,9 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
          */
         internal var shapeVersionQuery: (CPointer<Display>) -> Pair<Int, Int>? = { display ->
             memScoped {
-                val eventBase = alloc<IntVar>()
-                val errorBase = alloc<IntVar>()
                 val major = alloc<IntVar>()
                 val minor = alloc<IntVar>()
-                if (XShapeQueryExtension(display, eventBase.ptr, errorBase.ptr) == 0 ||
-                    XShapeQueryVersion(display, major.ptr, minor.ptr) == 0
-                ) {
-                    null
-                } else {
-                    major.value to minor.value
-                }
+                if (dxc_native_view_shape_version(display, major.ptr, minor.ptr) == 0) null else major.value to minor.value
             }
         }
 

@@ -3,17 +3,15 @@
 package org.thisisthepy.compose.window.linux
 
 import kotlinx.cinterop.CPointer
-import kotlinx.cinterop.CPointerVar
-import kotlinx.cinterop.IntVar
-import kotlinx.cinterop.UIntVar
+import kotlinx.cinterop.LongVar
+import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.convert
-import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
 import kotlinx.cinterop.set
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toCValues
 import kotlinx.cinterop.value
 import org.thisisthepy.compose.window.FocusAnswer
 import org.thisisthepy.compose.window.NativeViewRegion
@@ -34,10 +32,14 @@ import x11.*
  * for drawing and for the pointer alike. The caller's own window is never shaped, because its
  * client may set a shape of its own at any time.
  *
+ * The X requests are linux-shared's `x11_native_views.c`, which the GraalVM X11 window calls too.
+ * Each runs in that file's error trap, because the caller may destroy its window at any time:
+ * a call that answers `DXC_NATIVE_VIEW_GONE` marks the slot gone, and a gone slot does nothing
+ * more until it is detached. What is kept here is what was asked for and what was last given.
+ *
  * Placement, showing and stacking wait for [apply], which the window calls after a frame is
  * presented and at the end of a pump turn, so a view never moves ahead of the scene drawn
- * around it. Every request on a caller's window runs in an [X11ErrorTrap], because the caller
- * may destroy it at any time; a slot whose window is gone does nothing more until it is detached.
+ * around it.
  */
 internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeViewSlotsBackend {
     private class Slot(val id: Int, val child: Window, val container: Window, val childMask: Long) {
@@ -71,7 +73,6 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
 
     override fun attach(id: Int, handle: Long): Boolean {
         val connection = connection ?: return false
-        val display = connection.display
         val top = owner.openWindowId
         if (top == 0uL) return false
         val child = handle.toULong()
@@ -84,41 +85,18 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
             }
             return false
         }
-        var mask = 0L
-        var container = 0uL
-        val errors = X11ErrorTrap.trap(display) {
-            val known = memScoped {
-                val attributes = alloc<XWindowAttributes>()
-                val found = XGetWindowAttributes(display, child, attributes.ptr) != 0
-                mask = attributes.your_event_mask
-                found
+        val made = memScoped {
+            val container = alloc<ULongVar>()
+            val mask = alloc<LongVar>()
+            if (dxc_native_view_attach(connection.display, top, child, container.ptr, mask.ptr) != DXC_NATIVE_VIEW_OK) {
+                null
+            } else {
+                Slot(id, child, container.value, mask.value)
             }
-            if (!known) return@trap
-            container = memScoped {
-                val settings = alloc<XSetWindowAttributes>()
-                // No background, so the server paints nothing of its own where the view has not drawn.
-                settings.background_pixmap = 0uL
-                settings.event_mask = SubstructureNotifyMask
-                XCreateWindow(
-                    display, top, 0, 0, 1u, 1u, 0u,
-                    COPY_FROM_PARENT, InputOutput.convert(), null,
-                    (CWBackPixmap or CWEventMask).convert(), settings.ptr,
-                )
-            }
-            // The focus is read from the server, and this is how a move into the view is heard.
-            XSelectInput(display, child, mask or FocusChangeMask)
-            XUnmapWindow(display, child)
-            XReparentWindow(display, child, container, 0, 0)
-            // Shown when the container is.
-            XMapWindow(display, child)
-        }
-        if (container == 0uL || errors.isNotEmpty()) {
-            if (container != 0uL) X11ErrorTrap.trap(display) { XDestroyWindow(display, container) }
-            return false
-        }
-        slots[id] = Slot(id, child, container, mask)
+        } ?: return false
+        slots[id] = made
         connection.registerSlotWindow(child, owner)
-        connection.registerSlotWindow(container, owner)
+        connection.registerSlotWindow(made.container, owner)
         return true
     }
 
@@ -143,29 +121,23 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
             return
         }
         focusWaiting = null
-        guarded { display -> XSetInputFocus(display, slot.child, RevertToParent, CurrentTime.convert()) }
+        val display = display ?: return
+        slot.answer(dxc_native_view_focus(display, owner.openWindowId, slot.child))
     }
 
     override fun focusScene() {
         focusWaiting = null
         val top = owner.openWindowId
         if (top == 0uL) return
-        guarded { display -> XSetInputFocus(display, top, RevertToParent, CurrentTime.convert()) }
+        val display = display ?: return
+        dxc_native_view_focus_scene(display, top)
     }
 
     override fun detach(id: Int) {
         val slot = slots.remove(id) ?: return
         if (focusWaiting == id) focusWaiting = null
         val connection = connection ?: return
-        guarded { display ->
-            if (!slot.gone) {
-                XUnmapWindow(display, slot.child)
-                XSelectInput(display, slot.child, slot.childMask)
-                // Back to the root, unmapped: the caller still owns its window and destroys it.
-                XReparentWindow(display, slot.child, connection.root, 0, 0)
-            }
-            XDestroyWindow(display, slot.container)
-        }
+        dxc_native_view_detach(connection.display, owner.openWindowId, slot.child, slot.container, slot.childMask, if (slot.gone) 1 else 0)
         connection.unregisterSlotWindow(slot.child)
         connection.unregisterSlotWindow(slot.container)
         owner.focusMayHaveMoved()
@@ -182,84 +154,78 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
      */
     fun apply() {
         if (!changed && order == null && focusWaiting == null) return
+        val display = display ?: return
+        val top = owner.openWindowId
         val stack = order
         changed = false
         order = null
-        guarded { display ->
-            for (slot in slots.values) if (!slot.gone) applySlot(display, slot)
-            if (stack != null) {
-                // Only the order among the containers matters: every child of the top level is
-                // above the scene, which is drawn into the top level itself.
-                val shown = stack.mapNotNull { slots[it] }.filter { it.mapped }.map { it.container }
-                if (shown.size > 1) {
-                    memScoped {
-                        val windows = allocArray<ULongVar>(shown.size)
-                        for ((index, container) in shown.withIndex()) windows[index] = container
-                        XRestackWindows(display, windows, shown.size)
-                    }
-                }
+        for (slot in slots.values) if (!slot.gone) applySlot(display, top, slot)
+        if (stack != null) {
+            // Only the order among the containers matters: every child of the top level is
+            // above the scene, which is drawn into the top level itself.
+            val shown = stack.mapNotNull { slots[it] }.filter { it.mapped }.map { it.container }
+            if (shown.size > 1) {
+                memScoped { dxc_native_view_restack(display, top, windowArray(shown), shown.size) }
             }
-            // Asked once: a slot that still does not show is given nothing, as a hidden one is.
-            val waiting = focusWaiting?.let { slots[it] }
-            focusWaiting = null
-            if (waiting != null && waiting.mapped && !waiting.gone) {
-                XSetInputFocus(display, waiting.child, RevertToParent, CurrentTime.convert())
-            }
+        }
+        // Asked once: a slot that still does not show is given nothing, as a hidden one is.
+        val waiting = focusWaiting?.let { slots[it] }
+        focusWaiting = null
+        if (waiting != null && waiting.mapped && !waiting.gone) {
+            waiting.answer(dxc_native_view_focus(display, top, waiting.child))
         }
     }
 
     private fun Slot.shows(): Boolean = visible && region?.bounds?.isEmpty == false
 
-    private fun applySlot(display: CPointer<Display>, slot: Slot) {
+    private fun applySlot(display: CPointer<Display>, top: Window, slot: Slot) {
         val region = slot.region
         val bounds = region?.bounds
         // An empty region only hides the slot: a window of no size is an X error.
         if (region != null && bounds != null && !bounds.isEmpty && region != slot.applied) {
-            if (bounds != slot.applied?.bounds) {
-                XMoveResizeWindow(display, slot.container, bounds.x, bounds.y, bounds.width.convert(), bounds.height.convert())
-            }
+            var flags = 0
+            if (bounds != slot.applied?.bounds) flags = flags or DXC_NATIVE_VIEW_MOVE_CONTAINER
             val frame = region.frame
             val childRect = PixelRect(frame.x - bounds.x, frame.y - bounds.y, frame.width, frame.height)
-            if (childRect != slot.childRect) {
-                XMoveResizeWindow(display, slot.child, childRect.x, childRect.y, childRect.width.convert(), childRect.height.convert())
-                slot.childRect = childRect
-            }
+            if (childRect != slot.childRect) flags = flags or DXC_NATIVE_VIEW_MOVE_CHILD
             val shape = if (region.holes.any { it.rect.intersects(bounds) }) region.visibleRects() else null
-            if (shape != slot.shape) {
-                setShape(display, slot.container, shape)
+            if (shape != slot.shape) flags = flags or DXC_NATIVE_VIEW_SET_SHAPE
+            if (flags != 0) {
+                // The shape as words, four to a rectangle; null clears it.
+                val words = shape?.flatMap { listOf(it.x, it.y, it.width, it.height) }?.toIntArray()
+                val answer = memScoped {
+                    dxc_native_view_place(
+                        display, top, slot.child, slot.container, flags,
+                        bounds.x, bounds.y, bounds.width, bounds.height,
+                        childRect.x, childRect.y, childRect.width, childRect.height,
+                        words?.toCValues(), shape?.size ?: 0,
+                    )
+                }
+                slot.childRect = childRect
                 slot.shape = shape
+                slot.answer(answer)
             }
             slot.applied = region
         }
         val shows = slot.shows()
         if (shows != slot.mapped) {
-            if (shows) XMapWindow(display, slot.container) else XUnmapWindow(display, slot.container)
+            slot.answer(dxc_native_view_set_visible(display, top, slot.child, slot.container, if (shows) 1 else 0))
             slot.mapped = shows
         }
     }
 
-    /**
-     * Shapes [container] to [rects], for what it shows and for where it takes the pointer, or
-     * gives it back its whole rectangle when null. One request per kind sets the whole shape,
-     * so no shape in between is ever shown.
-     */
-    private fun setShape(display: CPointer<Display>, container: Window, rects: List<PixelRect>?) {
-        for (kind in intArrayOf(ShapeBounding, ShapeInput)) {
-            if (rects == null) {
-                XShapeCombineMask(display, container, kind, 0, 0, 0uL, ShapeSet)
-                continue
-            }
-            memScoped {
-                val list = allocArray<XRectangle>(maxOf(1, rects.size))
-                for ((index, rect) in rects.withIndex()) {
-                    list[index].x = rect.x.toShort()
-                    list[index].y = rect.y.toShort()
-                    list[index].width = rect.width.toUShort()
-                    list[index].height = rect.height.toUShort()
-                }
-                XShapeCombineRectangles(display, container, kind, 0, 0, list, rects.size, ShapeSet, Unsorted)
-            }
-        }
+    // A C array of X ids, for the shared C. Never of size 0, which allocArray does not promise to give.
+    private fun MemScope.windowArray(ids: List<Window>): CPointer<ULongVar> {
+        val array = allocArray<ULongVar>(maxOf(1, ids.size))
+        for ((index, id) in ids.withIndex()) array[index] = id
+        return array
+    }
+
+    /** Marks the slot gone when the shared C says a BadWindow named its windows. */
+    private fun Slot.answer(result: Int) {
+        if (result != DXC_NATIVE_VIEW_GONE || gone) return
+        gone = true
+        owner.focusMayHaveMoved()
     }
 
     /**
@@ -278,9 +244,9 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
     }
 
     /**
-     * Where the server says the keyboard focus is. Found by walking up from the focus window
-     * only when it is not the top level or a slot's own window, as it is when the caller's
-     * window has children of its own.
+     * Where the server says the keyboard focus is (`dxc_native_view_focus_owner`, which walks up
+     * from the focus window only when it is not the top level or a slot's own window, as it is
+     * when the caller's window has children of its own).
      *
      * A container holds the focus only when the caller's window that had it was destroyed and
      * the focus reverted to its parent. It is then moved to the top level, and the answer is
@@ -290,68 +256,27 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
         val display = display ?: return null
         val top = owner.openWindowId
         if (top == 0uL) return null
-        val focused = memScoped {
-            val window = alloc<ULongVar>()
-            val revert = alloc<IntVar>()
-            XGetInputFocus(display, window.ptr, revert.ptr)
-            window.value
+        val windows = slots.values.flatMap { listOf(it.child, it.container) }
+        val (answer, found, focused) = memScoped {
+            val found = alloc<ULongVar>()
+            val focused = alloc<ULongVar>()
+            val answer = dxc_native_view_focus_owner(
+                display, top, windowArray(windows), windows.size, found.ptr, focused.ptr,
+            )
+            Triple(answer, found.value, focused.value)
         }
-        // None, or PointerRoot: the keyboard follows the pointer, and no window was given it.
-        if (focused == 0uL || focused == POINTER_ROOT) return FocusAnswer.Outside
-        var at = focused
-        while (true) {
-            if (at == top) return FocusAnswer.Scene
-            slots.values.firstOrNull { it.child == at }?.let { return FocusAnswer.Slot(it.id) }
-            if (isContainer(at)) {
-                if (at == focused) guarded { XSetInputFocus(it, top, RevertToParent, CurrentTime.convert()) }
-                return FocusAnswer.Scene
+        return when (answer) {
+            DXC_NATIVE_VIEW_FOCUS_SCENE -> FocusAnswer.Scene
+            DXC_NATIVE_VIEW_FOCUS_WINDOW -> {
+                slots.values.firstOrNull { it.child == found }?.let { return FocusAnswer.Slot(it.id) }
+                if (found == focused) dxc_native_view_focus_scene(display, top)
+                FocusAnswer.Scene
             }
-            at = parentOf(display, at) ?: return FocusAnswer.Outside
-        }
-    }
-
-    /** The parent of [id], or null at the root or for a window that is gone. */
-    private fun parentOf(display: CPointer<Display>, id: Window): Window? {
-        var parent: Window? = null
-        guarded {
-            memScoped {
-                val root = alloc<ULongVar>()
-                val up = alloc<ULongVar>()
-                val children = alloc<CPointerVar<ULongVar>>()
-                val count = alloc<UIntVar>()
-                if (XQueryTree(display, id, root.ptr, up.ptr, children.ptr, count.ptr) != 0) {
-                    children.value?.let { XFree(it) }
-                    if (up.value != 0uL && id != root.value) parent = up.value
-                }
-            }
-        }
-        return parent
-    }
-
-    /**
-     * Runs requests that may name a destroyed window. A `BadWindow` on a slot's window marks
-     * the slot gone. Every error is heard here, since each request in [body] is one of ours:
-     * a `BadMatch` (a focus asked for a window its client has just unmapped) changes nothing.
-     */
-    private fun guarded(body: (CPointer<Display>) -> Unit) {
-        val display = display ?: return
-        for (error in X11ErrorTrap.trap(display) { body(display) }) {
-            if (error.code != BadWindow) continue
-            val slot = slots.values.firstOrNull { it.child == error.resource || it.container == error.resource } ?: continue
-            if (!slot.gone) {
-                slot.gone = true
-                owner.focusMayHaveMoved()
-            }
+            else -> FocusAnswer.Outside
         }
     }
 
     companion object {
-        /** `PointerRoot`, which the header gives as a cast. */
-        private const val POINTER_ROOT = 1uL
-
-        /** `CopyFromParent`, for a container of the top level's depth. */
-        private const val COPY_FROM_PARENT = 0
-
         /**
          * Whether a focus event says the focus may have moved. Grabs move it only for their
          * length, and the pointer details are about where keys go while no window has the
