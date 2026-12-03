@@ -30,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".github", "workflows"))
 
 ARM64_BUDGET = 19
+# The Xcode both macOS images carry, and setup-xcode selects (macos-15-intel and macos-15 arm64).
+XCODE = "26.3"
 INTEL = "macos-15-intel"
 # (workflow file, job id, matrix cell's platform or None): compile, link or publish only.
 COMPILE_ONLY = {
@@ -91,6 +93,14 @@ class MacosRunnersTest(unittest.TestCase):
                 job = yaml.safe_load(f)["jobs"][job_id]
             uses = [step.get("uses", "") for step in job.get("steps", [])]
             self.assertIn("./.github/actions/setup-xcode", uses, f"{workflow} {job_id} selects no Xcode")
+
+    def test_setup_xcode_selects_the_xcode_the_images_have(self):
+        # Upstream's action defaults to an Xcode newer than this fork's macOS images carry, and
+        # xcode-select then fails before anything is built (#355's first check_public_api run).
+        action = os.path.join(WORKFLOWS, "..", "actions", "setup-xcode", "action.yml")
+        with open(action) as f:
+            default = yaml.safe_load(f)["inputs"]["xcode-path"]["default"]
+        self.assertEqual(f"/Applications/Xcode_{XCODE}.app", default)
 
     def test_setup_xcode_caches_only_on_arm64(self):
         # irgaly/xcode-cache ships its native module for darwin-arm64 only: on Intel it fails

@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text.intl
 
+import androidx.compose.ui.InternalComposeUiApi
 import java.awt.ComponentOrientation
 import java.util.Locale as JavaLocale
 import kotlin.test.Test
@@ -24,6 +25,7 @@ import kotlin.test.assertTrue
 
 // This test loads java.awt on purpose, to compare. The no-AWT probe never runs it.
 // Hebrew is left out of the comparison: the JDK list misses "he" on JDK 17 and later.
+@OptIn(InternalComposeUiApi::class) // Locale.isRtl, internal since v1.13.0-rc01
 class AwtFreeTextDirectionTest {
     private val locales = listOf(
         "en", "en-US", "fr", "de", "ja", "zh-CN", "ko", "ru", "hi", "th", "tr",
