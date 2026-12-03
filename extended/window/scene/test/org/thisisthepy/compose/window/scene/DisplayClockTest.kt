@@ -119,6 +119,25 @@ class DisplayClockTest {
     }
 
     @Test
+    fun nfr9_an_animating_frame_asks_for_the_next_tick_itself() {
+        val platform = ClockedDisplay(drawsOnDisplayClock = true)
+        val surface = CountingSurface()
+        val host = animating(platform, surface)
+        host.turn(0)
+        // No turn between ticks: the clock must still have a frame to draw on each, or a tick
+        // that comes before the embedder's next turn finds nothing asked and the animation
+        // skips it.
+        repeat(TICKS) {
+            val asked = platform.requests
+            platform.now += TICK_NANOS
+            host.drawFrame()
+            assertTrue(platform.requests > asked, "an animating frame did not ask for the next tick")
+        }
+        assertEquals(TICKS, surface.frames)
+        host.close()
+    }
+
+    @Test
     fun without_a_display_clock_the_turn_draws_as_before() {
         val platform = ClockedDisplay(drawsOnDisplayClock = false)
         val surface = CountingSurface()

@@ -421,9 +421,13 @@ class ComposeWindowHost(
      * and calls this on its tick. True when a frame was drawn.
      */
     fun drawFrame(): Boolean {
-        if (scene == null || closed) return false
+        val current = scene ?: return false
+        if (closed) return false
         val drew = frames?.draw() == true && drewLast
         afterFrame(drew)
+        // A scene that is still animating asks for the next tick now: waiting for the
+        // embedder's next turn would leave a tick that comes first with nothing to draw.
+        if (current.hasInvalidations()) platform.requestFrame()
         return drew
     }
 
