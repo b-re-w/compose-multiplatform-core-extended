@@ -1,5 +1,5 @@
 plugins {
-    kotlin("multiplatform") version "2.3.20"
+    kotlin("multiplatform") version "2.4.20"
 }
 
 val bundle = providers.gradleProperty("bundle").get()

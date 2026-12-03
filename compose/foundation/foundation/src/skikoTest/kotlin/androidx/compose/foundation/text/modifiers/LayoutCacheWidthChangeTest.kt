@@ -18,6 +18,7 @@ package androidx.compose.foundation.text.modifiers
 
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -40,10 +41,10 @@ class LayoutCacheWidthChangeTest {
     private val resolver = createFontFamilyResolver()
 
     private fun simple(text: String) =
-        ParagraphLayoutCache(text, style, resolver).also { it.density = density }
+        ParagraphLayoutCache(text, style, resolver, LocaleList.current).also { it.density = density }
 
     private fun multi(text: String) =
-        MultiParagraphLayoutCache(AnnotatedString(text), style, resolver).also { it.density = density }
+        MultiParagraphLayoutCache(AnnotatedString(text), style, resolver, LocaleList.current).also { it.density = density }
 
     @Test
     fun shortTextKeepsItsParagraphWhenTheMaximumGrows() {

@@ -16,6 +16,7 @@
 
 package androidx.compose.foundation.text
 
+import androidx.compose.foundation.ComposeFoundationFlags.isBasicTextFieldHeightInLinesOptimizationEnabled
 import androidx.compose.foundation.ComposeFoundationFlags.isBasicTextFieldMinSizeOptimizationEnabled
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.internal.requirePrecondition
@@ -26,6 +27,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
+import androidx.compose.ui.layout.IntrinsicMeasurable
+import androidx.compose.ui.layout.IntrinsicMeasureScope
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
@@ -41,16 +44,22 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.platform.debugInspectorInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontSynthesis
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.resolveDefaults
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.util.fastCoerceAtLeast
+import androidx.compose.ui.util.fastCoerceAtMost
+import androidx.compose.ui.util.fastCoerceIn
+import kotlin.math.roundToInt
 
 /**
  * The default minimum height in terms of minimum number of visible lines.
@@ -68,11 +77,14 @@ internal const val DefaultMinLines = 1
 @OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.heightInLines(
     textStyle: TextStyle,
+    softWrap: Boolean,
     minLines: Int = DefaultMinLines,
     maxLines: Int = Int.MAX_VALUE,
 ): Modifier {
     validateMinMaxLines(minLines, maxLines)
     if (minLines == DefaultMinLines && maxLines == Int.MAX_VALUE) return this
+    // This is a single line text field, it has a separate calculation for its minimum height
+    if (!softWrap) return this
 
     return if (isBasicTextFieldMinSizeOptimizationEnabled) {
         this then HeightInLinesElement(textStyle, minLines, maxLines)
@@ -117,6 +129,7 @@ private class HeightInLinesElement(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 private class HeightInLinesNode(
     private var textStyle: TextStyle,
     private var minLines: Int,
@@ -172,6 +185,7 @@ private class HeightInLinesNode(
                 density = this,
                 resolvedStyle = requireResolvedStyle(),
                 fontFamilyResolver = currentValueOf(LocalFontFamilyResolver),
+                defaultLocaleList = currentValueOf(LocalLocaleList),
             )
             dirty = false
         }
@@ -194,6 +208,49 @@ private class HeightInLinesNode(
 
         val measured = measurable.measure(childConstraints)
         return layout(measured.width, measured.height) { measured.placeRelative(0, 0) }
+    }
+
+    override fun IntrinsicMeasureScope.minIntrinsicHeight(
+        measurable: IntrinsicMeasurable,
+        width: Int,
+    ): Int {
+        getOrPrecomputeMinMaxHeight()
+        return if (precomputedMinLinesHeight == precomputedMaxLinesHeight) {
+            precomputedMinLinesHeight
+        } else {
+            measurable
+                .minIntrinsicHeight(width)
+                .fastCoerceIn(precomputedMinLinesHeight, precomputedMaxLinesHeight)
+        }
+    }
+
+    override fun IntrinsicMeasureScope.maxIntrinsicHeight(
+        measurable: IntrinsicMeasurable,
+        width: Int,
+    ): Int {
+        getOrPrecomputeMinMaxHeight()
+        return if (precomputedMinLinesHeight == precomputedMaxLinesHeight) {
+            precomputedMaxLinesHeight
+        } else {
+            measurable
+                .maxIntrinsicHeight(width)
+                .fastCoerceIn(precomputedMinLinesHeight, precomputedMaxLinesHeight)
+        }
+    }
+
+    private fun Density.getOrPrecomputeMinMaxHeight() {
+        if (dirty) {
+            computeHeights(
+                density = this,
+                resolvedStyle = requireResolvedStyle(),
+                fontFamilyResolver = currentValueOf(LocalFontFamilyResolver),
+                defaultLocaleList = currentValueOf(LocalLocaleList),
+            )
+            dirty = false
+        }
+        precomputedMinLinesHeight = precomputedMinLinesHeight.fastCoerceAtLeast(0)
+        precomputedMaxLinesHeight =
+            if (precomputedMaxLinesHeight != -1) precomputedMaxLinesHeight else Constraints.Infinity
     }
 
     override fun onObservedReadsChanged() {
@@ -240,47 +297,67 @@ private class HeightInLinesNode(
         density: Density,
         resolvedStyle: TextStyle,
         fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
     ) {
-        // TODO (jossiwolf): It's unfortunate we do two layouts here. Can we optimize this?
-        //  b/486871837
-        val firstLineHeight =
-            computeSizeForDefaultText(
+        if (isBasicTextFieldHeightInLinesOptimizationEnabled) {
+            val threeLinesParagraph =
+                paragraphForDefaultText(
                     style = resolvedStyle,
                     density = density,
                     fontFamilyResolver = fontFamilyResolver,
-                    text = EmptyTextReplacement,
-                    maxLines = 1,
+                    defaultLocaleList = defaultLocaleList,
+                    lines = 3,
+                    softWrap = true,
                 )
-                .height
+            val first = threeLinesParagraph.getLineHeight(0)
+            val second = threeLinesParagraph.getLineHeight(1)
+            val third = threeLinesParagraph.getLineHeight(2)
 
-        val firstTwoLinesHeight =
-            computeSizeForDefaultText(
-                    style = resolvedStyle,
-                    density = density,
-                    fontFamilyResolver = fontFamilyResolver,
-                    text = EmptyTextReplacement + "\n" + EmptyTextReplacement,
-                    maxLines = 2,
-                )
-                .height
+            precomputedMinLinesHeight =
+                computeHeightFromThreeLines(first, second, third, minLines, DefaultMinLines)
+            precomputedMaxLinesHeight =
+                computeHeightFromThreeLines(first, second, third, maxLines, Int.MAX_VALUE)
+        } else {
+            val firstLineHeight =
+                computeSizeForDefaultText(
+                        style = resolvedStyle,
+                        density = density,
+                        fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
+                        lines = 1,
+                    )
+                    .height
 
-        val lineHeight = firstTwoLinesHeight - firstLineHeight
+            val firstTwoLinesHeight =
+                computeSizeForDefaultText(
+                        style = resolvedStyle,
+                        density = density,
+                        fontFamilyResolver = fontFamilyResolver,
+                        defaultLocaleList = defaultLocaleList,
+                        lines = 2,
+                    )
+                    .height
 
-        precomputedMinLinesHeight =
-            if (minLines == DefaultMinLines) {
-                -1
-            } else {
-                firstLineHeight + lineHeight * (minLines - 1)
-            }
+            val lineHeight = firstTwoLinesHeight - firstLineHeight
 
-        precomputedMaxLinesHeight =
-            if (maxLines == Int.MAX_VALUE) {
-                -1
-            } else {
-                firstLineHeight + lineHeight * (maxLines - 1)
-            }
+            precomputedMinLinesHeight =
+                if (minLines == DefaultMinLines) {
+                    -1
+                } else {
+                    firstLineHeight + lineHeight * (minLines - 1)
+                }
+
+            precomputedMaxLinesHeight =
+                if (maxLines == Int.MAX_VALUE) {
+                    -1
+                } else {
+                    firstLineHeight + lineHeight * (maxLines - 1)
+                }
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 internal fun Modifier.legacyHeightInLines(
     textStyle: TextStyle,
     minLines: Int = DefaultMinLines,
@@ -297,6 +374,7 @@ internal fun Modifier.legacyHeightInLines(
     ) {
         val density = LocalDensity.current
         val fontFamilyResolver = LocalFontFamilyResolver.current
+        val localeList = LocalLocaleList.current
         val layoutDirection = LocalLayoutDirection.current
 
         val resolvedStyle =
@@ -311,35 +389,59 @@ internal fun Modifier.legacyHeightInLines(
                 )
             }
 
-        val firstLineHeight =
-            remember(density, fontFamilyResolver, textStyle, layoutDirection, typeface) {
-                computeSizeForDefaultText(
-                        style = resolvedStyle,
-                        density = density,
-                        fontFamilyResolver = fontFamilyResolver,
-                        text = EmptyTextReplacement,
-                        maxLines = 1,
-                    )
-                    .height
-            }
+        val precomputedMinLinesHeight: Int?
+        val precomputedMaxLinesHeight: Int?
 
-        val firstTwoLinesHeight =
-            remember(density, fontFamilyResolver, textStyle, layoutDirection, typeface) {
-                val twoLines = EmptyTextReplacement + "\n" + EmptyTextReplacement
-                computeSizeForDefaultText(
-                        style = resolvedStyle,
-                        density = density,
-                        fontFamilyResolver = fontFamilyResolver,
-                        text = twoLines,
-                        maxLines = 2,
-                    )
-                    .height
-            }
-        val lineHeight = firstTwoLinesHeight - firstLineHeight
-        val precomputedMinLinesHeight =
-            if (minLines == DefaultMinLines) null else firstLineHeight + lineHeight * (minLines - 1)
-        val precomputedMaxLinesHeight =
-            if (maxLines == Int.MAX_VALUE) null else firstLineHeight + lineHeight * (maxLines - 1)
+        if (isBasicTextFieldHeightInLinesOptimizationEnabled) {
+            val threeLinesParagraph =
+                paragraphForDefaultText(
+                    style = resolvedStyle,
+                    density = density,
+                    fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = localeList,
+                    lines = 3,
+                    softWrap = true,
+                )
+            val first = threeLinesParagraph.getLineHeight(0)
+            val second = threeLinesParagraph.getLineHeight(1)
+            val third = threeLinesParagraph.getLineHeight(2)
+
+            precomputedMinLinesHeight =
+                computeHeightFromThreeLines(first, second, third, minLines, DefaultMinLines)
+            precomputedMaxLinesHeight =
+                computeHeightFromThreeLines(first, second, third, maxLines, Int.MAX_VALUE)
+        } else {
+            // Legacy path
+            val firstLineHeight =
+                remember(density, fontFamilyResolver, textStyle, layoutDirection, typeface) {
+                    computeSizeForDefaultText(
+                            style = resolvedStyle,
+                            density = density,
+                            fontFamilyResolver = fontFamilyResolver,
+                            defaultLocaleList = localeList,
+                        )
+                        .height
+                }
+
+            val firstTwoLinesHeight =
+                remember(density, fontFamilyResolver, textStyle, layoutDirection, typeface) {
+                    computeSizeForDefaultText(
+                            style = resolvedStyle,
+                            density = density,
+                            fontFamilyResolver = fontFamilyResolver,
+                            defaultLocaleList = localeList,
+                            lines = 2,
+                        )
+                        .height
+                }
+            val lineHeight = firstTwoLinesHeight - firstLineHeight
+            precomputedMinLinesHeight =
+                if (minLines == DefaultMinLines) null
+                else firstLineHeight + lineHeight * (minLines - 1)
+            precomputedMaxLinesHeight =
+                if (maxLines == Int.MAX_VALUE) null
+                else firstLineHeight + lineHeight * (maxLines - 1)
+        }
 
         with(density) {
             Modifier.heightIn(
@@ -355,5 +457,29 @@ internal fun validateMinMaxLines(minLines: Int, maxLines: Int) {
     }
     requirePrecondition(minLines <= maxLines) {
         "minLines $minLines must be less than or equal to maxLines $maxLines"
+    }
+}
+
+/**
+ * A helper function that calculates the height for [linesLimit] based on height of top, bottom and
+ * middle line height. If the function is called with a *default* [linesLimit] value (which comes
+ * from the BasicTextField, we won't do the calculations and simply return early. This is to ensure
+ * that the text field doesn't perform unnecessary calculations if the user of the API doesn't
+ * actually constrain the height with the minLines and/or maxLines.
+ */
+private fun computeHeightFromThreeLines(
+    topLine: Float,
+    middleLine: Float,
+    bottomLine: Float,
+    linesLimit: Int,
+    defaultLinesLimit: Int,
+): Int {
+    return if (linesLimit == defaultLinesLimit) {
+        -1
+    } else {
+        (topLine +
+                middleLine * (linesLimit - 2).fastCoerceAtLeast(0) +
+                bottomLine * (linesLimit - 1).fastCoerceAtMost(1))
+            .roundToInt()
     }
 }
