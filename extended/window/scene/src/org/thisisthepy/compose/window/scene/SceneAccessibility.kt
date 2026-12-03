@@ -155,12 +155,22 @@ class SceneSemantics(
                 // that report, and the tree is described again whole.
                 var lost = false
                 walk(from.node, from.parentId) { node, parentId ->
-                    if (node.id !in kept) {
+                    val before = kept[node.id]
+                    if (before == null) {
                         lost = true
                         null
                     } else {
                         done += node.id
-                        redescribe(node, parentId, density, changed)
+                        // Whether a node is told to a reader at all depends on its semantics, not
+                        // on where it is (describe), and a semantics change marks the tree stale.
+                        // So a node that was only arrangement still is, and a layer that turns on
+                        // every frame (a spinner) describes nothing.
+                        if (before.element == null) {
+                            kept[node.id] = Kept(node, parentId, null)
+                            null
+                        } else {
+                            redescribe(node, parentId, density, changed)
+                        }
                     }
                 }
                 if (lost) {

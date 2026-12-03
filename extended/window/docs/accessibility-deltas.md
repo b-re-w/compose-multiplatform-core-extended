@@ -38,8 +38,11 @@ nothing changed:
   size, place or layer transform changes. So `id` is often a node with no semantics, such as the
   `Box` a spinner rotates in `graphicsLayer`. The nodes it can have moved are the topmost semantics
   nodes at or below it. Each of those is re-described together with its descendants, because a
-  node's window bounds include its ancestors' places. A layout node with no semantics below it
-  moves nothing a reader is told about, so a spinner costs nothing.
+  node's window bounds include its ancestors' places. Of those, only the nodes a reader is told
+  about are described again. Whether a node is told at all depends on its semantics alone, not on
+  its bounds, and a semantics change marks the tree stale, so a node that was only arrangement
+  still is and is not described. A spinner therefore costs nothing, whether its layout node is in
+  the semantics tree as arrangement (CI 47141529116 found it is) or not in it at all.
 - **A semantics change** re-describes that owner's tree once. `onSemanticsChange` names the owner,
   not the node. A node's description also depends on its neighbours: a tab group is a group
   because its children are tabs, and a menu item is one because its popup is a menu. So the
