@@ -44,6 +44,7 @@ mkdir -p "$cpp/skia"
 echo bridges > "$cpp/skiko-bridges.lib"
 echo icu > "$cpp/embedded_icu.obj"
 echo skia > "$cpp/skia/skia.lib"
+echo shim > "$cpp/skia/allocator_shim.lib"
 echo data > "$cpp/skia/icudtl.dat"
 
 echo "republish-skiko-mingw.py"
@@ -66,8 +67,10 @@ z = zipfile.ZipFile(sys.argv[1])
 names = set(z.namelist())
 assert {"obj/embedded_icu.obj", "lib/skiko-bridges.lib", "lib/skia.lib", "msvc-link.properties"} <= names, names
 assert not any(n.endswith(".dat") or n.startswith("runtime/") for n in names), names
+assert "lib/allocator_shim.lib" not in names, names  # overrides malloc, as skiko leaves it out
 props = z.read("msvc-link.properties").decode()
 assert "cppStandardLibrary=true" in props and "opengl32.lib" in props, props
+assert "winmm.lib" in props, props
 PY
 python3 -I - "$ui/ui-graphics-mingwx64-1.11.1-ext.1.module" <<'PY' || fail "the mingwX64 module still names JetBrains' skiko"
 import json, sys

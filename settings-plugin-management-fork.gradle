@@ -1,0 +1,12 @@
+ext.configureForkPluginManagement = { PluginManagementSpec pluginManagement ->
+    // The plugins come from the repositories the build's dependencies come from
+    // (buildSrc-fork/repos.gradle): COMPOSE_MAVEN_MIRROR before Maven Central, and what Central
+    // does not have never asked there. A list of its own went to Central directly and a 429
+    // ended the lookup (fork-train-18: com.android.settings; fork-train-23b: kotlin-serialization).
+    settings.ext.supportRootFolder = settings.settingsDir
+    apply(from: "buildSrc-fork/repos.gradle")
+    pluginManagement.with {
+        settings.repos.addMavenRepositories(repositories)
+        includeBuild("androidx-settings-plugins-fork")
+    }
+}
