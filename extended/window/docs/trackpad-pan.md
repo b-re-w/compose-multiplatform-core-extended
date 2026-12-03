@@ -505,3 +505,85 @@ doc. The common test runs them through `appKitScroll`, and `win32_shared_test.c`
 5. **The raw GraalVM record.** Is a C-only kind 64 with the phases in `key_code`/`code_point`
    acceptable? It avoids a 28th shared kind that only one window writes. The scale is read at drain
    time, so a scale change between the event and the drain sizes that batch's pan at the new scale.
+
+## Question 1: findings
+
+### Why the edge pull is dropped
+
+All paths are under `compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/`.
+
+1. `Scrollable`'s pointer node hands `PanStart`/`PanMove`/`PanEnd` to
+   `NonTouchScrollingLogic.onPointerEvent` (`NonTouchScrollingLogic.kt:79-101`). In the Main pass,
+   when the node is not already scrolling, the event is consumed only if `onScrollingEvent` returns
+   true.
+2. `TrackpadScrollingLogicImpl.onScrollingEvent` (`TrackpadScrollingLogic.kt:115-163`) puts a delta
+   on its channel only if `canConsumeDelta(delta)` is true (`:135` for historical changes, `:150`
+   for the current change; `PanEnd` passes anyway).
+3. For 1-D, `canConsumeDelta` is `ScrollingLogic.canConsumeDelta` (`NonTouchScrollingLogic.kt:133-140`).
+   It returns `canScrollBackward` or `canScrollForward` for the delta's direction. For 2-D it is
+   `Scrollable2DState.canScroll(offset)` (`TrackpadScrollingLogic.kt:63`).
+4. Only deltas on the channel reach `dispatchTrackpadScroll` → `userScroll` →
+   `scrollByWithOverscroll` (`:166-195`, `Scrollable.kt:632-643`). That is the call that runs
+   `onPreScroll`, the scroll, `onPostScroll`, and `OverscrollEffect.applyToScroll`. A delta the filter
+   rejects never reaches it. Nested scroll and overscroll see nothing.
+5. The rejected event is left unconsumed, so an outer `Modifier.scrollable` or `pointerInput` gets
+   the raw pan at the pointer level. This is how the filter hands an edge pan to an outer scrollable.
+   It is wheel semantics: `MouseWheelScrollingLogic.kt:58,75,136` uses the same filter. Touch has no
+   such filter: a drag past slop always goes through `scrollByWithOverscroll`, so the leftover reaches
+   `onPostScroll` and overscroll.
+6. `PanEnd` then starts `userScroll` with a zero delta and ends in `onScrollStopped` with about zero
+   velocity. That is why only `onPreFling`/`onPostFling` arrive.
+
+compose-rust #1116 needs the leftover in `onPostScroll`, or the overscroll, as touch delivers it.
+It gets neither.
+
+### Options
+
+**A. Filter on the axis only, as `c7fc0146067` did (recommended).** In `TrackpadScrollingLogic.kt`,
+the 1-D factory (`:48`) checks only that the delta has a non-zero component on the scrollable's axis.
+The 2-D factory (`:63`) checks only `delta != Offset.Zero`. Add a small internal helper next to
+`ScrollingLogic.canConsumeDelta`, for example `ScrollingLogic.hasDeltaOnAxis(delta: Float) =
+delta != 0f`, so the wheel keeps its current helper. This is about 5 lines, all `internal`. There is
+no API change and the wheel is unchanged. An edge pull then goes through `scrollByWithOverscroll`,
+like touch. It reaches `onPreScroll`/`onPostScroll`, and the `OverscrollEffect` stretches. An outer
+scrollable still scrolls, through its `NestedScrollConnection` and not through the raw pointer event,
+which is how touch chains.
+Cost: the inner scrollable now consumes the pointer event at the edge. A non-scrollable ancestor
+`pointerInput` that reads raw `PanMove`s no longer sees them while the pan is over the scrollable.
+This differs from upstream, so the change must be marked with an `// extended:` comment.
+
+**B. Gate per gesture, not per delta.** Keep the filter, but only to decide at the first non-zero
+delta after `PanStart` whether this node claims the gesture. Once it claims the gesture, enqueue every
+delta (add a `claimed` flag in `TrackpadScrollingLogicImpl` and reset it on `PanEnd`). This fixes a
+pan that scrolls into the edge and keeps pulling. It does **not** fix a pull that starts at the edge,
+which is the case #1116 has. The change is internal, with no API change. It is only a partial fix.
+
+**C. No Compose change.** compose-rust reads the unconsumed `PanMove` in its own
+`pointerInput(PointerEventPass.Main/Final)` and works out the pull itself. This needs no fork change
+and no API change. But it leaves out overscroll, duplicates nested-scroll logic outside Compose,
+and the scrollable at the edge stays silent to any `NestedScrollConnection`.
+
+### Recommendation
+
+Take **A**, for trackpad only. It makes trackpad pans behave like touch drags: the delta reaches
+nested scroll and then overscroll. That is what native macOS and iOS do (rubber-band at the edge),
+and it changes no public API. The wheel keeps the upstream filter, because a wheel has no overscroll
+gesture. After A, the "Edge, pinned as the base behaves" test above flips. A `PAN_MOVE` (0, −40) at 0
+gives `onPostScroll(available = (0, −40))`.
+
+### Tests that would prove it
+
+- `compose/foundation/foundation/src/androidDeviceTest/kotlin/androidx/compose/foundation/ScrollableTest.kt`.
+  Next to `scrollable_horizontalScroll_trackpad` (`:472`), add
+  `scrollable_trackpad_edgePull_dispatchesPostScroll`. A `nestedScroll(connection)` wraps a
+  `scrollable` at 0, `performTrackpadInput { pan(Offset(0f, 40f)) }` runs, and the test asserts that
+  `onPostScroll` received the full unconsumed delta with source `UserInput`. A second test uses a
+  test `OverscrollEffect` and asserts that `applyToScroll` saw the delta.
+- `compose/foundation/foundation/src/androidDeviceTest/kotlin/androidx/compose/foundation/TrackpadScrollable2DTest.kt`.
+  The `capturingScrollConnection` setup at `:167` already exists. Add a 2-D edge case that asserts
+  `onPostScroll` gets the delta.
+- Add a regression test that an outer `verticalScroll` still scrolls when an inner one is at its edge,
+  now through nested scroll.
+- `compose/ui/ui/src/skikoTest/kotlin/androidx/compose/ui/platform/InputEventDispatchTest.kt`.
+  Flip the base-behavior edge test from this spec to expect `onPostScroll`. Keep the wheel's edge
+  behavior pinned as it is.
