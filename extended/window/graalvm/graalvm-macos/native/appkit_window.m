@@ -628,6 +628,30 @@ int32_t dxc_native_window_take_close_requested(void) {
     return atomic_exchange(&dxc_window_close_requested, false) ? 1 : 0;
 }
 
+/**
+ * The window's content view: a plain layer-backed view the Metal view fills and the native
+ * view slots hang from, above it (appkit_native_views.h). The Metal view is layer-hosting (it
+ * sets its own CAMetalLayer), and AppKit supports no subviews of such a view, so the slots
+ * cannot hang from it. Not flipped: a slot's frame is flipped against its height.
+ */
+@interface DxcSlotRoot : NSView
+@end
+
+@implementation DxcSlotRoot
+- (BOOL)isOpaque { return NO; }
+@end
+
+/** The Metal view of [window]: the bottom view of its slot root, nil for any other window. */
+static DxcView *dxc_scene_view(NSWindow *window) {
+    NSView *content = window.contentView;
+    if ([content isKindOfClass:[DxcView class]]) return (DxcView *)content;
+    if (![content isKindOfClass:[DxcSlotRoot class]]) return nil;
+    for (NSView *child in content.subviews) {
+        if ([child isKindOfClass:[DxcView class]]) return (DxcView *)child;
+    }
+    return nil;
+}
+
 // Hears the close button, which is the system's and not ours to draw or to wire up.
 @interface DxcWindowDelegate : NSObject <NSWindowDelegate>
 @end
@@ -649,21 +673,15 @@ int32_t dxc_native_window_take_close_requested(void) {
 }
 - (void)windowDidResize:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 @end
 
@@ -1421,7 +1439,15 @@ int32_t dxc_native_window_open(
         // the frames are drawn from; this is the half of it that matters here.
         [NSApp finishLaunching];
 
-        window.contentView = view;
+        // The Metal view fills a plain root, the content view, which the native view slots
+        // hang from above it. Made whether or not a slot is ever attached, so attaching one
+        // changes nothing about the tree.
+        DxcSlotRoot *root = [[DxcSlotRoot alloc] initWithFrame:frame];
+        root.wantsLayer = YES;
+        view.frame = root.bounds;
+        view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:view];
+        window.contentView = root;
         [window makeFirstResponder:view];
         [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         window.acceptsMouseMovedEvents = YES;
