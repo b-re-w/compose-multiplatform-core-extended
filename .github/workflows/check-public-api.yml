@@ -3,7 +3,7 @@ on:
   workflow_call: {}
 
 env:
-  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
   # answers runners that share an address with 429 Too Many Requests (fork-train-16).
   COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
@@ -33,7 +33,7 @@ jobs:
 
       # The fork compiles Compose for mingwX64 too, against a skiko that skiko does not publish
       # for it. Only the Kotlin half is needed to compile (and dump) a klib's API; it goes to the
-      # local Maven repository, which the build reads skiko from first (buildSrc/repos.gradle).
+      # local Maven repository, which the build reads skiko from first (buildSrc-fork/repos.gradle).
       - name: skiko for mingwX64, the Kotlin half
         run: |
           ./extended/compose/retry-network.sh \

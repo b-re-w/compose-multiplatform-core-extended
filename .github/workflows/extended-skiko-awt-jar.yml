@@ -33,26 +33,26 @@ jobs:
       - name: Setup.init reaches the look and feel only through the switch
         run: |
           set -euo pipefail
-          jar="$HOME/.m2/repository/org/thisisthepy/compose/skiko/skiko-awt/1.11.1-ext.6/skiko-awt-1.11.1-ext.6.jar"
+          jar="$HOME/.m2/repository/org/thisisthepy/compose/skiko/skiko-awt/1.13.0-rc01-ext.1/skiko-awt-1.13.0-rc01-ext.1.jar"
           init="$(javap -c -p -classpath "$jar" org.jetbrains.skiko.Setup)"
           grep -q 'AwtSwitch' <<< "$init" || { echo "Setup.init does not read AwtSwitch" >&2; exit 1; }
           javap -c -p -classpath "$jar" org.jetbrains.skiko.AwtSwitch | grep -q 'compose.awt'
 
-      - name: Published under org.thisisthepy, standing in for JetBrains' skiko-awt, natives at 0.144.6
+      - name: Published under org.thisisthepy, standing in for JetBrains' skiko-awt, natives at 0.156.1
         run: |
           set -euo pipefail
           if [ -e "$HOME/.m2/repository/org/jetbrains/skiko/skiko-awt" ]; then
             echo "the patched skiko-awt was left at JetBrains' coordinates" >&2
             exit 1
           fi
-          base="$HOME/.m2/repository/org/thisisthepy/compose/skiko/skiko-awt/1.11.1-ext.6"
-          grep -q '<groupId>org.thisisthepy.compose.skiko</groupId>' "$base/skiko-awt-1.11.1-ext.6.pom"
-          grep -q 'Upstream version: 0.144.6' "$base/skiko-awt-1.11.1-ext.6.pom"
-          python3 -I - "$base/skiko-awt-1.11.1-ext.6.module" <<'PY'
+          base="$HOME/.m2/repository/org/thisisthepy/compose/skiko/skiko-awt/1.13.0-rc01-ext.1"
+          grep -q '<groupId>org.thisisthepy.compose.skiko</groupId>' "$base/skiko-awt-1.13.0-rc01-ext.1.pom"
+          grep -q 'Upstream version: 0.156.1' "$base/skiko-awt-1.13.0-rc01-ext.1.pom"
+          python3 -I - "$base/skiko-awt-1.13.0-rc01-ext.1.module" <<'PY'
           import json, sys
           metadata = json.load(open(sys.argv[1]))
           component = {k: metadata["component"][k] for k in ("group", "module", "version")}
-          assert component == {"group": "org.thisisthepy.compose.skiko", "module": "skiko-awt", "version": "1.11.1-ext.6"}, metadata["component"]
+          assert component == {"group": "org.thisisthepy.compose.skiko", "module": "skiko-awt", "version": "1.13.0-rc01-ext.1"}, metadata["component"]
           assert "url" not in metadata["component"], metadata["component"]
           for variant in metadata["variants"]:
               names = {(c["group"], c["name"]) for c in variant.get("capabilities", [])}
@@ -60,6 +60,6 @@ jobs:
           runtime = [d for v in metadata["variants"] for d in v.get("dependencies", [])
                      if d["module"].startswith("skiko-awt-runtime")]
           for dependency in runtime:
-              assert dependency["group"] == "org.jetbrains.skiko" and dependency["version"]["requires"] == "0.144.6", dependency
-          print("ok:", len(runtime), "runtime dependencies at 0.144.6, and only its own capability on every variant")
+              assert dependency["group"] == "org.jetbrains.skiko" and dependency["version"]["requires"] == "0.156.1", dependency
+          print("ok:", len(runtime), "runtime dependencies at 0.156.1, and only its own capability on every variant")
           PY

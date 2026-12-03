@@ -97,7 +97,7 @@ env:
   # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
   # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
   KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
-  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
   # answers runners that share an address with 429 Too Many Requests (fork-train-16).
   COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
@@ -121,6 +121,7 @@ env:
     org.thisisthepy.compose.foundation:foundation
     org.thisisthepy.compose.material3:material3
     org.thisisthepy.compose.material:material
+    org.thisisthepy.compose.material:material-icons-core
     org.thisisthepy.compose.desktop:desktop
     org.thisisthepy.compose.ui:ui-test-junit4
     org.thisisthepy.compose.window:common
@@ -164,7 +165,7 @@ jobs:
             extended/skiko
             extended/COORDINATES.md
             extended/design-systems
-            buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build
+            buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build
             gradle.properties
           sparse-checkout-cone-mode: false
 
@@ -467,7 +468,7 @@ jobs:
             extended/publish
             extended/design-systems
             extended/skiko
-            buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build
+            buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build
 
       - uses: actions/download-artifact@v4
         with:
@@ -554,8 +555,8 @@ jobs:
           skip_args=()
           for target in $SKIP; do skip_args+=(--skip-target "$target"); done
           python3 -I extended/publish/check_targets.py "$RUNNER_TEMP/dev" ${skip_args[@]+"${skip_args[@]}"} \
-            --catalog buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt \
-            --platforms buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build/ComposePlatforms.kt \
+            --catalog buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt \
+            --platforms buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/ComposePlatforms.kt \
             --coordinates extended/COORDINATES.md \
             --amper-project extended/design-systems
 
@@ -628,8 +629,8 @@ jobs:
           skip_args=()
           for target in $SKIP; do skip_args+=(--skip-target "$target"); done
           python3 -I extended/publish/check_targets.py "$RUNNER_TEMP/staging" ${skip_args[@]+"${skip_args[@]}"} \
-            --catalog buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt \
-            --platforms buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build/ComposePlatforms.kt \
+            --catalog buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt \
+            --platforms buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/ComposePlatforms.kt \
             --coordinates extended/COORDINATES.md \
             --amper-project extended/design-systems
 

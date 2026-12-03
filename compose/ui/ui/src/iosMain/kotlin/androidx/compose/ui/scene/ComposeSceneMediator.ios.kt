@@ -16,94 +16,110 @@
 
 package androidx.compose.ui.scene
 
+import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.draganddrop.UIKitDragAndDropManager
+import androidx.compose.ui.ExperimentalMediaQueryApi
+import androidx.compose.ui.UiMediaScope
+import androidx.compose.ui.draganddrop.IosDragAndDropManager
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.hapticfeedback.CupertinoHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.PointerKeyboardModifiers
+import androidx.compose.ui.input.key.internal
 import androidx.compose.ui.input.key.toComposeEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.isAltPressed
+import androidx.compose.ui.input.pointer.isCtrlPressed
+import androidx.compose.ui.input.pointer.isMetaPressed
+import androidx.compose.ui.input.pointer.isShiftPressed
 import androidx.compose.ui.layout.OffsetToFocusedRect
-import androidx.compose.ui.navigationevent.UIKitNavigationEventInput
+import androidx.compose.ui.navigationevent.IosBackNavigationEventInput
 import androidx.compose.ui.platform.AccessibilityMediator
+import androidx.compose.ui.platform.ApplicationIdleTimer
 import androidx.compose.ui.platform.CUPERTINO_TOUCH_SLOP
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.DefaultInputModeManager
+import androidx.compose.ui.platform.DelegateRootForTestListener
+import androidx.compose.ui.platform.FrameChoreographer
+import androidx.compose.ui.platform.IosUiMediaScope
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformScreenReader
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
-import androidx.compose.ui.platform.PlatformWindowContext
-import androidx.compose.ui.platform.UIKitIdleTimerManager
-import androidx.compose.ui.platform.UIKitTextInputService
-import androidx.compose.ui.platform.UIKitWindowInsetsManager
+import androidx.compose.ui.platform.TaskDispatchers
+import androidx.compose.ui.platform.TextInputService
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.platform.WindowContext
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.platform.WindowInsetsManager
+import androidx.compose.ui.platform.createPlatformClipboard
+import androidx.compose.ui.platform.createPlatformUriHandler
 import androidx.compose.ui.semantics.SemanticsOwner
-import androidx.compose.ui.uikit.InterfaceOrientation
-import androidx.compose.ui.uikit.LocalNativeTextInputContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.uikit.LocalTextInputContainer
 import androidx.compose.ui.uikit.LocalUIView
 import androidx.compose.ui.uikit.OnFocusBehavior
-import androidx.compose.ui.uikit.density
-import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.asDpOffset
-import androidx.compose.ui.unit.asDpRect
-import androidx.compose.ui.unit.asDpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.roundToIntRect
 import androidx.compose.ui.unit.roundToIntSize
+import androidx.compose.ui.unit.toDpOffset
+import androidx.compose.ui.unit.toDpRect
+import androidx.compose.ui.unit.toDpSize
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.viewinterop.InteropSyncTransaction
+import androidx.compose.ui.viewinterop.IosInteropContainer
 import androidx.compose.ui.viewinterop.LocalInteropContainer
 import androidx.compose.ui.viewinterop.TrackInteropPlacementContainer
-import androidx.compose.ui.viewinterop.UIKitInteropContainer
-import androidx.compose.ui.viewinterop.UIKitInteropTransaction
 import androidx.compose.ui.window.BackgroundInputView
-import androidx.compose.ui.window.ComposeSceneKeyboardOffsetManager
 import androidx.compose.ui.window.FocusedViewsList
-import androidx.compose.ui.window.KeyboardVisibilityListener
-import androidx.compose.ui.window.MetalRedrawer
+import androidx.compose.ui.window.IosPrefetchScheduler
+import androidx.compose.ui.window.KeyboardInsetsManager
 import androidx.compose.ui.window.OverlayInputView
 import androidx.compose.ui.window.TouchesEventKind
-import kotlin.Float
 import kotlin.coroutines.CoroutineContext
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.useContents
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
-import org.jetbrains.skiko.OS
-import org.jetbrains.skiko.OSVersion
-import org.jetbrains.skiko.available
 import platform.CoreGraphics.CGPoint
+import platform.CoreGraphics.CGRectIsEmpty
+import platform.Foundation.NSTimeInterval
 import platform.QuartzCore.CACurrentMediaTime
 import platform.QuartzCore.CATransaction
 import platform.UIKit.UIEvent
@@ -183,29 +199,67 @@ private class SemanticsOwnerListenerImpl(
 }
 
 internal class ComposeSceneMediator(
+    private val frameChoreographer: FrameChoreographer,
     private val onFocusBehavior: OnFocusBehavior,
     private val isClearFocusOnMouseDownEnabled: Boolean,
     focusedViewsList: FocusedViewsList?,
-    private val windowContext: PlatformWindowContext,
+    private val windowContext: WindowContext,
     private val architectureComponentsOwner: PlatformArchitectureComponentsOwner,
-    private val coroutineContext: CoroutineContext,
-    private val redrawer: MetalRedrawer,
-    private val navigationEventInput: UIKitNavigationEventInput,
-    interfaceOrientationState: State<InterfaceOrientation>,
-    composeSceneFactory: (
-        invalidate: () -> Unit,
-        platformContext: PlatformContext
-    ) -> ComposeScene
+    val coroutineContext: CoroutineContext,
+    private val navigationEventInput: IosBackNavigationEventInput,
+    private val mediaScope: IosUiMediaScope,
+    composeSceneFactory: (platformContext: PlatformContext) -> ComposeScene,
+    private val schedulePendingInteropViewUpdates: () -> Unit = {},
 ) {
     private var onPreviewKeyEvent: (KeyEvent) -> Boolean = { false }
-
     private var onKeyEvent: (KeyEvent) -> Boolean = { false }
     private var animateKeyboardOffsetChanges by mutableStateOf(false)
-    private var platformScreenReader = object : PlatformScreenReader {
+    private val platformScreenReader = object : PlatformScreenReader {
         override var isActive by mutableStateOf(false)
     }
+    private val activitiesHandler = frameChoreographer.createActivitiesHandler()
+
+    private val coroutineScope = CoroutineScope(coroutineContext)
 
     private val isActive get() = coroutineContext.isActive
+
+    private val prefetchScheduler = IosPrefetchScheduler(
+        onPrefetchVoteChanged = { isVoteActive ->
+            if (isVoteActive) {
+                activitiesHandler.onActivitiesStarted()
+            } else {
+                activitiesHandler.onActivitiesEnded()
+            }
+        }
+    )
+
+    /**
+     * Indicates that a draw happened in the current display-link interval so
+     * [FrameChoreographer.Listener.onOutOfFrame] can determine whether pending interop view
+     * updates still need a host draw, and the prefetch scheduler can tell whether the draw loop
+     * was idle.
+     */
+    private var didDrawSinceDisplayLink = false
+    private val frameChoreographerListener = object : FrameChoreographer.Listener {
+        override fun onDisplayLinkTick() {
+            didDrawSinceDisplayLink = false
+        }
+
+        override fun onOutOfFrame(
+            lastFrameTimestamp: NSTimeInterval,
+            targetTimestamp: NSTimeInterval
+        ) {
+            if (!didDrawSinceDisplayLink && interopContainer.hasPendingViewUpdatesOnly) {
+                schedulePendingInteropViewUpdates()
+            }
+
+            prefetchScheduler.execute(
+                lastFrameTimestamp = lastFrameTimestamp,
+                targetTimestamp = targetTimestamp,
+                didDraw = didDrawSinceDisplayLink,
+            )
+        }
+    }
 
     private val viewConfiguration: ViewConfiguration =
         object : ViewConfiguration by PlatformContext.DefaultViewConfiguration {
@@ -217,10 +271,7 @@ internal class ComposeSceneMediator(
         }
 
     private val scene: ComposeScene by lazy {
-        composeSceneFactory(
-            redrawer::setNeedsRedraw,
-            PlatformContextImpl()
-        )
+        composeSceneFactory(IosPlatformContext())
     }
 
     private var composeSceneSize: IntSize?
@@ -241,21 +292,28 @@ internal class ComposeSceneMediator(
      * composeSceneDensity without regressions (merging [screenDensity] and [composeSceneDensity]
      * into one causes rendering and interaction issues because they are semantically different).
      */
-    var composeSceneDensity: Density
-        get() = scene.density
-        set(value) {
-            if (isActive) {
-                scene.density = value
-            }
+    val composeSceneDensity: Density get() = scene.density
+
+    fun setComposeSceneFontScale(fontScale: Float) {
+        if (isActive) {
+            scene.density = Density(composeSceneDensity.density, fontScale)
         }
+    }
+
+    @VisibleForTesting
+    fun setComposeSceneDensity(density: Density) {
+        if (isActive) {
+            scene.density = density
+        }
+    }
 
     /**
      * Density of the hosting UIKit screen.
      *
      * This value is intentionally separate from [composeSceneDensity] so we can support setting
-     * composeSceneDensity without regressions.
+     * [composeSceneDensity] without regressions.
      */
-    val screenDensity: Density get() = _overlayView.density
+    private val screenDensity: Density get() = windowContext.screenDensity
 
     var layoutDirection: LayoutDirection
         get() = scene.layoutDirection
@@ -279,16 +337,31 @@ internal class ComposeSceneMediator(
      * Primary view to handle user input.
      * Also, it is used as a root container view for accessibility and text input.
      */
-    private val _overlayView = OverlayInputView(
+    private val _overlayView: OverlayInputView = OverlayInputView(
         hitTestInteropView = ::hitTestInteropView,
         isPointInsideInteractionBounds = ::isPointInsideInteractionBounds,
         onTouchesEvent = ::onTouchesEvent,
         onCancelAllTouches = ::onCancelAllTouches,
         onScrollEvent = ::onScrollEvent,
         onCancelScroll = ::onCancelScroll,
+        onPinchEvent = ::onPinchEvent,
+        onCancelPinch = ::onCancelPinch,
         onHoverEvent = ::onHoverEvent,
         onKeyboardPresses = ::onKeyboardPresses,
-        ignoreTouchChanges = navigationEventInput::isBackGestureActive
+        isHigherPriorityGestureTrackingTouches = navigationEventInput::isBackGestureTrackingTouches,
+        onRemoveSubview = {
+            CoroutineScope(coroutineContext).launch {
+                finishUnattachedKeysPresses()
+            }
+        },
+        onHasWindowChanged = { hasWindow ->
+            if (hasWindow) {
+                keyboardManager.start()
+                focusOverlayViewIfNeeded()
+            } else {
+                keyboardManager.stop()
+            }
+        }
     )
 
     val overlayView: UIView get() = _overlayView
@@ -303,7 +376,7 @@ internal class ComposeSceneMediator(
         isPointInsideInteractionBounds = ::isPointInsideInteractionBounds,
         onTouchesEvent = ::onTouchesEvent,
         onCancelAllTouches = ::onCancelAllTouches,
-        ignoreTouchChanges = navigationEventInput::isBackGestureActive
+        isHigherPriorityGestureTrackingTouches = navigationEventInput::isBackGestureTrackingTouches
     )
 
     val backgroundView: UIView get() = _backgroundView
@@ -311,23 +384,23 @@ internal class ComposeSceneMediator(
     /**
      * Container for managing UIKitView and UIKitViewController
      */
-    private val interopContainer = UIKitInteropContainer(
+    private val interopContainer = IosInteropContainer(
         overlayContainer = _overlayView,
         backgroundContainer = _backgroundView,
-        requestRedraw = redrawer::setNeedsRedraw
+        requestRedraw = frameChoreographer::requestFrame,
     )
 
-    private val dragAndDropManager = UIKitDragAndDropManager(
+    private val dragAndDropManager = IosDragAndDropManager(
         view = _overlayView,
         getComposeRootDragAndDropNode = { scene.rootDragAndDropNode },
     )
 
-    private val windowInsetsManager = UIKitWindowInsetsManager(
+    private val windowInsetsManager = WindowInsetsManager(
         windowInsetsViews = listOf(
             { _overlayView },
             { windowContext.window?.rootViewController?.view },
         ),
-        interfaceOrientation = interfaceOrientationState
+        interfaceOrientation = mediaScope.interfaceOrientationState
     )
 
     /**
@@ -336,7 +409,9 @@ internal class ComposeSceneMediator(
      * @param point Point in the interaction view coordinate space.
      */
     private fun isPointInsideInteractionBounds(point: CValue<CGPoint>) =
-        interactionBounds.contains(point.asDpOffset().toOffset(screenDensity).round())
+        interactionBounds.contains(point.toDpOffset().toOffset(screenDensity).round())
+
+    var rootForTestListener: PlatformContext.RootForTestListener? by DelegateRootForTestListener()
 
     private val semanticsOwnerListener by lazy {
         SemanticsOwnerListenerImpl(
@@ -352,12 +427,22 @@ internal class ComposeSceneMediator(
         )
     }
 
-    var isAccessibilityEnabled by semanticsOwnerListener::isEnabled
+    var isFocusEnabled: Boolean
+        get() = semanticsOwnerListener.isEnabled
+        set(value) {
+            semanticsOwnerListener.isEnabled = value
+            if (value) {
+                focusOverlayViewIfNeeded()
+            } else {
+                _overlayView.resignFirstResponder()
+            }
+        }
 
-    private val keyboardManager by lazy {
-        ComposeSceneKeyboardOffsetManager(
+    private val keyboardManager: KeyboardInsetsManager by lazy {
+        KeyboardInsetsManager(
             view = _overlayView,
-            keyboardOverlapHeightChanged = { height ->
+            frameChoreographer = frameChoreographer,
+            onKeyboardOverlapHeightChanged = { height ->
                 val heightPx = with(screenDensity) { height.roundToPx() }
                 if (windowInsetsManager.keyboardOverlapHeight.value != heightPx) {
                     animateKeyboardOffsetChanges = false
@@ -367,48 +452,56 @@ internal class ComposeSceneMediator(
         )
     }
 
-    private val textInputService: UIKitTextInputService by lazy {
-        UIKitTextInputService(
+    private val textInputService =
+        TextInputService(
             updateView = {
-                if (usingNativeTextInput) {
-                    // Too heavy method for this purpose
-                    // we actually do not need to re-render the scene -
-                    // just flush all events and update its state.
-                    // https://youtrack.jetbrains.com/issue/CMP-9767
-                    redrawer.draw(false)
-                } else {
-                    redrawer.setNeedsRedraw()
-                }
+                frameChoreographer.performRecomposerFrameIfNeeded()
+                requestMeasureAndLayout()
                 CATransaction.flush()
             },
             view = _overlayView,
             viewConfiguration = viewConfiguration,
             focusedViewsList = focusedViewsList,
-            onInputStarted = {
-                animateKeyboardOffsetChanges = true
+            listener = object : TextInputService.Listener {
+                override fun onInputWillStart() {
+                    keyboardManager.awaitKeyboardFrameIfNeeded()
+                }
+                override fun onInputDidStart() {
+                    animateKeyboardOffsetChanges = true
+                }
+                override fun onInputDidStop() {
+                    keyboardManager.cancelAwaitingKeyboardFrame()
+                }
             },
-            onKeyboardPresses = ::onKeyboardPresses,
             focusManager = { scene.focusManager },
-            coroutineContext = coroutineContext
-        ).also {
-            KeyboardVisibilityListener.initialize()
-        }
+            coroutineContext = coroutineContext,
+        )
+
+    private val textInputServiceAdapter by lazy {
+        TextInputServiceAdapter(
+            textInputService,
+            coroutineScope
+        )
     }
 
-    val hasInvalidations: Boolean
-        get() = scene.hasInvalidations() ||
-            keyboardManager.isAnimating ||
+    val hasInvalidations: Boolean get() {
+        return scene.hasInvalidations() ||
+            frameChoreographer.frameRecomposer.hasPendingWork() ||
+            keyboardManager.hasPendingWork ||
             isLayoutTransitionAnimating ||
             semanticsOwnerListener.hasInvalidations ||
-            textInputService.hasInvalidations
+            textInputService.hasInvalidations ||
+            setContent != null
+    }
 
     init {
         coroutineContext.job.invokeOnCompletion { dispose() }
+        frameChoreographer.addListener(frameChoreographerListener)
     }
 
     private fun hitTestInteropView(point: CValue<CGPoint>): UIView? =
         point.useContents {
-            val position = asDpOffset().toOffset(composeSceneDensity)
+            val position = toDpOffset().toOffset(composeSceneDensity)
             val interopView = scene.hitTestInteropView(position)
 
             // Find a group of a holder associated with a given interop view or view controller
@@ -417,20 +510,30 @@ internal class ComposeSceneMediator(
             }
         }
 
+    @OptIn(ExperimentalMediaQueryApi::class)
     private fun onScrollEvent(
         position: DpOffset,
         delta: DpOffset,
         event: UIEvent?,
         eventKind: TouchesEventKind
     ) {
-        when (eventKind) {
-            TouchesEventKind.BEGAN -> redrawer.ongoingInteractionEventsCount += 1
-            TouchesEventKind.MOVED -> {}
-            TouchesEventKind.ENDED -> redrawer.ongoingInteractionEventsCount -= 1
+        mediaScope.updatePointerPrecision(UiMediaScope.PointerPrecision.Fine)
+        val eventType = when (eventKind) {
+            TouchesEventKind.BEGAN -> {
+                activitiesHandler.onActivitiesStarted()
+                PointerEventType.PanStart
+            }
+            TouchesEventKind.MOVED -> {
+                PointerEventType.PanMove
+            }
+            TouchesEventKind.ENDED -> {
+                activitiesHandler.onActivitiesEnded()
+                PointerEventType.PanEnd
+            }
         }
 
         scene.sendPointerEvent(
-            eventType = PointerEventType.Scroll,
+            eventType = eventType,
             pointers = listOf(
                 ComposeScenePointer(
                     id = PointerId(0),
@@ -439,18 +542,57 @@ internal class ComposeSceneMediator(
                     type = PointerType.Mouse,
                 )
             ),
-            scrollDelta = delta.toOffset(composeSceneDensity) * SCROLL_DELTA_MULTIPLIER,
             timeMillis = event.timeMillis,
             nativeEvent = event,
-            keyboardModifiers = PointerKeyboardModifiers(event.modifierFlagsOrZero)
+            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero),
+            panGestureOffset = delta.toOffset(composeSceneDensity),
         )
     }
 
+    private fun onPinchEvent(
+        position: DpOffset,
+        scale: Float,
+        event: UIEvent?,
+        eventKind: TouchesEventKind
+    ) {
+        val eventType = when (eventKind) {
+            TouchesEventKind.BEGAN -> {
+                activitiesHandler.onActivitiesStarted()
+                PointerEventType.ScaleStart
+            }
+            TouchesEventKind.MOVED -> {
+                PointerEventType.ScaleChange
+            }
+            TouchesEventKind.ENDED -> {
+                activitiesHandler.onActivitiesEnded()
+                PointerEventType.ScaleEnd
+            }
+        }
+
+        scene.sendPointerEvent(
+            eventType = eventType,
+            pointers = listOf(
+                ComposeScenePointer(
+                    id = PointerId(0),
+                    position = position.toOffset(composeSceneDensity),
+                    pressed = false,
+                    type = PointerType.Mouse,
+                )
+            ),
+            timeMillis = event.timeMillis,
+            nativeEvent = event,
+            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero),
+            scaleGestureFactor = scale,
+        )
+    }
+
+    @OptIn(ExperimentalMediaQueryApi::class)
     private fun onHoverEvent(
         position: DpOffset,
         event: UIEvent?,
         eventKind: TouchesEventKind
     ) {
+        mediaScope.updatePointerPrecision(UiMediaScope.PointerPrecision.Fine)
         val eventType = when (eventKind) {
             TouchesEventKind.BEGAN -> PointerEventType.Enter
             TouchesEventKind.MOVED -> PointerEventType.Move
@@ -469,44 +611,48 @@ internal class ComposeSceneMediator(
             ),
             timeMillis = event.timeMillis,
             nativeEvent = event,
-            keyboardModifiers = PointerKeyboardModifiers(event.modifierFlagsOrZero)
+            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero)
         )
     }
 
     private fun onCancelScroll() {
-        redrawer.ongoingInteractionEventsCount -= 1
+        activitiesHandler.onActivitiesEnded()
         scene.cancelPointerInput()
     }
 
-    private fun onCancelAllTouches(touches: Set<*>) {
-        redrawer.ongoingInteractionEventsCount -= touches.count()
+    private fun onCancelPinch() {
+        activitiesHandler.onActivitiesEnded()
         scene.cancelPointerInput()
     }
 
-    /**
-     * Converts [UITouch] objects from [touches] to [ComposeScenePointer] and dispatches them to the appropriate handlers.
-     * @param touches a [Set] of [UITouch] objects. Erasure happens due to K/N not supporting Obj-C lightweight generics.
-     * @param event the [UIEvent] associated with the touches
-     * @param eventKind the [TouchesEventKind] of the touches
-     */
+    private fun onCancelAllTouches(cancelledTouches: Set<UITouch>) {
+        activitiesHandler.onActivitiesEnded(cancelledTouches.count())
+        scene.cancelPointerInput()
+    }
+
+    @OptIn(ExperimentalMediaQueryApi::class)
     private fun onTouchesEvent(
-        touches: Set<*>,
+        allTrackedTouches: Set<UITouch>,
+        changedTouches: Set<UITouch>,
         event: UIEvent?,
         eventKind: TouchesEventKind
     ): PointerEventResult {
         when (eventKind) {
-            TouchesEventKind.BEGAN -> redrawer.ongoingInteractionEventsCount += touches.count()
-            TouchesEventKind.ENDED -> redrawer.ongoingInteractionEventsCount -= touches.count()
+            TouchesEventKind.BEGAN -> activitiesHandler.onActivitiesStarted(changedTouches.count())
+            TouchesEventKind.ENDED -> activitiesHandler.onActivitiesEnded(changedTouches.count())
             TouchesEventKind.MOVED -> {}
         }
 
-        val pointers = touches.mapIndexed { index, touch ->
-            touch as UITouch
+        var anyTouchIsStylus = false
+        val pointers = allTrackedTouches.mapIndexed { index, touch ->
             val position = touch.offsetInView(_backgroundView, screenDensity.density)
             val pointerType = when (touch.type) {
                 UITouchTypeDirect -> PointerType.Touch
                 UITouchTypeIndirect, UITouchTypeIndirectPointer -> PointerType.Mouse
-                UITouchTypePencil -> PointerType.Stylus
+                UITouchTypePencil -> {
+                    anyTouchIsStylus = true
+                    PointerType.Stylus
+                }
                 else -> PointerType.Touch
             }
             val id = touch.hashCode().toLong().takeIf {
@@ -526,6 +672,12 @@ internal class ComposeSceneMediator(
             )
         }
 
+        if (anyTouchIsStylus) {
+            mediaScope.updatePointerPrecision(UiMediaScope.PointerPrecision.Fine)
+        } else {
+            mediaScope.updatePointerPrecision(UiMediaScope.PointerPrecision.Coarse)
+        }
+
         // UIKit sends buttonMask that was before the release action. It should be empty if no
         // pressed pointers left.
         val pointerButtonsMask = event.buttonMaskOrZero.takeIf {
@@ -539,7 +691,7 @@ internal class ComposeSceneMediator(
             nativeEvent = event,
             button = event?.getButton(previousButtonMask, eventKind, previousTouchEventKind),
             buttons = PointerButtons(pointerButtonsMask),
-            keyboardModifiers = PointerKeyboardModifiers(event.modifierFlagsOrZero)
+            keyboardModifiers = PointerKeyboardModifiers(modifierFlags = event.modifierFlagsOrZero)
         ).also {
             previousButtonMask = event.buttonMaskOrZero
             if (eventKind != TouchesEventKind.MOVED) {
@@ -561,12 +713,21 @@ internal class ComposeSceneMediator(
     var isInterceptingOutsideEvents: Boolean by _overlayView::isInterceptingOutsideEvents
     var interactionBounds = IntRect.Zero
 
-    fun setContent(content: @Composable () -> Unit) {
-        _backgroundView.runOnceOnAppeared {
-            scene.setContent {
-                ProvideComposeSceneMediatorCompositionLocals {
-                    FocusAboveKeyboardIfNeeded {
-                        interopContainer.TrackInteropPlacementContainer(content = content)
+    private var setContent: (() -> Unit)? = null
+
+    fun setContent(
+        parentCompositionContext: CompositionContext,
+        content: @Composable () -> Unit
+    ) {
+        setContent = {
+            if (_overlayView.window != null && !CGRectIsEmpty(_overlayView.frame)) {
+                setContent = null
+                updateLayout()
+                scene.setContent(parentCompositionContext) {
+                    ProvideComposeSceneMediatorCompositionLocals {
+                        FocusAboveKeyboardIfNeeded {
+                            interopContainer.TrackInteropPlacementContainer(content = content)
+                        }
                     }
                 }
             }
@@ -600,21 +761,38 @@ internal class ComposeSceneMediator(
         }
     }
 
-    fun render(canvas: Canvas, nanoTime: Long) {
-        textInputService.flushEditCommandsIfNeeded(force = true)
-        scene.render(canvas, nanoTime)
+    fun requestMeasureAndLayout(completion: () -> Unit = {}) {
+        frameChoreographer.performOutsideRecomposerFrame {
+            setContent?.invoke()
+            scene.measureAndLayout()
+            completion()
+        }
     }
 
-    fun retrieveInteropTransaction(): UIKitInteropTransaction =
+    fun updateKeyboardOverlap() {
+        keyboardManager.updateOverlapForCurrentGeometry()
+    }
+
+    fun draw(canvas: Canvas) {
+        didDrawSinceDisplayLink = true
+        scene.draw(canvas)
+    }
+
+    val needsComposeSceneDraw: Boolean
+        get() = scene.hasPendingDraw
+
+    fun retrieveInteropTransaction(): InteropSyncTransaction =
         interopContainer.retrieveTransaction()
 
-    @OptIn(InternalComposeUiApi::class)
+    fun retrievePendingViewUpdatesInteropTransaction(): InteropSyncTransaction =
+        interopContainer.retrievePendingViewUpdatesTransaction()
+
     @Composable
     private fun ProvideComposeSceneMediatorCompositionLocals(content: @Composable () -> Unit) =
         CompositionLocalProvider(
             LocalInteropContainer provides interopContainer,
             LocalUIView provides _overlayView,
-            LocalNativeTextInputContext provides textInputService,
+            LocalTextInputContainer provides textInputService.textInputContainer,
             content = content
         )
 
@@ -624,7 +802,6 @@ internal class ComposeSceneMediator(
             OffsetToFocusedRect(
                 insets = windowInsetsManager.windowInsets.ime,
                 getFocusedRect = ::getFocusedRect,
-                size = scene.size,
                 animationDuration = if (animateKeyboardOffsetChanges) {
                     FOCUS_CHANGE_ANIMATION_DURATION
                 } else {
@@ -643,9 +820,13 @@ internal class ComposeSceneMediator(
     private fun dispose() {
         onPreviewKeyEvent = { false }
         onKeyEvent = { false }
+        setContent = null
+
+        frameChoreographer.removeListener(frameChoreographerListener)
+        prefetchScheduler.dispose()
+        activitiesHandler.dispose()
 
         _overlayView.dispose()
-        textInputService.stopInput()
         keyboardManager.dispose()
         _backgroundView.dispose()
 
@@ -655,6 +836,8 @@ internal class ComposeSceneMediator(
         scene.close()
         interopContainer.dispose()
         semanticsOwnerListener.dispose()
+
+        textInputService.dispose()
     }
 
     /**
@@ -667,23 +850,48 @@ internal class ComposeSceneMediator(
         windowInsetsManager.updateInsets()
         composeSceneSize = currentViewSize.roundToIntSize()
         interactionBounds = with(screenDensity) {
-            _overlayView.bounds.asDpRect().toRect().roundToIntRect()
+            _overlayView.bounds.toDpRect().toRect().roundToIntRect()
         }
     }
 
     private val currentViewSize: Size get() {
         return with(screenDensity) {
-            _overlayView.frame.useContents { size.asDpSize() }.toSize()
+            _overlayView.frame.useContents { size.toDpSize() }.toSize()
         }
     }
 
     fun sceneDidAppear() {
-        redrawer.setNeedsRedraw()
         keyboardManager.start()
     }
 
     fun sceneWillDisappear() {
         keyboardManager.stop()
+    }
+
+    // The Overlay View needs to be focused to be able to handle keyboard actions.
+    // In general, the iOS system automatically reassigns the first responder focus to the overlay
+    // view when other views resign the first responder focus, except at the time of initial appearance.
+    private fun focusOverlayViewIfNeeded() {
+        if (!isFocusEnabled) {
+            return
+        }
+        val window = _overlayView.window ?: return
+        fun findFirstResponder(view: UIView): UIView? {
+            if (view.isFirstResponder) {
+                return view
+            }
+            for (subview in view.subviews) {
+                subview as UIView
+                val firstResponder = findFirstResponder(subview)
+                if (firstResponder != null) {
+                    return firstResponder
+                }
+            }
+            return null
+        }
+        if (findFirstResponder(window) == null) {
+            _overlayView.becomeFirstResponder()
+        }
     }
 
     fun setKeyEventListener(
@@ -693,6 +901,8 @@ internal class ComposeSceneMediator(
         this.onPreviewKeyEvent = onPreviewKeyEvent ?: { false }
         this.onKeyEvent = onKeyEvent ?: { false }
     }
+
+    fun measureSceneSize(constraints: Constraints): IntSize = scene.measureContent(constraints)
 
     /**
      * Converts [UIPress] objects to [KeyEvent] and dispatches them to the appropriate handlers.
@@ -705,17 +915,99 @@ internal class ComposeSceneMediator(
         }
     }
 
-    private fun onKeyboardEvent(keyEvent: KeyEvent): Boolean =
-        textInputService.onPreviewKeyEvent(keyEvent) // TODO: fix redundant call
+    private data class KeyIdentifier(
+        val key: Key,
+        val codePoint: Int,
+        val modifiers: PointerKeyboardModifiers,
+    ) {
+        var press: UIPress? = null // Should not be part of the identifier
+
+        val isAttachedToWindow: Boolean get() = (press?.responder as? UIView)?.window != null
+    }
+
+    private fun KeyEvent.keyIdentifier(): KeyIdentifier {
+        val internalEvent = internal
+        return KeyIdentifier(
+            key = internalEvent.key,
+            codePoint = internalEvent.codePoint,
+            modifiers = internalEvent.modifiers,
+        ).also {
+            it.press = internalEvent.nativeEvent as? UIPress
+        }
+    }
+
+    private val pressedKeysState = mutableListOf<KeyIdentifier>()
+
+    // iOS does not complete or cancels key events which are attached to a view that is not in
+    //  the window hierarchy.
+    private fun finishUnattachedKeysPresses() {
+        if (pressedKeysState.isEmpty()) {
+            return
+        }
+        pressedKeysState.filter { !it.isAttachedToWindow }.forEach { key ->
+            onKeyboardEvent(
+                KeyEvent(
+                    key = key.key,
+                    type = KeyEventType.KeyUp,
+                    codePoint = key.codePoint,
+                    isCtrlPressed = key.modifiers.isCtrlPressed,
+                    isMetaPressed = key.modifiers.isMetaPressed,
+                    isAltPressed = key.modifiers.isAltPressed,
+                    isShiftPressed = key.modifiers.isShiftPressed,
+                    nativeEvent = key.press,
+                )
+            )
+        }
+    }
+
+    private fun onKeyboardEvent(keyEvent: KeyEvent): Boolean {
+        val result = textInputService.onPreviewKeyEvent(keyEvent)
             || onPreviewKeyEvent(keyEvent)
             || scene.sendKeyEvent(keyEvent)
             || onKeyEvent(keyEvent)
             || navigationEventInput.onKeyEvent(keyEvent)
 
-    private inner class PlatformContextImpl : PlatformContext {
+        val identifier = keyEvent.keyIdentifier()
+        if (keyEvent.type == KeyEventType.KeyDown) {
+            pressedKeysState.add(identifier)
+        } else if (keyEvent.type == KeyEventType.KeyUp) {
+            if (pressedKeysState.contains(identifier)) {
+                pressedKeysState.removeAll { it == identifier }
+            } else {
+                // Dirty state - remove all events to prevent further errors
+                pressedKeysState.clear()
+            }
+        }
+
+        return result
+    }
+
+    private inner class IosPlatformContext : PlatformContext {
         override val windowInfo: WindowInfo get() = windowContext.windowInfo
+        @OptIn(ExperimentalMediaQueryApi::class)
+        override val mediaScope: UiMediaScope get() = this@ComposeSceneMediator.mediaScope
+        override val taskDispatchers: TaskDispatchers = object : TaskDispatchers {
+            override val Default = Dispatchers.Default
+            override val IO = Dispatchers.IO
+        }
         override val architectureComponentsOwner get() = this@ComposeSceneMediator.architectureComponentsOwner
         override val screenReader: PlatformScreenReader get() = platformScreenReader
+
+        override val hapticFeedback: HapticFeedback by lazy(LazyThreadSafetyMode.NONE) {
+            CupertinoHapticFeedback()
+        }
+
+        override val clipboard: Clipboard by lazy(LazyThreadSafetyMode.NONE) {
+            createPlatformClipboard()
+        }
+
+        override val uriHandler: UriHandler by lazy(LazyThreadSafetyMode.NONE) {
+            createPlatformUriHandler()
+        }
+
+        override val fontFamilyResolver: FontFamily.Resolver by lazy(LazyThreadSafetyMode.NONE) {
+            createFontFamilyResolver()
+        }
 
         override fun convertLocalToWindowPosition(localPosition: Offset): Offset =
             windowContext.convertLocalToWindowPosition(_overlayView, localPosition)
@@ -730,71 +1022,32 @@ internal class ComposeSceneMediator(
             windowContext.convertScreenToLocalPosition(_overlayView, positionOnScreen)
 
         override val viewConfiguration get() = this@ComposeSceneMediator.viewConfiguration
-        override val inputModeManager = DefaultInputModeManager(InputMode.Touch)
-        override val textInputService get() = this@ComposeSceneMediator.textInputService
-        override val textToolbar get() = this@ComposeSceneMediator.textInputService
+
+        override val inputModeManager by lazy(LazyThreadSafetyMode.NONE) {
+            DefaultInputModeManager(InputMode.Touch)
+        }
+
+        override val textInputService get() = this@ComposeSceneMediator.textInputServiceAdapter
+        override val textToolbar get() = this@ComposeSceneMediator.textInputService.textToolbar
         override val semanticsOwnerListener get() = this@ComposeSceneMediator.semanticsOwnerListener
+        override val rootForTestListener get() = this@ComposeSceneMediator.rootForTestListener
         override val dragAndDropManager get() = this@ComposeSceneMediator.dragAndDropManager
         override val windowInsets get() = this@ComposeSceneMediator.windowInsetsManager.windowInsets
+        override val outOfFrameExecutor get() = this@ComposeSceneMediator.frameChoreographer.outOfFrameExecutor
+        override val prefetchScheduler get() = this@ComposeSceneMediator.prefetchScheduler
         override val isClearFocusOnMouseDownEnabled: Boolean
             get() = this@ComposeSceneMediator.isClearFocusOnMouseDownEnabled
 
         override var isKeepScreenOnEnabled: Boolean
-            get() = UIKitIdleTimerManager.isIdleTimerDisabled
-            set(value) { UIKitIdleTimerManager.setIdleTimerState(this@ComposeSceneMediator, value) }
+            get() = ApplicationIdleTimer.isDisabled
+            set(value) { ApplicationIdleTimer.setIdleTimerState(this@ComposeSceneMediator, value) }
 
         override fun voteFrameRate(frameRate: Float, frameRateCategory: Float) {
-            redrawer.voteFrameRate(frameRate, frameRateCategory)
+            frameChoreographer.voteFrameRate(frameRate, frameRateCategory)
         }
 
         override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
-            // TODO: Adopt PlatformTextInputService2 (https://youtrack.jetbrains.com/issue/CMP-7832/iOS-Adopt-PlatformTextInputService2)
-            coroutineScope {
-                launch {
-                    snapshotFlow { request.value() }.collect {
-                        textInputService.updateState(oldValue = null, newValue = it)
-                    }
-                }
-                launch {
-                    snapshotFlow { request.textLayoutResult() }.filterNotNull().collect {
-                        textInputService.updateTextLayoutResult(it)
-                    }
-                }
-                launch {
-                    snapshotFlow {
-                        Triple(
-                            request.textFieldRectInRoot(),
-                            request.textClippingRectInRoot(),
-                            request.unclippedTextOffsetInRoot()
-                        )
-                    }.collect { (textFieldRect, clippingRect, unclippedTextOffset) ->
-                        if (textFieldRect != null && clippingRect != null && unclippedTextOffset != null) {
-                            textInputService.updateTextFieldGeometry(
-                                textFieldFrame = textFieldRect,
-                                clippingTextFrame = clippingRect,
-                                unclippedTextPosition = unclippedTextOffset
-                            )
-                        }
-                    }
-                }
-                launch {
-                    snapshotFlow { request.focusedRectInRoot() }.filterNotNull().collect {
-                        textInputService.updateFocusedRect(it)
-                    }
-                }
-                suspendCancellableCoroutine<Nothing> { continuation ->
-                    textInputService.startInput(
-                        value = request.value(),
-                        imeOptions = request.imeOptions,
-                        onEditCommand = request.onEditCommand,
-                        onImeActionPerformed = request.onImeAction ?: {}
-                    )
-
-                    continuation.invokeOnCancellation {
-                        textInputService.stopInput()
-                    }
-                }
-            }
+            this@ComposeSceneMediator.textInputService.startInputMethod(request)
         }
     }
 }
@@ -827,7 +1080,6 @@ private val UIEvent?.timeMillis: Long get() {
 }
 
 private val FOCUS_CHANGE_ANIMATION_DURATION = 0.15.seconds
-private val SCROLL_DELTA_MULTIPLIER = 0.01f
 
 private fun TouchesEventKind.toPointerEventType(): PointerEventType =
     when (this) {
@@ -861,19 +1113,9 @@ private fun UIEvent.historicalChangesForTouch(
     }
 }
 
-private val UIEvent?.buttonMaskOrZero: Long get() =
-    if (available(OS.Ios to OSVersion(13, 4))) {
-        this?.buttonMask ?: 0L
-    } else {
-        0L
-    }
+private val UIEvent?.buttonMaskOrZero: Long get() = this?.buttonMask ?: 0L
 
-private val UIEvent?.modifierFlagsOrZero: Long get() =
-    if (available(OS.Ios to OSVersion(13, 4))) {
-        this?.modifierFlags ?: 0L
-    } else {
-        0L
-    }
+private val UIEvent?.modifierFlagsOrZero: Long get() = this?.modifierFlags ?: 0L
 
 private val UITouch.isPressed
     get() = when (phase) {

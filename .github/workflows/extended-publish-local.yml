@@ -22,6 +22,12 @@ on:
           in that repository'
         required: false
         default: ''
+      dev:
+        description: 'Publish everything as <version>-dev (publish-local-all.sh --dev), a
+          local build that can never stand in for the release of that number'
+        required: false
+        default: false
+        type: boolean
   workflow_call:
     inputs:
       mac_run:
@@ -37,6 +43,11 @@ on:
         required: false
         default: ''
         type: string
+      dev:
+        description: 'Publish everything as <version>-dev (publish-local-all.sh --dev)'
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
   group: ${{ github.event_name == 'push' && format('publish-{0}', github.ref) || (github.workflow == 'CI' && format('called-extended-publish-local-{0}', github.run_id) || 'dev-ci') }}
@@ -47,7 +58,7 @@ permissions:
   actions: read
 
 env:
-  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
   # answers runners that share an address with 429 Too Many Requests (fork-train-16).
   COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # The same mirror for Amper (extended/publish-local-all.sh runs ./kotlin and kotlin.bat),
@@ -62,6 +73,10 @@ env:
     -Dorg.gradle.internal.http.connectionTimeout=120000
     -Dorg.gradle.internal.http.socketTimeout=120000
   XWIN_VERSION: 0.10.0
+  # With the dev input: what each host passes publish-local-all.sh, and the suffix the consumer
+  # and the Windows program add to gradle.properties' version.
+  PUBLISH_DEV_ARG: ${{ inputs.dev && '--dev' || '' }}
+  DEV_SUFFIX: ${{ inputs.dev && '-dev' || '' }}
 
 jobs:
   mac:
@@ -99,7 +114,7 @@ jobs:
           ANDROIDX_JDK21: ${{ env.JAVA_HOME }}
         run: |
           set -euo pipefail
-          ./extended/publish-local-all.sh "$RUNNER_TEMP/publish"
+          ./extended/publish-local-all.sh "$RUNNER_TEMP/publish" $PUBLISH_DEV_ARG
           find ~/.m2/repository/org/thisisthepy -name '*.module' | sed 's#.*/repository/##' | sort
 
       - uses: actions/upload-artifact@v4
@@ -122,6 +137,7 @@ jobs:
           sparse-checkout: |
             extended
             gradle.properties
+            redirectversions.toml
 
       - uses: actions/setup-java@v4
         with:
@@ -142,8 +158,24 @@ jobs:
       - name: Publish
         run: |
           set -euo pipefail
-          ./extended/publish-local-all.sh "$RUNNER_TEMP/publish"
+          ./extended/publish-local-all.sh "$RUNNER_TEMP/publish" $PUBLISH_DEV_ARG
           find ~/.m2/repository/org/thisisthepy/compose/window -path '*native-linux*' -name '*.module' | sort
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.0'
+
+      # A consumer's linuxX64 program, linked against the Mac's repository and native/linux and
+      # run: the link needs the system's X11, GL, fontconfig and FreeType, so it is done here and
+      # not on the Mac (whose consumer job resolves Linux but cannot link it).
+      - name: A linuxX64 program links from the repository and draws
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)$DEV_SUFFIX"
+          project=extended/compose/consumer-check
+          gradle -p "$project" linkReleaseExecutableLinuxX64 --no-daemon --console=plain \
+            "-PforkVersion=$version" -Plink=true -Ptargets=linuxX64
+          "$project/build/bin/linuxX64/releaseExecutable/consumer-check.kexe"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -178,7 +210,7 @@ jobs:
       - name: Publish
         run: |
           set -euo pipefail
-          ./extended/publish-local-all.sh "$RUNNER_TEMP/publish"
+          ./extended/publish-local-all.sh "$RUNNER_TEMP/publish" $PUBLISH_DEV_ARG
           find ~/.m2/repository/org/thisisthepy/compose/window -path '*windows-shared*' -name '*.module' | sort
 
       - uses: actions/upload-artifact@v4
@@ -237,7 +269,7 @@ jobs:
       - name: Every target resolves, with no JetBrains Compose that carries classes
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)"
+          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)$DEV_SUFFIX"
           gradle -p extended/compose/consumer-check checkResolution --no-daemon "-PforkVersion=$version"
 
       - name: The repository, as one artifact
@@ -284,7 +316,7 @@ jobs:
           PLUGIN_REF: ${{ inputs.plugin_ref }}
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)"
+          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)$DEV_SUFFIX"
           plugin="$RUNNER_TEMP/plugin"
           git init -q "$plugin"
           git -C "$plugin" fetch -q --depth 1 https://github.com/thisisthepy/compose-multiplatform-extended.git "$PLUGIN_REF"
@@ -303,7 +335,7 @@ jobs:
       - name: Link with MSVC through org.thisisthepy.kotlin.native.desktop, then run it alone
         run: |
           set -euo pipefail
-          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)"
+          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)$DEV_SUFFIX"
           if [ -d ~/.m2/repository/org/jetbrains ]; then
             echo "the local repository holds org/jetbrains, so this would not prove the published one is enough" >&2
             exit 1

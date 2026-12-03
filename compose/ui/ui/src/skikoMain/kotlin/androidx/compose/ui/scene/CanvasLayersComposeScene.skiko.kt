@@ -20,10 +20,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composition
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalContext
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -38,8 +36,8 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputEvent
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.rotary.RotaryScrollEvent
-import androidx.compose.ui.node.InternalCoreApi
 import androidx.compose.ui.node.RootNodeOwner
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.setContent
 import androidx.compose.ui.unit.Constraints
@@ -56,7 +54,7 @@ import androidx.compose.ui.util.fastLastOrNull
 import androidx.compose.ui.viewinterop.InteropView
 import androidx.compose.ui.window.getDialogScrimBlendMode
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.Dispatchers
+import kotlin.math.max
 
 /**
  * Constructs a multi-layer [ComposeScene] using the specified parameters. Unlike
@@ -67,57 +65,62 @@ import kotlinx.coroutines.Dispatchers
  * After [ComposeScene] will no longer needed, you should call [ComposeScene.close] method, so
  * all resources and subscriptions will be properly closed. Otherwise, there can be a memory leak.
  *
+ * @param frameRecomposer The host-owned recomposer and frame clock that drives this scene. The
+ * scene launches its content effects on [FrameRecomposer.compositionContext]'s effect context, so
+ * effects and animations are performed by the host's [FrameRecomposer.performFrame].
  * @param density Initial density of the content which will be used to convert [Dp] units.
  * @param layoutDirection Initial layout direction of the content.
  * @param size The size of the [ComposeScene]. Default value is `null`, which means the size will be
  * determined by the content.
- * @param coroutineContext Context which will be used to launch effects ([LaunchedEffect],
- * [rememberCoroutineScope]) and run recompositions.
  * @param platformContext The the platform-specific context used for platform interaction.
- * @param invalidate The function to be called when the content need to be recomposed or
- * re-rendered. If you draw your content using [ComposeScene.render] method, in this callback you
- * should schedule the next [ComposeScene.render] in your rendering loop.
+ * @param invalidateLayout The function to be called when the content requires another
+ * measure/layout pass.
+ * @param invalidateDraw The function to be called when the content requires another draw pass.
  * @return The created [ComposeScene].
  *
  * @see ComposeScene
  */
 @InternalComposeUiApi
 fun CanvasLayersComposeScene(
+    frameRecomposer: FrameRecomposer,
     density: Density = Density(1f),
     layoutDirection: LayoutDirection = LayoutDirection.Ltr,
     size: IntSize? = null,
-    // TODO: Remove `Dispatchers.Unconfined` as a default
-    coroutineContext: CoroutineContext = Dispatchers.Unconfined,
     platformContext: PlatformContext = PlatformContext.Empty(),
-    invalidate: () -> Unit = {},
+    invalidateLayout: () -> Unit = {},
+    invalidateDraw: () -> Unit = {},
 ): ComposeScene = CanvasLayersComposeSceneImpl(
+    frameRecomposer = frameRecomposer,
     density = density,
     layoutDirection = layoutDirection,
     size = size,
-    coroutineContext = coroutineContext,
     platformContext = platformContext,
-    invalidate = invalidate
+    invalidateLayout = invalidateLayout,
+    invalidateDraw = invalidateDraw,
 )
 
 private class CanvasLayersComposeSceneImpl(
+    frameRecomposer: FrameRecomposer,
     density: Density,
     layoutDirection: LayoutDirection,
     size: IntSize?,
-    coroutineContext: CoroutineContext,
     override val platformContext: PlatformContext,
-    invalidate: () -> Unit = {},
+    invalidateLayout: () -> Unit = {},
+    invalidateDraw: () -> Unit = {},
 ) : BaseComposeScene(
-    coroutineContext = coroutineContext,
-    invalidate = invalidate
+    frameRecomposer = frameRecomposer,
+    invalidateLayout = invalidateLayout,
+    invalidateDraw = invalidateDraw,
 ), ComposeSceneContext {
     private val mainOwner = RootNodeOwner(
         density = density,
         layoutDirection = layoutDirection,
         size = size,
-        coroutineContext = compositionContext.effectCoroutineContext,
+        coroutineContext = frameRecomposer.compositionContext.effectCoroutineContext,
         platformContext = composeSceneContext.platformContext,
-        snapshotInvalidationTracker = snapshotInvalidationTracker,
         inputHandler = inputHandler,
+        invalidate = ::invokeInvalidationCallbacks,
+        onChangedExecutor = frameRecomposer::runOnComposeThread,
     )
 
     override val composeSceneContext: ComposeSceneContext
@@ -199,9 +202,18 @@ private class CanvasLayersComposeSceneImpl(
         super.close()
     }
 
-    override fun calculateContentSize(): IntSize {
-        check(!isClosed) { "calculateContentSize called after ComposeScene is closed" }
-        return mainOwner.measureInConstraints(Constraints())
+    override fun measureContent(constraints: Constraints): IntSize {
+        val mainSize = mainOwner.measureContentWithConstraints(constraints)
+        if (layers.isEmpty()) return mainSize
+
+        var width = mainSize.width
+        var height = mainSize.height
+        layers.fastForEach { layer ->
+            val layerSize = layer.owner.measureContentWithConstraints(constraints)
+            width = max(width, layerSize.width)
+            height = max(height, layerSize.height)
+        }
+        return IntSize(width, height)
     }
 
     override fun invalidatePositionInWindow() {
@@ -214,19 +226,28 @@ private class CanvasLayersComposeSceneImpl(
         mainOwner.invalidatePositionOnScreen()
     }
 
-    override fun createComposition(content: @Composable () -> Unit): Composition {
-        return mainOwner.setContent(
-            compositionContext,
-            { compositionLocalContext },
-            content = content
-        )
-    }
+    override val hasPendingMeasureOrLayout: Boolean
+        get() = hasForcedLayout || mainOwner.hasPendingMeasureOrLayout
+            || layers.fastAny { it.owner.hasPendingMeasureOrLayout }
+
+    override val hasPendingDraw: Boolean
+        get() = hasForcedDraw || mainOwner.hasPendingDraw
+            || layers.fastAny { it.owner.hasPendingDraw }
+
+    override fun createComposition(
+        parentCompositionContext: CompositionContext,
+        content: @Composable () -> Unit,
+    ): Composition = mainOwner.setContent(
+        parent = parentCompositionContext,
+        getCompositionLocalContext = { compositionLocalContext },
+        content = content,
+    )
 
     override fun hitTestInteropView(position: Offset): InteropView? {
         forEachLayerReversed { layer ->
             if (layer.contains(position)) {
                 return layer.owner.hitTestInteropView(position)
-            } else if (layer == focusedLayer) {
+            } else if (layer.consumePointerInputOutside) {
                 return null
             }
         }
@@ -274,16 +295,21 @@ private class CanvasLayersComposeSceneImpl(
     override fun processRotaryScrollEvent(event: RotaryScrollEvent): Boolean =
         focusedLayer?.onRotaryEvent(event) ?: mainOwner.onRotaryEvent(event)
 
-    override fun measureAndLayout() {
-        forEachOwner { it.measureAndLayout() }
+    override fun doMeasureAndLayout() {
+        forEachOwner {
+            // measureAndLayout on one owner could cause a following one to be disposed,
+            // See https://youtrack.jetbrains.com/issue/CMP-10884 for example
+            if (!it.isDisposed) {
+                it.measureAndLayout()
+            }
+        }
     }
 
-    override fun draw(canvas: Canvas) {
+    override fun doDraw(canvas: Canvas) {
         forEachOwner { it.draw(canvas) }
     }
 
     override var showLayoutBounds: Boolean = false
-        @OptIn(InternalCoreApi::class)
         set(value) {
             field = value
             forEachOwner { it.owner.showLayoutBounds = value }
@@ -298,9 +324,26 @@ private class CanvasLayersComposeSceneImpl(
     }
 
     /**
-     * Check if [focusedLayer] blocks input for this owner.
+     * Check if any layer blocks input for this owner.
      */
     private fun isInteractive(owner: RootNodeOwner?): Boolean {
+        if (owner == null) {
+            return true
+        }
+        layers.fastForEachReversed { layer ->
+            if (layer.owner == owner) {
+                return true
+            } else if (layer.consumePointerInputOutside) {
+                return false
+            }
+        }
+        return true
+    }
+
+    /**
+     * Check if there is [focusedLayer] above.
+     */
+    private fun isUnderFocusedLayer(owner: RootNodeOwner?): Boolean {
         if (owner == null || focusedLayer == null) {
             return true
         }
@@ -338,8 +381,8 @@ private class CanvasLayersComposeSceneImpl(
             // Input event is out of bounds - send click outside notification
             layer.onOutsidePointerEvent(event)
 
-            // if the owner is in focus, do not pass the event to underlying owners
-            if (layer == focusedLayer) {
+            // if the layer blocks input, do not pass the event to underlying owners
+            if (layer.consumePointerInputOutside) {
                 return PointerEventResult(anyMovementConsumed = false)
             }
         }
@@ -447,12 +490,13 @@ private class CanvasLayersComposeSceneImpl(
         density: Density,
         layoutDirection: LayoutDirection,
         focusable: Boolean,
-        compositionContext: CompositionContext,
+        consumePointerInputOutside: Boolean,
     ): ComposeSceneLayer = AttachedComposeSceneLayer(
+        coroutineContext = frameRecomposer.compositionContext.effectCoroutineContext,
         density = density,
         layoutDirection = layoutDirection,
         focusable = focusable,
-        compositionContext = compositionContext,
+        consumePointerInputOutside = consumePointerInputOutside,
     )
 
     private fun onOwnerAppended(owner: RootNodeOwner) {
@@ -479,7 +523,7 @@ private class CanvasLayersComposeSceneImpl(
         onOwnerAppended(layer.owner)
 
         inputHandler.onPointerUpdate()
-        updateInvalidations()
+        invokeInvalidationCallbacks(forceLayout = true, forceDraw = true)
     }
 
     private fun detachLayer(layer: AttachedComposeSceneLayer) {
@@ -490,11 +534,13 @@ private class CanvasLayersComposeSceneImpl(
         onOwnerRemoved(layer.owner)
 
         inputHandler.onPointerUpdate()
-        updateInvalidations()
+        // A detached layer was composited onto this scene's canvas, so its removal changes
+        // the scene's output even though no remaining owner is dirty.
+        invokeInvalidationCallbacks(forceLayout = true, forceDraw = true)
     }
 
     private fun requestFocus(layer: AttachedComposeSceneLayer) {
-        if (isInteractive(layer.owner)) {
+        if (isUnderFocusedLayer(layer.owner)) {
             focusedLayer = layer
 
             // Exit event to lastHoverOwner will be sent via synthetic event on next frame
@@ -510,15 +556,16 @@ private class CanvasLayersComposeSceneImpl(
     }
 
     private inner class AttachedComposeSceneLayer(
+        coroutineContext: CoroutineContext,
         density: Density,
         layoutDirection: LayoutDirection,
         focusable: Boolean,
-        private val compositionContext: CompositionContext,
+        override var consumePointerInputOutside: Boolean,
     ) : ComposeSceneLayer {
         val owner = RootNodeOwner(
             density = density,
             layoutDirection = layoutDirection,
-            coroutineContext = compositionContext.effectCoroutineContext,
+            coroutineContext = coroutineContext,
             size = this@CanvasLayersComposeSceneImpl.size,
             platformContext = object : PlatformContext by composeSceneContext.platformContext {
 
@@ -531,8 +578,9 @@ private class CanvasLayersComposeSceneImpl(
                 // TODO: Figure out why real requestFocus is required
                 //  even with empty parentFocusManager
             },
-            snapshotInvalidationTracker = snapshotInvalidationTracker,
             inputHandler = inputHandler,
+            invalidate = ::invokeInvalidationCallbacks,
+            onChangedExecutor = frameRecomposer::runOnComposeThread,
         )
         private var composition: Composition? = null
         private var outsidePointerCallback: ((
@@ -567,7 +615,7 @@ private class CanvasLayersComposeSceneImpl(
                     releaseFocus(this)
                 }
                 inputHandler.onPointerUpdate()
-                updateInvalidations()
+                invokeInvalidationCallbacks()
             }
 
         private val background: Modifier
@@ -586,7 +634,6 @@ private class CanvasLayersComposeSceneImpl(
         private var onKeyEvent: ((KeyEvent) -> Boolean)? = null
 
         init {
-            @OptIn(InternalCoreApi::class)
             owner.owner.showLayoutBounds = showLayoutBounds
             attachLayer(this)
         }
@@ -624,11 +671,11 @@ private class CanvasLayersComposeSceneImpl(
             outsidePointerCallback = onOutsidePointerEvent
         }
 
-        override fun setContent(content: @Composable () -> Unit) {
+        override fun setContent(parentCompositionContext: CompositionContext, content: @Composable () -> Unit) {
             check(!isClosed) { "AttachedComposeSceneLayer is closed" }
             composition?.dispose()
             composition = owner.setContent(
-                parent = this@AttachedComposeSceneLayer.compositionContext,
+                parent = parentCompositionContext,
                 {
                     /*
                      * Do not use `compositionLocalContext` here - composition locals already

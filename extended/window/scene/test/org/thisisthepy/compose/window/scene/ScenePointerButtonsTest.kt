@@ -19,11 +19,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.Dispatchers
-import org.jetbrains.skia.Surface
-import org.thisisthepy.compose.window.WindowEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import org.jetbrains.skia.Surface
+import org.thisisthepy.compose.window.WindowEvent
 
 /**
  * A press or release reaches Compose as the button the window heard, with the buttons held
@@ -42,10 +41,11 @@ class ScenePointerButtonsTest {
     private fun withScene(body: (send: (Int, Int) -> Unit, heard: List<Heard>) -> Unit) {
         val heard = ArrayList<Heard>()
         val pointer = ScenePointer()
+        val recomposer = sceneTestRecomposer()
         val scene = CanvasLayersComposeScene(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            frameRecomposer = recomposer,
         )
         try {
             scene.setContent {
@@ -62,10 +62,11 @@ class ScenePointerButtonsTest {
                     },
                 )
             }
-            scene.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
+            scene.renderFrame(recomposer, Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
             body({ kind, buttons -> scene.receive(WindowEvent(kind, 50f, 50f, buttons, 0, 0, 0, ""), pointer) }, heard)
         } finally {
             scene.close()
+            recomposer.close()
         }
     }
 

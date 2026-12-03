@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests that buildSrc/repos.gradle puts COMPOSE_MAVEN_MIRROR before Maven Central, with a made-up
+# Tests that buildSrc-fork/repos.gradle, the fork mode's, puts COMPOSE_MAVEN_MIRROR before Maven Central, with a made-up
 # project that applies it and prints the repositories it added. Nothing is resolved or built.
 set -euo pipefail
 
@@ -14,7 +14,7 @@ fail() { echo "  FAIL: $1" >&2; failures=$((failures + 1)); }
 echo "rootProject.name = 'maven-mirror-test'" > "$work/settings.gradle"
 cat > "$work/build.gradle" <<GRADLE
 ext.supportRootFolder = new File("$root")
-apply from: "$root/buildSrc/repos.gradle"
+apply from: "$root/buildSrc-fork/repos.gradle"
 repos.addMavenRepositories(repositories)
 tasks.register("printRepositories") {
     def lines = repositories.collect { it instanceof MavenArtifactRepository ? it.url.toString() : it.name }
@@ -35,7 +35,8 @@ index_of() { # <line> <text>: the 1-based line of the first line that starts wit
 
 echo "maven mirror"
 
-central="https://repo.maven.apache.org/maven2"
+# Upstream asks Central through JetBrains' cache redirector (buildSrc-fork/repos.gradle).
+central="https://cache-redirector.jetbrains.com/maven-central"
 
 unset_list="$(repositories_with -)"
 [[ "$(index_of "$central" "$unset_list")" -gt 0 ]] || fail "Maven Central is not in the list:
@@ -76,22 +77,20 @@ $two_list"
 
 # What only Google's Maven has is never asked of Central or a mirror: either can answer 429 and
 # end the lookup before Google is asked (fork-train-23: core-proto).
-grep -qF 'excludeGroup("com.google.testing.platform")' "$root/buildSrc/repos.gradle" ||
+grep -qF 'excludeGroup("com.google.testing.platform")' "$root/buildSrc-fork/repos.gradle" ||
     fail "com.google.testing.platform is asked of Central"
 # The plugin lookup takes the same repositories, the mirror among them, and has no list of its
 # own: one that names Central goes there directly (fork-train-23b: kotlin-serialization, 429).
-plugin_management() { # settings.gradle's pluginManagement block
-    awk '/^pluginManagement \{/ { on = 1 } on { print } on && /^}/ { exit }' "$root/settings.gradle"
-}
-if [[ ! -f "$root/settings.gradle" ]]; then
-    fail "no settings.gradle at $root: the checkout leaves it out"
+plugin_management="$root/settings-plugin-management-fork.gradle" # the fork mode's plugin lookup
+if [[ ! -f "$plugin_management" ]]; then
+    fail "no settings-plugin-management-fork.gradle at $root: the checkout leaves it out"
 else
-    block="$(plugin_management)"
+    block="$(cat "$plugin_management")"
     grep -qF 'repos.addMavenRepositories(repositories)' <<< "$block" ||
-        fail "pluginManagement does not take repos.addMavenRepositories:
+        fail "the plugin lookup does not take repos.addMavenRepositories:
 $block"
     grep -qE 'mavenCentral|google\(\)|gradlePluginPortal|maven \{|url *=' <<< "$block" &&
-        fail "pluginManagement names repositories of its own:
+        fail "the plugin lookup names repositories of its own:
 $block"
 fi
 
