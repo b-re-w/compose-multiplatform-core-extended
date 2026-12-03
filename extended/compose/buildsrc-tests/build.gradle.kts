@@ -1,10 +1,10 @@
 // See settings.gradle.kts. The test sources stay where upstream keeps them, in buildSrc-tests.
 plugins {
-    kotlin("jvm") version "2.3.20"
+    kotlin("jvm") version "2.4.20"
 }
 
 val root = rootDir.resolve("../../..").canonicalFile
-val buildSrcLibs = root.resolve("out/buildSrc")
+val buildSrcLibs = root.resolve("out/buildSrc-fork")
 val publicJar = buildSrcLibs.resolve("public/build/libs/public.jar")
 val privateJar = buildSrcLibs.resolve("private/build/libs/private.jar")
 

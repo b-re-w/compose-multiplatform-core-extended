@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 env:
-  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
   # answers runners that share an address with 429 Too Many Requests (fork-train-16).
   COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
@@ -41,7 +41,9 @@ jobs:
           # Only files whose net change against the base is non-empty count. A commit that
           # adds a line another commit reverts leaves no net change and is ignored.
           net=$(git diff --name-only origin/base...HEAD -- '*.api' ':!extended' || true)
-          for c in $(git rev-list --no-merges origin/base..HEAD); do
+          # The branch's own commits only (--first-parent): a base move merges upstream's history,
+          # whose commits are upstream's and were never this fork's to label (#355, v1.13.0-rc01).
+          for c in $(git rev-list --first-parent --no-merges origin/base..HEAD); do
             [ -z "$net" ] && break
             files=$(git diff-tree --no-commit-id --name-only -r "$c" | grep -x -F "$net" || true)
             [ -z "$files" ] && continue
@@ -89,7 +91,7 @@ jobs:
             # dump and is its own project rather than a compatibility stub's name.
             tasks="$(python3 - <<'PY'
           import os, re
-          source = open("buildSrc/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt").read()
+          source = open("buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt").read()
           tasks = []
           for path in re.findall(r'ComposeComponent\(\s*(?:path\s*=\s*)?"(:[^"]+)"', source):
               directory = path[1:].replace(":", "/")

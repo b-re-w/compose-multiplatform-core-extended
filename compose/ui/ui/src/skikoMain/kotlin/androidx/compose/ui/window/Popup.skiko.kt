@@ -27,8 +27,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -41,8 +44,6 @@ import androidx.compose.ui.platform.LocalPlatformWindowInsets
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.platform.exclude
-import androidx.compose.ui.platform.excludeWindowInsets
-import androidx.compose.ui.platform.findDefaultNavigationEventDispatcherOwner
 import androidx.compose.ui.scene.ComposeSceneLayer
 import androidx.compose.ui.scene.Content
 import androidx.compose.ui.scene.rememberComposeSceneLayer
@@ -53,6 +54,7 @@ import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.round
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 
 /**
  * Properties used to customize the behavior of a [Popup].
@@ -76,14 +78,32 @@ import androidx.compose.ui.unit.round
  * platform insets.
  */
 @Immutable
-actual class PopupProperties constructor(
+actual class PopupProperties @ExperimentalComposeUiApi constructor(
     actual val focusable: Boolean = false,
     actual val dismissOnBackPress: Boolean = true,
     actual val dismissOnClickOutside: Boolean = true,
     actual val clippingEnabled: Boolean = true,
     actual val usePlatformDefaultWidth: Boolean = false,
     val usePlatformInsets: Boolean = true,
+    @property:ExperimentalComposeUiApi
+    val consumePointerInputOutside: Boolean = focusable,
 ) {
+    constructor(
+        focusable: Boolean = false,
+        dismissOnBackPress: Boolean = true,
+        dismissOnClickOutside: Boolean = true,
+        clippingEnabled: Boolean = true,
+        usePlatformDefaultWidth: Boolean = false,
+        usePlatformInsets: Boolean = true,
+    ): this(
+        focusable = focusable,
+        dismissOnBackPress = dismissOnBackPress,
+        dismissOnClickOutside = dismissOnClickOutside,
+        clippingEnabled = clippingEnabled,
+        usePlatformDefaultWidth = usePlatformDefaultWidth,
+        usePlatformInsets = usePlatformInsets,
+        consumePointerInputOutside = focusable,
+    )
 
     actual constructor(
         focusable: Boolean,
@@ -97,7 +117,8 @@ actual class PopupProperties constructor(
         dismissOnClickOutside = dismissOnClickOutside,
         clippingEnabled = clippingEnabled,
         usePlatformDefaultWidth = usePlatformDefaultWidth,
-        usePlatformInsets = true
+        usePlatformInsets = true,
+        consumePointerInputOutside = focusable,
     )
 
     @Deprecated("Maintained for binary compatibility", level = DeprecationLevel.HIDDEN)
@@ -113,6 +134,7 @@ actual class PopupProperties constructor(
         clippingEnabled = clippingEnabled,
         usePlatformDefaultWidth = false,
         usePlatformInsets = true,
+        consumePointerInputOutside = focusable,
     )
 
     override fun equals(other: Any?): Boolean {
@@ -125,6 +147,7 @@ actual class PopupProperties constructor(
         if (clippingEnabled != other.clippingEnabled) return false
         if (usePlatformDefaultWidth != other.usePlatformDefaultWidth) return false
         if (usePlatformInsets != other.usePlatformInsets) return false
+        if (consumePointerInputOutside != other.consumePointerInputOutside) return false
 
         return true
     }
@@ -136,6 +159,7 @@ actual class PopupProperties constructor(
         result = 31 * result + clippingEnabled.hashCode()
         result = 31 * result + usePlatformDefaultWidth.hashCode()
         result = 31 * result + usePlatformInsets.hashCode()
+        result = 31 * result + consumePointerInputOutside.hashCode()
         return result
     }
 }
@@ -406,7 +430,7 @@ fun Popup(
             onBackHandler.backClickIsEnabled = properties.dismissOnBackPress
         }
         val navigationEventDispatcher =
-            requireNotNull(findDefaultNavigationEventDispatcherOwner()) {
+            requireNotNull(LocalNavigationEventDispatcherOwner.current) {
                 error("NavigationEventDispatcherOwner not found")
             }.navigationEventDispatcher
         DisposableEffect(navigationEventDispatcher, onBackHandler) {
@@ -449,22 +473,25 @@ private fun PopupLayout(
     content: @Composable () -> Unit
 ) {
     // Use a MutableState directly to avoid recomposing when the value changes
-    val parentBoundsInWindow: MutableState<IntRect> = remember { mutableStateOf(IntRect.Zero) }
+    val parentBoundsInWindow: MutableState<IntRect?> = remember { mutableStateOf(null) }
+    var canCalculatePosition by remember { mutableStateOf(false) }
     EmptyLayout(Modifier.onPlaced { childCoordinates ->
-        // This will be called before the popup measure policy is actually asked to calculate
-        // the popup's position, so it will never see the initial value of IntRect.Zero
+        // For a layer in the same scene, this runs before its popup measure policy calculates a
+        // position, so the policy observes the parent bounds in the first frame.
         childCoordinates.parentCoordinates?.let {
             // Nodes which read layout coordinates (including, e.g., positionInWindow) in
             // layout/placement get invalidated when these coordinates change
             val layoutPosition = it.positionInWindow().round()
             val layoutSize = it.size
             parentBoundsInWindow.value = IntRect(layoutPosition, layoutSize)
+            canCalculatePosition = true
         }
     })
 
     val currentContent by rememberUpdatedState(content)
     val layer = rememberComposeSceneLayer(
-        focusable = properties.focusable
+        focusable = properties.focusable,
+        consumePointerInputOutside = properties.consumePointerInputOutside,
     )
     layer.setKeyEventListener(onPreviewKeyEvent, onKeyEvent)
     layer.setOutsidePointerEventListener(onOutsidePointerEvent)
@@ -481,15 +508,16 @@ private fun PopupLayout(
             layoutDirection = layoutDirection,
             parentBoundsInWindow = parentBoundsInWindow
         )
-        // TODO: remove exclude in favor of excludeWindowInsets https://youtrack.jetbrains.com/issue/CMP-9379
+
         LocalPlatformWindowInsets.current.exclude(
             properties.usePlatformInsets,
             false
         ) {
             Layout(
                 content = currentContent,
-                modifier = modifier
-                    .excludeWindowInsets(properties.usePlatformInsets, false),
+                // Compose and measure the popup before it can be positioned, but do not show it
+                // until its anchor bounds are available.
+                modifier = modifier.alpha(if (canCalculatePosition) 1f else 0f),
                 measurePolicy = measurePolicy
             )
         }
@@ -519,7 +547,7 @@ private fun rememberPopupMeasurePolicy(
     containerSize: IntSize,
     platformInsets: PlatformInsets,
     layoutDirection: LayoutDirection,
-    parentBoundsInWindow: MutableState<IntRect>
+    parentBoundsInWindow: MutableState<IntRect?>
 ) = remember(
     layer,
     popupPositionProvider,
@@ -529,11 +557,16 @@ private fun rememberPopupMeasurePolicy(
     layoutDirection,
     parentBoundsInWindow
 ) {
-    RootMeasurePolicy(
+    ComposeSceneLayerMeasurePolicy(
         platformInsets = platformInsets,
         usePlatformDefaultWidth = properties.usePlatformDefaultWidth
     ) { contentSize ->
         val parentRectInWindow = parentBoundsInWindow.value
+        if (parentRectInWindow == null) {
+            // Keep an unanchored layer out of the visible window until its content is measured.
+            layer.boundsInWindow = IntRect.Zero
+            return@ComposeSceneLayerMeasurePolicy IntOffset.Zero
+        }
         val positionWithInsets =
             positionWithInsets(platformInsets, containerSize) { sizeWithoutInsets ->
                 // Position provider works in coordinates without insets.

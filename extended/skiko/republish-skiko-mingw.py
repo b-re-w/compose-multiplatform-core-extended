@@ -51,7 +51,13 @@ SYSTEM_LIBRARIES = [
     "advapi32.lib", "gdi32.lib", "dwmapi.lib", "ole32.lib", "propsys.lib", "shcore.lib",
     "shlwapi.lib", "user32.lib", "uuid.lib", "opengl32.lib", "d3d12.lib", "dxgi.lib",
     "d3dcompiler.lib", "dwrite.lib", "windowscodecs.lib", "usp10.lib",
+    # timeGetTime, for the partition allocator Skia m156 links in (allocator_base time_win).
+    "winmm.lib",
 ]
+
+# As skiko's own Windows link (skiko/build.gradle.kts, m151 on): allocator_shim overrides the
+# global malloc (_aligned_malloc and _aligned_free clash with the UCRT's) and Skia never calls it.
+OMITTED_SKIA_LIBRARIES = {"allocator_shim.lib"}
 
 
 def republish(repository, upstream, version):
@@ -110,7 +116,7 @@ def package_cpp(target, version, cpp):
         zip.write(bridges, "lib/skiko-bridges.lib")
         # Libraries only: nothing goes beside the executable, icudtl.dat least of all.
         for name in sorted(os.listdir(skia)):
-            if name.endswith(".lib"):
+            if name.endswith(".lib") and name not in OMITTED_SKIA_LIBRARIES:
                 zip.write(os.path.join(skia, name), f"lib/{name}")
                 libraries += 1
         zip.writestr("msvc-link.properties",

@@ -24,39 +24,50 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.TextInputContainer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.findNodeWithTag
 import androidx.compose.ui.test.runUIKitInstrumentedTest
+import androidx.compose.ui.test.utils.findFirstDescendant
+import androidx.compose.ui.test.utils.isLoupeView
 import androidx.compose.ui.test.utils.up
 import androidx.compose.ui.text.input.PlatformImeOptions
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.uikit.LocalTextInputContainer
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.time.Duration.Companion.seconds
-import kotlinx.cinterop.BetaInteropApi
-import platform.Foundation.NSStringFromClass
-import platform.UIKit.UIApplication
-import platform.UIKit.UIView
-import platform.UIKit.UIWindow
-import platform.UIKit.UIWindowScene
 
+@OptIn(InternalComposeUiApi::class)
 class TextFieldMagnifierTest {
 
-    private val params = listOf<TextFieldComposableFactory>(
-        { fr -> BFT(fr) },
-        { fr -> BFT2(fr) }
+    private val params = listOf(
+        TextFieldMagnifierParam(useNativeTextInput = false) { fr -> BTF(fr, false) },
+        TextFieldMagnifierParam(useNativeTextInput = false) { fr -> BFT2(fr, false) },
+        TextFieldMagnifierParam(useNativeTextInput = true) { fr -> BTF(fr, true) },
+        TextFieldMagnifierParam(useNativeTextInput = true) { fr -> BFT2(fr, true) },
     )
+
+    private val nonNativeParams = params.filterNot { it.useNativeTextInput }
 
     @Test
     fun testMagnifierShownOnTouchAndHold() = runUIKitInstrumentedTest(
         params = params
     ) { factory ->
         val focusRequester = FocusRequester()
+        var nativeTextInputContext: TextInputContainer? = null
 
         setContent {
+            val currentNativeTextInputContext = LocalTextInputContainer.current
+            SideEffect {
+                nativeTextInputContext = currentNativeTextInputContext
+            }
             Column {
                 Box(Modifier.height(200.dp).fillMaxWidth())
                 factory(focusRequester)
@@ -66,6 +77,12 @@ class TextFieldMagnifierTest {
         focusRequester.requestFocus()
 
         waitForIdle()
+
+        assertEquals(
+            expected = factory.useNativeTextInput,
+            actual = nativeTextInputContext?.activeSessionUsesNativeTextInput(),
+            message = "Text input mode should be ${factory.textInputModeName}"
+        )
 
         findNodeWithTag("textField").touchDown()
 
@@ -79,8 +96,13 @@ class TextFieldMagnifierTest {
         params = params
     ) { factory ->
         val focusRequester = FocusRequester()
+        var nativeTextInputContext: TextInputContainer? = null
 
         setContent {
+            val currentNativeTextInputContext = LocalTextInputContainer.current
+            SideEffect {
+                nativeTextInputContext = currentNativeTextInputContext
+            }
             Column {
                 Box(Modifier.height(200.dp).fillMaxWidth())
                 factory(focusRequester)
@@ -90,6 +112,12 @@ class TextFieldMagnifierTest {
         focusRequester.requestFocus()
 
         waitForIdle()
+
+        assertEquals(
+            expected = factory.useNativeTextInput,
+            actual = nativeTextInputContext?.activeSessionUsesNativeTextInput(),
+            message = "Text input mode should be ${factory.textInputModeName}"
+        )
 
         val touch = findNodeWithTag("textField").touchDown()
 
@@ -106,7 +134,7 @@ class TextFieldMagnifierTest {
 
     @Test
     fun testMagnifierHidesOnDragOutsideTextField() = runUIKitInstrumentedTest(
-        params = params
+        params = nonNativeParams // magnifier is not visible but its object still remains after dragging outside text field with NITI
     ) { factory ->
         val focusRequester = FocusRequester()
 
@@ -135,11 +163,12 @@ class TextFieldMagnifierTest {
     }
 
     private val textValue = "TEXT"
-    private val keyboardOptions = KeyboardOptions(
+    private fun keyboardOptions(useNativeTextInput: Boolean) = KeyboardOptions(
         platformImeOptions = PlatformImeOptions {
-            usingNativeTextInput(false)
+            usingNativeTextInput(useNativeTextInput)
         }
     )
+
     private fun modifier(focusRequester: FocusRequester): Modifier = Modifier
         .testTag("textField")
         .height(40.dp)
@@ -147,61 +176,38 @@ class TextFieldMagnifierTest {
         .focusRequester(focusRequester)
 
     @Composable
-    private fun BFT(
-        focusRequester: FocusRequester
+    private fun BTF(
+        focusRequester: FocusRequester,
+        useNativeTextInput: Boolean
     ) = BasicTextField(
         textValue,
         onValueChange = {},
-        keyboardOptions = keyboardOptions,
+        keyboardOptions = keyboardOptions(useNativeTextInput),
         modifier = modifier(focusRequester)
     )
 
     @Composable
     private fun BFT2(
-        focusRequester: FocusRequester
+        focusRequester: FocusRequester,
+        useNativeTextInput: Boolean
     ) {
         val state = remember { TextFieldState(textValue) }
-        BasicTextField(state, keyboardOptions = keyboardOptions, modifier = modifier(focusRequester))
+        BasicTextField(
+            state,
+            keyboardOptions = keyboardOptions(useNativeTextInput),
+            modifier = modifier(focusRequester)
+        )
     }
 }
 
-@OptIn(BetaInteropApi::class)
-private fun objcClassName(view: UIView): String? = view.`class`()?.let { NSStringFromClass(it) }
+private class TextFieldMagnifierParam(
+    val useNativeTextInput: Boolean,
+    private val content: @Composable (FocusRequester) -> Unit
+) {
+    val textInputModeName = if (useNativeTextInput) "NITI" else "non-NITI"
 
-private fun findFirstDescendant(root: UIView, predicate: (UIView) -> Boolean): UIView? {
-    if (predicate(root)) return root
-    root.subviews.forEach { view ->
-        view as UIView
-        val hit = findFirstDescendant(view, predicate)
-        if (hit != null) return hit
+    @Composable
+    operator fun invoke(focusRequester: FocusRequester) {
+        content(focusRequester)
     }
-    return null
-}
-
-fun findFirstDescendant(predicate: (UIView) -> Boolean): UIView? {
-    val app = UIApplication.sharedApplication
-    val scenes = app.connectedScenes
-
-    scenes.forEach { scene ->
-        val scene = scene as? UIWindowScene ?: return@forEach
-        scene.windows.forEach { window ->
-            window as UIWindow
-            val hit = findFirstDescendant(window) { it.isLoupeView }
-            if (hit != null) return hit
-        }
-    }
-    return null
-}
-
-private typealias TextFieldComposableFactory = @Composable (FocusRequester) -> Unit
-
-private val loupeClassNames = listOf(
-    "_UITextMagnifiedLoupeView",
-    "_UITextLoupeView",
-    "LoupeView"
-)
-
-private val UIView.isLoupeView: Boolean get() {
-    val name = objcClassName(this) ?: return false
-    return loupeClassNames.any { name.contains(it) }
 }

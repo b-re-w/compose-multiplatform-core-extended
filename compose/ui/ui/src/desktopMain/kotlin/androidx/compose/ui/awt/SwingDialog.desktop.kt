@@ -41,7 +41,6 @@ import androidx.compose.ui.window.DialogModalityType
 import androidx.compose.ui.window.DialogState
 import androidx.compose.ui.window.DialogWindow
 import androidx.compose.ui.window.DialogWindowScope
-import androidx.compose.ui.window.LocalWindow
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.UndecoratedWindowDecoration
 import androidx.compose.ui.window.WindowDecoration
@@ -137,18 +136,7 @@ fun SwingDialog(
             it.exceptionHandler = windowExceptionHandlerFactory.exceptionHandler(it)
             it.componentOrientation = layoutDirection.componentOrientation
 
-            val wasDisplayable = it.isDisplayable
-
             update(it)
-
-            // If displaying for the first time, make sure we draw the first frame before making
-            // the dialog visible to avoid showing the dialog background.
-            // It's the responsibility of setSizeSafely to
-            // - Make the dialog displayable
-            // - Size the dialog and the ComposeLayer correctly, so that we can draw it here
-            if (!wasDisplayable && it.isDisplayable) {
-                it.renderImmediately()
-            }
         },
     )
 }
@@ -201,7 +189,7 @@ fun SwingDialog(
     init: (ComposeDialog) -> Unit,
     content: @Composable DialogWindowScope.() -> Unit
 ) {
-    val owner = LocalWindow.current
+    val owner = LocalAwtWindow.current
 
     val currentState by rememberUpdatedState(state)
     val currentTitle by rememberUpdatedState(title)
