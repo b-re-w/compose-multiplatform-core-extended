@@ -5,6 +5,7 @@ package org.thisisthepy.compose.window.graalvm.windows
 import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewRegion
 import org.thisisthepy.compose.window.NativeViewSlotsBackend
+import org.thisisthepy.compose.window.monotonicNanos
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -43,7 +44,7 @@ class Win32NativeViewsTest {
     fun closing_the_window_detaches_every_slot_in_order_before_it_is_destroyed() {
         val log = ArrayList<String>()
         val window = Win32GraalWindow(
-            0x10, 0, 0, 0, 0,
+            0x10, 0, 0, 0, 0, ::monotonicNanos,
             viewsBackend = RecordingBackend(log),
             destroyWindow = { log += "destroy $it" },
         )
