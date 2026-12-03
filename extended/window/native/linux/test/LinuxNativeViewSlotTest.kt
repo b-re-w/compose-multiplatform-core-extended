@@ -459,6 +459,44 @@ class LinuxNativeViewSlotTest {
     }
 
     @Test
+    fun a_focus_the_server_refuses_with_bad_match_leaves_the_slot_working() = withWindow { f ->
+        val child = f.child()
+        try {
+            assertTrue(f.views.attach(1, child.toLong()))
+            f.views.setFrame(1, 10, 20, 200, 120)
+            f.views.setVisible(1, true)
+            f.makeKey()
+            assertTrue(pumpUntil(f.window) { f.mapState(child) == IsViewable }, "the slot shows")
+
+            // The caller hides its own view, which the slot does not know: the slot is still
+            // shown, so focus asks, and XSetInputFocus on a window that is not viewable is
+            // BadMatch. That is transient, not a slot that is gone.
+            XUnmapWindow(f.display, child)
+            XFlush(f.display)
+            assertTrue(pumpUntil(f.window) { f.mapState(child) == IsUnmapped }, "the caller hid its view")
+            f.heard.events.clear()
+            f.views.focus(1)
+            pumpFor(f.window, 200)
+            assertEquals(emptyList<Pair<Int, Int>>(), f.heard.viewFocus(), "the refused focus is not reported")
+            assertTrue(f.window.isKey, "the window keeps the focus")
+
+            // Shown again by its caller, the slot takes the focus: BadMatch did not mark it gone.
+            XMapWindow(f.display, child)
+            XFlush(f.display)
+            assertTrue(pumpUntil(f.window) { f.mapState(child) == IsViewable }, "the caller showed its view")
+            f.views.focus(1)
+            assertTrue(
+                pumpUntil(f.window) { f.heard.viewFocus() == listOf(WindowEvent.NATIVE_VIEW_FOCUS_IN to 1) },
+                "the slot takes the focus after a BadMatch: ${f.heard.viewFocus()}",
+            )
+            f.views.detach(1)
+        } finally {
+            XDestroyWindow(f.display, child)
+            XFlush(f.display)
+        }
+    }
+
+    @Test
     fun the_pointer_crossing_into_a_slot_exits_the_scene_and_a_hole_enters_it() = withWindow { f ->
         val child = f.child()
         try {
