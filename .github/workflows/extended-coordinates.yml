@@ -69,7 +69,7 @@ jobs:
       - name: The web test compiles retry a call the network failed
         run: extended/compose/tests/web-compile-retry.test.sh
 
-      - name: publish-local-all.sh --dev rewrites every version outside Gradle, and puts it back
+      - name: A --dev publish rewrites every version outside Gradle, and puts it back (dev-version.sh)
         run: extended/tests/dev-version.test.sh
 
       - name: republish-skiko-mingw.py
