@@ -1,10 +1,15 @@
+@file:OptIn(InternalComposeUiApi::class)
+
 package org.thisisthepy.compose.liquidglass
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -24,6 +29,11 @@ import kotlin.test.assertTrue
  * the step from that arithmetic to an outline, and one real backend settles it.
  */
 class ConcentricOutlineTest {
+
+    // Since v1.13.0-rc01 a path reaches Skia through a registry that a Compose window fills;
+    // a test that builds one without a window fills it itself, as upstream's tests do.
+    @BeforeTest
+    fun registerSkia() = registerSkikoComposeImplementation()
 
     private val density = Density(density = 1f, fontScale = 1f)
 

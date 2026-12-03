@@ -34,7 +34,7 @@
 set -euo pipefail
 
 UPSTREAM="https://github.com/JetBrains/skiko.git"
-REVISION="9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0"
+REVISION="16bca5bed16bb926b6ae62c0a3fd937a7a159690"
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # skiko's own Gradle build asks Maven Central itself; in CI, COMPOSE_MAVEN_MIRROR puts the
 # mirror in Central's place first (maven-mirror.init.gradle).

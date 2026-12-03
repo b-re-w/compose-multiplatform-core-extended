@@ -154,6 +154,7 @@ fun DropdownMenu(
  * @param properties [PopupProperties] for further customization of this popup's behavior
  * @param content the content of this dropdown menu, typically a [DropdownMenuItem]
  */
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 actual fun DropdownMenu(
     expanded: Boolean,
@@ -173,15 +174,15 @@ actual fun DropdownMenu(
     expandedState.targetState = expanded
 
     if (expandedState.currentState || expandedState.targetState) {
-        val transformOriginState = remember { mutableStateOf(TransformOrigin.Center) }
         val density = LocalDensity.current
         val popupPositionProvider =
             remember(offset, density) {
-                DropdownMenuPositionProvider(offset, density, horizontalMargin = 0) {
-                        parentBounds,
-                        menuBounds ->
-                    transformOriginState.value = calculateTransformOrigin(parentBounds, menuBounds)
-                }
+                DropdownMenuPositionProvider(
+                    contentOffset = offset,
+                    density = density,
+                    dropdownMenuAnchorPosition = MenuAnchorPosition.Below,
+                    horizontalMargin = 0
+                )
             }
 
         var focusManager: FocusManager? by mutableStateOf(null)
@@ -199,7 +200,7 @@ actual fun DropdownMenu(
 
             DropdownMenuContent(
                 expandedState = expandedState,
-                transformOriginState = transformOriginState,
+                transformOrigin = { popupPositionProvider.transformOrigin },
                 scrollState = scrollState,
                 shape = shape,
                 containerColor = containerColor,
@@ -207,81 +208,6 @@ actual fun DropdownMenu(
                 shadowElevation = shadowElevation,
                 border = border,
                 modifier = modifier,
-                content = content,
-            )
-        }
-    }
-}
-
-@ExperimentalMaterial3ExpressiveApi
-@Composable
-actual fun DropdownMenuPopup(
-    expanded: Boolean,
-    onDismissRequest: () -> Unit,
-    modifier: Modifier,
-    offset: DpOffset,
-    properties: PopupProperties,
-    content: @Composable ColumnScope.() -> Unit,
-) {
-    val expandedState = remember { MutableTransitionState(false) }
-    expandedState.targetState = expanded
-
-    if (expandedState.currentState || expandedState.targetState) {
-        val transformOriginState = remember { mutableStateOf(TransformOrigin.Center) }
-        val density = LocalDensity.current
-        val popupPositionProvider =
-            remember(offset, density) {
-                DropdownMenuPositionProvider(offset, density) { parentBounds, menuBounds ->
-                    transformOriginState.value = calculateTransformOrigin(parentBounds, menuBounds)
-                }
-            }
-
-        // Menu open/close animation.
-        @Suppress("DEPRECATION") val transition = updateTransition(expandedState, "DropDownMenu")
-        // TODO Load the motionScheme tokens from the component tokens file
-        val scaleAnimationSpec = MotionSchemeKeyTokens.FastSpatial.value<Float>()
-        val alphaAnimationSpec = MotionSchemeKeyTokens.FastEffects.value<Float>()
-        val scale by
-        transition.animateFloat(transitionSpec = { scaleAnimationSpec }) { expanded ->
-            if (expanded) ExpandedScaleTarget else ClosedScaleTarget
-        }
-
-        val alpha by
-        transition.animateFloat(transitionSpec = { alphaAnimationSpec }) { expanded ->
-            if (expanded) ExpandedAlphaTarget else ClosedAlphaTarget
-        }
-
-        val isInspecting = LocalInspectionMode.current
-        var focusManager: FocusManager? by mutableStateOf(null)
-        var inputModeManager: InputModeManager? by mutableStateOf(null)
-        Popup(
-            onDismissRequest = onDismissRequest,
-            popupPositionProvider = popupPositionProvider,
-            properties = properties,
-            onKeyEvent = {
-                handleDropdownOnKeyEvent(it, focusManager, inputModeManager)
-            },
-        ) {
-            focusManager = LocalFocusManager.current
-            inputModeManager = LocalInputModeManager.current
-
-            Column(
-                modifier =
-                    modifier.width(IntrinsicSize.Max).graphicsLayer {
-                        scaleX =
-                            if (!isInspecting) scale
-                            else if (expandedState.targetState) ExpandedScaleTarget
-                            else ClosedScaleTarget
-                        scaleY =
-                            if (!isInspecting) scale
-                            else if (expandedState.targetState) ExpandedScaleTarget
-                            else ClosedScaleTarget
-                        this.alpha =
-                            if (!isInspecting) alpha
-                            else if (expandedState.targetState) ExpandedAlphaTarget
-                            else ClosedAlphaTarget
-                        transformOrigin = transformOriginState.value
-                    },
                 content = content,
             )
         }

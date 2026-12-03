@@ -17,7 +17,6 @@
 package org.jetbrains.androidx.build
 
 import java.io.File
-import java.util.Properties
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -63,29 +62,31 @@ class JetBrainsPublicationTest {
     @Test
     fun androidxLibrariesGoUnderTheForkAndroidxPrefix() {
         assertEquals(
-            "org.thisisthepy.compose.androidx.lifecycle",
-            JetBrainsPublication.mavenGroupFor(":lifecycle:lifecycle-runtime-compose"),
+            "org.thisisthepy.compose.androidx.navigation",
+            JetBrainsPublication.mavenGroupFor(":navigation:navigation-compose"),
         )
         assertEquals(
-            "org.thisisthepy.compose.androidx.navigationevent",
-            JetBrainsPublication.mavenGroupFor(":navigationevent:navigationevent-compose"),
-        )
-        assertEquals(
-            "org.thisisthepy.compose.androidx.window",
-            JetBrainsPublication.mavenGroupFor(":window:window-core"),
+            "org.thisisthepy.compose.androidx.navigation3",
+            JetBrainsPublication.mavenGroupFor(":navigation3:navigation3-ui"),
         )
     }
 
+    /**
+     * What upstream stopped publishing (#3151, #3357) is not published here either: Google's
+     * androidx artifacts of these cover every target this fork ships.
+     */
     @Test
-    fun annotationAndCollectionKeepTheirInternalGroups() {
-        assertEquals(
-            "org.thisisthepy.compose.annotation-internal",
-            JetBrainsPublication.mavenGroupFor(":annotation:annotation"),
-        )
-        assertEquals(
-            "org.thisisthepy.compose.collection-internal",
-            JetBrainsPublication.mavenGroupFor(":collection:collection"),
-        )
+    fun theLibrariesUpstreamStoppedPublishingAreNotPublished() {
+        for (path in listOf(
+            ":annotation:annotation",
+            ":collection:collection",
+            ":lifecycle:lifecycle-runtime-compose",
+            ":navigationevent:navigationevent-compose",
+            ":savedstate:savedstate",
+            ":window:window-core",
+        )) {
+            assertFalse("$path is published", JetBrainsPublication.shouldPublish(path))
+        }
     }
 
     @Test
@@ -108,17 +109,10 @@ class JetBrainsPublicationTest {
             JetBrainsPublication.projectPathForCoordinates("org.jetbrains.compose.ui", "ui"),
         )
         assertEquals(
-            ":lifecycle:lifecycle-common",
+            ":navigation:navigation-common",
             JetBrainsPublication.projectPathForCoordinates(
-                "org.jetbrains.androidx.lifecycle",
-                "lifecycle-common",
-            ),
-        )
-        assertEquals(
-            ":collection:collection",
-            JetBrainsPublication.projectPathForCoordinates(
-                "org.jetbrains.compose.collection-internal",
-                "collection",
+                "org.jetbrains.androidx.navigation",
+                "navigation-common",
             ),
         )
     }
@@ -130,16 +124,8 @@ class JetBrainsPublicationTest {
             JetBrainsPublication.jetBrainsUpstreamGroupFor(":compose:ui:ui"),
         )
         assertEquals(
-            "org.jetbrains.androidx.navigationevent",
-            JetBrainsPublication.jetBrainsUpstreamGroupFor(":navigationevent:navigationevent-compose"),
-        )
-        assertEquals(
-            "org.jetbrains.compose.annotation-internal",
-            JetBrainsPublication.jetBrainsUpstreamGroupFor(":annotation:annotation"),
-        )
-        assertEquals(
-            "org.jetbrains.compose.collection-internal",
-            JetBrainsPublication.jetBrainsUpstreamGroupFor(":collection:collection"),
+            "org.jetbrains.androidx.navigation3",
+            JetBrainsPublication.jetBrainsUpstreamGroupFor(":navigation3:navigation3-ui"),
         )
         for (path in JetBrainsPublication.projectPathToComponent.keys) {
             val upstreamGroup = JetBrainsPublication.jetBrainsUpstreamGroupFor(path)
@@ -159,40 +145,30 @@ class JetBrainsPublicationTest {
     }
 
     /**
-     * The Android variant of every published module points at the androidx artifact, and which
-     * one is worked out by rewriting the group with `artifactRedirection.groupIdReplacement`.
-     * A replacement that names a group this build no longer publishes under leaves the group as
-     * it is, and the Android variant then points at an artifact nobody publishes.
+     * The Android variant of every published module points at the androidx artifact: the group
+     * its build-fork.gradle names in `redirect(...)`. One that names another group points the
+     * Android variant at an artifact of another library.
      */
     @Test
-    fun groupIdReplacementTurnsEveryForkGroupBackIntoItsAndroidxGroup() {
+    fun everyPublishedModuleRedirectsToItsAndroidxGroup() {
         val root = repositoryRoot()
-        val samples = mapOf(
-            "compose" to ":compose:ui:ui",
-            "lifecycle" to ":lifecycle:lifecycle-runtime-compose",
-            "navigation" to ":navigation:navigation-compose",
-            "navigation3" to ":navigation3:navigation3-ui",
-            "navigationevent" to ":navigationevent:navigationevent-compose",
-            "savedstate" to ":savedstate:savedstate",
-            "window" to ":window:window-core",
-        )
-        for ((directory, path) in samples) {
-            val properties = Properties().apply {
-                File(root, "$directory/gradle.properties").inputStream().use { load(it) }
-            }
-            val replacement = properties.getProperty("artifactRedirection.groupIdReplacement")
-            val group = JetBrainsPublication.mavenGroupFor(path)
-            val redirected =
-                group.replace(replacement.substringBefore("->"), replacement.substringAfter("->"))
+        val redirect = Regex("""redirect\("([^"]+)"\)""")
+        for (path in JetBrainsPublication.projectPathToComponent.keys) {
+            val buildFile = File(root, path.removePrefix(":").replace(":", "/") + "/build-fork.gradle")
+            if (!buildFile.isFile) continue
+            val named = redirect.find(buildFile.readText())?.groupValues?.get(1) ?: continue
             val expected = "androidx." + path.removePrefix(":").substringBeforeLast(":").replace(":", ".")
-            assertEquals("$directory/gradle.properties redirects $group wrongly", expected, redirected)
+            assertTrue(
+                "${buildFile.relativeTo(root)} redirects to $named, not under $expected",
+                expected == named || expected.startsWith("$named."),
+            )
         }
     }
 
     private fun repositoryRoot(): File {
         var directory: File? = File("").absoluteFile
         while (directory != null) {
-            if (File(directory, "settings.gradle").isFile && File(directory, "compose/gradle.properties").isFile) {
+            if (File(directory, "settings-fork.gradle").isFile && File(directory, "buildSrc-fork").isDirectory) {
                 return directory
             }
             directory = directory.parentFile

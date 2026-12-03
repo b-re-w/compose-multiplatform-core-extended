@@ -10,15 +10,14 @@
 #   --list     prints the Gradle tasks it would run, one per line, and runs nothing; a task
 #              starting with `?` is run only where the project has it
 #   --all-modules  also publishes the libraries and modules upstream lists beyond the ones an
-#              application draws with: lifecycle, savedstate, navigation, window-core, the
-#              adaptive family and so on. Off, a run publishes what it always has; on, it needs
+#              application draws with: navigation, the adaptive family and so on. Off, a run publishes what it always has; on, it needs
 #              every Apple target built too, because those libraries' shared metadata names them.
 #   --all-roots  configures every platform group that does not need something this host lacks
 #              (JavaScript and Wasm; Windows only with mingwX64), so each module's root lists the
 #              targets other hosts build. The run that publishes the roots takes this.
 #
 # Runs from anywhere; the Gradle build is the checkout this script is in. Every module is
-# published at the version gradle.properties gives its line (1.11.1-ext.6 for Compose), so a
+# published at the version gradle.properties gives its line (1.13.0-rc01-ext.1 for Compose), so a
 # consumer names exactly that and nothing JetBrains publishes can stand in for it.
 #
 # Why lists of modules rather than everything: each target gets the modules upstream publishes
@@ -26,11 +25,11 @@
 # coordinate in the consumer's build, which names a sibling at this fork's version.
 # extended/publish/check_targets.py holds the release to that catalogue. Linux and Windows get
 # the modules this fork has always built for them and the libraries upstream publishes for every
-# platform (lifecycle, savedstate, navigation-common and -runtime, window-core); the adaptive
-# family, Material 2's navigation and the navigation suite are Skiko modules, so desktop, macOS,
-# iOS and the web. The runtime, runtime-saveable and the internal annotation and collection
-# libraries are on every target although they carry no classes: they are compatibility stubs
-# that point at the androidx artifacts, and the modules above name them at this fork's version.
+# platform (navigation-common and -runtime); the adaptive family, Material 2's navigation and the
+# navigation suite are Skiko modules, so desktop, macOS, iOS and the web. From v1.13.0-rc01
+# upstream no longer builds annotation, collection, lifecycle, savedstate, navigationevent or
+# window-core (#3151, #3357): Google's androidx artifacts cover every target, Linux and MinGW too,
+# and the modules here name those.
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,8 +44,6 @@ die() {
 
 # The modules every target needs.
 common_modules=(
-    annotation:annotation
-    collection:collection
     compose:runtime:runtime
     compose:runtime:runtime-saveable
     compose:animation:animation
@@ -56,9 +53,11 @@ common_modules=(
     compose:material:material-icons-core
     compose:material:material-ripple
     compose:material3:material3
+    compose:material3:material3-ripple
     compose:ui:ui
     compose:ui:ui-backhandler
     compose:ui:ui-geometry
+    compose:ui:ui-skiko
     compose:ui:ui-graphics
     compose:ui:ui-text
     compose:ui:ui-tooling-preview
@@ -82,25 +81,15 @@ desktop_systems=(linux-x64 linux-arm64 macos-x64 macos-arm64 windows-x64 windows
 # no such target is skipped, and extended/publish/check_targets.py fails the bundle when a
 # target upstream has is missing from it.
 #
-# The four libraries every platform has, tvOS and watchOS included.
+# The libraries every platform has, tvOS and watchOS included.
 base_all_modules=(
-    annotation:annotation
-    collection:collection
     compose:runtime:runtime
     compose:runtime:runtime-saveable
 )
 # Every platform upstream lists, ComposePlatforms.ALL: no Skiko, so Linux and Windows have them.
 all_platform_modules=(
-    lifecycle:lifecycle-common
-    lifecycle:lifecycle-runtime
-    lifecycle:lifecycle-viewmodel
-    lifecycle:lifecycle-viewmodel-savedstate
-    lifecycle:lifecycle-runtime-compose
-    savedstate:savedstate
-    savedstate:savedstate-compose
     navigation:navigation-common
     navigation:navigation-runtime
-    window:window-core
 )
 # The Skiko platforms (ComposePlatforms.SKIKO_SUPPORT): desktop, macOS, iOS and the web.
 skiko_modules=(
@@ -114,11 +103,8 @@ skiko_modules=(
     compose:material3:adaptive:adaptive-navigation
     compose:material3:adaptive:adaptive-navigation3
     compose:ui:ui-test
-    lifecycle:lifecycle-viewmodel-compose
-    lifecycle:lifecycle-viewmodel-navigation3
     navigation:navigation-compose
     navigation3:navigation3-ui
-    navigationevent:navigationevent-compose
 )
 # Desktop and Android only (ComposePlatforms.JVM_BASED).
 jvm_only_modules=(
@@ -159,15 +145,12 @@ add_task() {
 add_module() {
     # A third argument `?` makes the target's own publication optional too.
     local optional="${3:-}"
-    # annotation, collection and lifecycle-common declare a plain jvm() target where Compose
-    # declares desktop(), so their desktop publication is the Jvm one.
-    if [[ "$2" == Desktop && ( "$1" == annotation:annotation || "$1" == collection:collection || "$1" == lifecycle:lifecycle-common ) ]]; then
-        add_task "${optional}:$1:publishJvmPublicationToMavenLocal"
-    else
-        add_task "${optional}:$1:publish$2PublicationToMavenLocal"
-    fi
+    add_task "${optional}:$1:publish$2PublicationToMavenLocal"
     add_task "?:$1:publishKotlinMultiplatformPublicationToMavenLocal"
     add_task "?:$1:publishKotlinMultiplatformDecoratedPublicationToMavenLocal"
+    # From v1.13.0-rc01 a root's Android variant is this fork's own -android coordinate, an
+    # empty AAR that redirects to androidx, so whatever publishes the root publishes it too.
+    add_task "?:$1:publishAndroidPublicationToMavenLocal"
 }
 windows=0
 js=0

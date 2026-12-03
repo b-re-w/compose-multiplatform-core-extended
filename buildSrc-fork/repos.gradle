@@ -1,0 +1,172 @@
+/*
+ * Copyright (C) 2017 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+def supportRootFolder = ext.supportRootFolder
+if (supportRootFolder == null) {
+    throw new RuntimeException("Canonical root project directory is not set. You must specify " +
+            "ext.supportRootFolder before including this script")
+}
+
+ext.repos = new Properties()
+ext.repos.checkoutRoot = supportRootFolder.absolutePath
+
+ // TODO remove, it doesn't exist and not used in fork
+ext.repos.prebuiltsRoot = new File(supportRootFolder, "prebuilts").absolutePath
+
+/**
+ * Adds maven repositories to the given repository handler.
+ */
+def addMavenRepositories(RepositoryHandler handler) {
+    def metalavaRepoOverride = System.getenv("METALAVA_REPO")
+    if (metalavaRepoOverride != null) {
+        for(extraRepo in metalavaRepoOverride.split(File.pathSeparator)) {
+            handler.maven {
+                url = extraRepo
+            }
+        }
+    }
+    /*
+    handler.maven {
+        url = "${repos.prebuiltsRoot}/androidx/internal"
+        metadataSources {
+            mavenPom()
+            artifact()
+        }
+        content {
+            includeGroupByRegex "android.*"
+            includeGroupByRegex "com.android.support.*"
+            excludeGroupByRegex "androidx.databinding.*"
+        }
+    }
+    handler.maven {
+        url = "${repos.prebuiltsRoot}/androidx/external"
+        metadataSources {
+            mavenPom()
+            artifact()
+        }
+        if (metalavaRepoOverride != null) {
+            // When using custom metalava repo, do not resolve metalava artifacts from this repo
+            content {
+                excludeGroup "com.android.tools.metalava"
+            }
+        }
+    }
+    */
+    if (true /* In JetBrains Fork */) {
+        // skiko from the local repository first, and nothing else from it. skiko publishes
+        // no mingwX64 target; the one built for this is published locally under the same
+        // version, with the root metadata extended to name it. Found later, after Maven
+        // Central, the root that does not name it would win and mingwX64 would not resolve.
+        handler.mavenLocal {
+            content {
+                includeGroup("org.jetbrains.skiko")
+            }
+        }
+        // A mirror of Maven Central to ask first, for a CI that Central answers with 429 Too
+        // Many Requests when runners share an address. COMPOSE_MAVEN_MIRROR is one URL, or
+        // several separated by spaces or commas (a URL has a colon, so not File.pathSeparator).
+        // It is read here, so the build's own buildscript blocks (buildSrc/shared.gradle) take
+        // it as well, which no init script reaches; METALAVA_REPO above is split on the path
+        // separator and so cannot take a URL. What the mirror does not have falls through to
+        // the repositories below.
+        // org.spdx's Gradle plugin, which Google's copy of Maven Central does not have: from the
+        // Gradle Plugin Portal, which hosts it, and from nowhere else, so a Central answering 429
+        // is never asked for it. Only this module: for anything it does not host, the Portal
+        // answers with a redirect to Central, which is no mirror (fork-train-23).
+        handler.exclusiveContent {
+            forRepository {
+                handler.maven {
+                    name = "GradlePluginPortalForSpdx"
+                    url = "https://plugins.gradle.org/m2"
+                }
+            }
+            filter {
+                includeModule("org.spdx", "spdx-gradle-plugin")
+            }
+        }
+        def mavenMirror = System.getenv("COMPOSE_MAVEN_MIRROR")
+        if (mavenMirror != null) {
+            for (mirrorUrl in mavenMirror.split("[\\s,]+")) {
+                if (mirrorUrl.isEmpty()) continue
+                handler.maven {
+                    url = mirrorUrl
+                    content(repos.notOnMavenCentral)
+                }
+            }
+        }
+        handler.maven {
+            url = "https://cache-redirector.jetbrains.com/dl.google.com/dl/android/maven2/"
+            content {
+                includeGroupByRegex("androidx.*")
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+            }
+        }
+        handler.google {
+            content {
+                includeGroupByRegex("androidx.*")
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+            }
+        }
+        handler.mavenCentral {
+            url = "https://cache-redirector.jetbrains.com/maven-central"
+            content(repos.notOnMavenCentral)
+        }
+        handler.maven {
+            url = "https://packages.jetbrains.team/maven/p/cmp/dev"
+        }
+        handler.maven {
+            url = "https://packages.jetbrains.team/maven/p/kt/dev"
+            content {
+                includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
+            }
+        }
+        // After JetBrains repositories: Gradle Plugin Portal redirects missing artifacts to Maven Central,
+        // and its errors (e.g. 429) fail the resolution instead of falling through to the next repository
+        handler.gradlePluginPortal()
+        handler.maven {
+            url = "https://central.sonatype.com/repository/maven-snapshots"
+        }
+        handler.mavenLocal()
+    }
+    // Ordering appears to be important: b/229733266
+    def androidPluginRepoOverride = System.getenv("GRADLE_PLUGIN_REPO")
+    if (androidPluginRepoOverride != null) {
+        for(extraRepo in androidPluginRepoOverride.split(File.pathSeparator)) {
+            handler.maven {
+                url = extraRepo
+            }
+        }
+    }
+}
+
+// What Maven Central does not have, kept from being asked there and from its mirror: AndroidX
+// and the Android tools are on Google's Maven only, and the Develocity plugins on the Gradle
+// plugin portal only. A 429 Too Many Requests from Central ends a resolution there, so the
+// repository that has the module is never asked (fork-train-18: androidx.annotation:annotation-js,
+// com.gradle:develocity-gradle-plugin, androidx.build.gradle.gcpbuildcache:gcpbuildcache; fork-train-23:
+// com.google.testing.platform:core-proto, Google's Maven only).
+ext.repos.notOnMavenCentral = { content ->
+    content.excludeGroupByRegex("androidx(\\..*)?")
+    content.excludeGroupByRegex("com\\.android(\\..*)?")
+    content.excludeGroup("com.google.testing.platform")
+    content.excludeGroup("org.nodejs")
+    content.excludeModule("com.gradle", "develocity-gradle-plugin")
+    content.excludeModule("com.gradle", "common-custom-user-data-gradle-plugin")
+}
+
+ext.repos.addMavenRepositories = this.&addMavenRepositories

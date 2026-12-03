@@ -32,7 +32,9 @@ import androidx.compose.ui.text.input.FinishComposingTextCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.OffsetMapping
+import androidx.compose.ui.text.input.SetComposingRegionCommand
 import androidx.compose.ui.text.input.SetComposingTextCommand
+import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextEditingScope
 import androidx.compose.ui.text.input.TextEditorState
 import androidx.compose.ui.text.input.TextFieldValue
@@ -65,7 +67,8 @@ internal actual fun createLegacyPlatformTextInputServiceAdapter():
                     makeRequest(
                         imeOptions = imeOptions,
                         onEditCommand = onEditCommand,
-                        onImeActionPerformed = onImeActionPerformed
+                        onImeActionPerformed = onImeActionPerformed,
+                        editorToken = node.legacyTextFieldState,
                     )
                 )
             }
@@ -105,7 +108,8 @@ internal actual fun createLegacyPlatformTextInputServiceAdapter():
         private fun makeRequest(
             imeOptions: ImeOptions,
             onEditCommand: (List<EditCommand>) -> Unit,
-            onImeActionPerformed: (ImeAction) -> Unit
+            onImeActionPerformed: (ImeAction) -> Unit,
+            editorToken: Any?,
         ): SkikoPlatformTextInputMethodRequest {
             val textEditorState = object : TextEditorState {
                 override val selection: TextRange get() = textFieldValue.selection
@@ -114,6 +118,7 @@ internal actual fun createLegacyPlatformTextInputServiceAdapter():
                 override fun get(index: Int): Char = textFieldValue.text[index]
                 override fun subSequence(startIndex: Int, endIndex: Int): CharSequence =
                     textFieldValue.text.subSequence(startIndex, endIndex)
+                override val text: String get() = textFieldValue.text
             }
 
             val editBlock: (block: TextEditingScope.() -> Unit) -> Unit = { block ->
@@ -135,7 +140,8 @@ internal actual fun createLegacyPlatformTextInputServiceAdapter():
                 textFieldRectInRoot = { textFieldRectInRoot },
                 textClippingRectInRoot = { textClippingRectInRoot },
                 unclippedTextOffsetInRoot = { unclippedTextOffsetInRoot },
-                editText = editBlock
+                editText = editBlock,
+                editorToken = editorToken,
             )
         }
     }
@@ -152,12 +158,24 @@ private fun TextEditingScope(commands: MutableList<EditCommand>) = object : Text
         )
     }
 
+    override fun setSelection(start: Int, end: Int) {
+        commands.add(
+            SetSelectionCommand(start, end)
+        )
+    }
+
     override fun commitText(
         text: CharSequence,
         newCursorPosition: Int
     ) {
         commands.add(
             CommitTextCommand(text.toString(), newCursorPosition)
+        )
+    }
+
+    override fun setComposingRegion(start: Int, end: Int) {
+        commands.add(
+            SetComposingRegionCommand(start, end)
         )
     }
 
