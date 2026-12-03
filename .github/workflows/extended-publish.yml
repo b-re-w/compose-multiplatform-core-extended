@@ -357,13 +357,23 @@ jobs:
   design-systems:
     name: Build the design systems
     needs: [ plan, build ]
-    runs-on: macos-latest
+    # Compiles and publishes to the local repository only: on the x86_64 image, which has the
+    # Xcode setup-xcode selects (26.3). Kotlin/Native builds every Apple target from there, and the
+    # arm64 runners are short (the ext.1 release waited eleven attempts for one here, 47101633613;
+    # extended/compose/tests/macos_runners_test.py).
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.ref }}
-          sparse-checkout: extended/design-systems
+          sparse-checkout: |
+            extended/design-systems
+            .github/actions/setup-xcode
+
+      # The image's default Xcode lacks the iOS 26 SDK the UIKit code uses.
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
 
       - uses: actions/setup-java@v4
         with:
