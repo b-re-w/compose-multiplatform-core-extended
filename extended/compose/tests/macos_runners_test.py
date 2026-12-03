@@ -42,6 +42,10 @@ COMPILE_ONLY = {
     # Publishes the design systems to the local repository the bundle reads; runs nothing. The
     # ext.1 release waited eleven attempts for an arm64 runner here (47101633613).
     ("extended-publish.yml", "design-systems", None),
+    # The release's macOS publications: Compose for the Apple targets and mingwX64 (skiko for it
+    # with Kotlin/Native's own clang), and the window modules, to the local repository. It ran
+    # only on the tenth attempt of 47101633613 for want of an arm64 runner.
+    ("extended-publish.yml", "build", None),
 }
 
 
