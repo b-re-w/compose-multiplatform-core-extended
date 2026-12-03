@@ -8,10 +8,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.LocalCursorBlinkEnabled
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.scene.hasInvalidations
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import org.jetbrains.skia.Surface
@@ -124,6 +128,9 @@ class ComposeWindowHost(
     private val heard = ArrayList<WindowEvent>()
     private val ime = ImeSession { event -> log.heard(event) }
     private var scene: ComposeScene? = null
+    // The scene's recomposer and frame clock (v1.13.0-rc01 moved them out of the scene), on the
+    // window's own work: a frame advances it before the scene lays out and draws.
+    private var recomposer: FrameRecomposer? = null
     // Where the pointer last was, which is where a scroll goes.
     private val pointer = ScenePointer()
     // The modifier keys held, for LocalWindowInfo (fork #337).
@@ -223,10 +230,15 @@ class ComposeWindowHost(
         // Before the scene: its constructor starts Compose's global snapshot observer on the
         // main dispatcher, which Compose asks for once.
         useAsComposeMainDispatcher(sceneMainWork)
+        // Since v1.13.0-rc01 graphics and text reach Skia through a registry that upstream's own
+        // containers fill; a window that makes its scene itself fills it too.
+        registerSkikoComposeImplementation()
+        val frameRecomposer = FrameRecomposer(work)
+        recomposer = frameRecomposer
         val created = CanvasLayersComposeScene(
+            frameRecomposer = frameRecomposer,
             density = Density(measured.scale, textScale),
             size = size,
-            coroutineContext = work,
             platformContext = ScenePlatformContext(
                 size = { size },
                 textInput = textInput,
@@ -377,7 +389,7 @@ class ComposeWindowHost(
             // between the two would be a frame for every letter typed.
             val changed = edit != Edit.NONE && run {
                 runPendingWork()
-                current.hasInvalidations()
+                current.needsFrame()
             }
             if (changed) unsettled = edit
         }
@@ -391,7 +403,7 @@ class ComposeWindowHost(
         if (closed) return
         // Drain in bounded passes so a coroutine resumed through FlushCoroutineDispatcher
         // drains both the outer launcher and its inner continuation in this turn rather
-        // than leaving hasImmediateTasks() true at current.hasInvalidations().
+        // than leaving hasImmediateTasks() true at current.needsFrame().
         repeat(4) {
             work.runPending()
             sceneMainWork.runPending()
@@ -404,7 +416,7 @@ class ComposeWindowHost(
         val measuredCaption = platform.caption()
         if (measuredCaption != caption) caption = measuredCaption
         val asked = requests.take()
-        val wanted = !painted || heard.isNotEmpty() || asked || current.hasInvalidations()
+        val wanted = !painted || heard.isNotEmpty() || asked || current.needsFrame()
         if (platform.drawsOnDisplayClock) {
             // The display's clock draws (docs/frame-clock.md): the turn only asks it, and any
             // number of asks before its next tick are one frame.
@@ -427,7 +439,7 @@ class ComposeWindowHost(
         afterFrame(drew)
         // A scene that is still animating asks for the next tick now: waiting for the
         // embedder's next turn would leave a tick that comes first with nothing to draw.
-        if (current.hasInvalidations()) platform.requestFrame()
+        if (current.needsFrame()) platform.requestFrame()
         return drew
     }
 
@@ -467,12 +479,25 @@ class ComposeWindowHost(
         }
     }
 
+    /** Layout or drawing the scene owes, or work its recomposer has not done. */
+    private fun ComposeScene.needsFrame(): Boolean =
+        hasInvalidations() || recomposer?.hasPendingWork() == true
+
+    /** One frame, as upstream's renderers draw one: the recomposer's, then layout, then drawing. */
+    private fun ComposeScene.frame(canvas: Canvas, nanos: Long) {
+        recomposer?.performFrame(nanos)
+        measureAndLayout()
+        draw(canvas)
+    }
+
     /** Releases the scene, the surface and the window. Safe to call twice. */
     fun close() {
         // The painter first. A resize arriving between the two would otherwise ask a scene
         // that has gone to draw into a surface that has gone with it.
         surface?.setResizePainter(null)
         scene?.close()
+        recomposer?.close()
+        recomposer = null
         surface?.close()
         platform.close()
         scene = null
@@ -496,7 +521,7 @@ class ComposeWindowHost(
         size = fitted
         density = scale
         try {
-            current.render(target.surface.canvas.asComposeCanvas(), clock.frameNanos())
+            current.frame(target.surface.canvas.asComposeCanvas(), clock.frameNanos())
             // Submitted, not only recorded: a buffer presented before the work behind it
             // runs is a buffer with nothing in it.
             target.surface.flushAndSubmit(true)
@@ -526,7 +551,7 @@ class ComposeWindowHost(
             current.density = Density(scale, textScale)
             density = scale
         }
-        current.render(canvas.asComposeCanvas(), clock.frameNanos())
+        current.frame(canvas.asComposeCanvas(), clock.frameNanos())
         work.runPending()
         sceneMainWork.runPending()
     }
