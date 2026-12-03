@@ -221,18 +221,21 @@ Only their order among themselves matters: each slot is above every slot attache
 - `NativeViewFocus`;
 - region → rectangles (`NativeViewRegion.visibleRects(): List<PixelRect>`, relative to `bounds`).
 
-Its backend is the same shape as `Win32NativeViewsBackend`: `parentHandle`, `attach`,
-`place(id, region)`, `setVisible`, `focus`, `focusScene`, `detach`. It adds two calls:
+Its backend, `NativeViewSlotsBackend`, is the same shape as `Win32NativeViewsBackend` was:
+`parentHandle`, `attach`, `place(id, region)`, `setVisible`, `focus`, `focusScene`, `detach`,
+and `restack(order)`, top first.
 
-- `focusNow(): FocusAnswer` (outside, scene, or slot *n*);
-- `restack(order)`.
+The backend is not asked where the focus is. The window reads it (`XGetInputFocus`, above) and
+passes the answer, a `FocusAnswer` (outside, scene, or slot *n*), to
+`NativeViewSlots.focusChanged(answer)`, which returns the events to report. The Win32 window,
+whose C reports native view focus itself, never calls it.
 
 `WindowsNativeViews` moves onto it for #363, and the X11 windows use it for #361 and #362.
 
 ## GraalVM Linux (#362)
 
 The same rules, with the X calls in `c/x11_window.c` as `dxc_native_view_parent`, `_attach`,
-`_place` (rectangles as words), `_set_visible`, `_focus`, `_focus_scene`, `_focus_now`,
+`_place` (rectangles as words), `_set_visible`, `_focus`, `_focus_scene`, `_focus_now` (read by the window and passed to `focusChanged`),
 `_restack` and `_detach`. They are bound with `@CFunction` in `X11Natives`. That file includes
 `X11/extensions/shape.h` and links `-lXext`.
 
@@ -258,7 +261,7 @@ The C pump must:
 - `NativeViewSlots` with a fake backend:
   - the same region twice places once;
   - `focus` on a hidden slot calls nothing;
-  - `focusNow` answers in sequence (slot 1, outside, top level, slot 1) give `IN 1`,
+  - `focusChanged` answers in sequence (slot 1, outside, top level, slot 1) give `IN 1`,
     `OUT 1`, nothing, then `IN 1` on key again, and the backend is asked to focus 1;
   - `covers` respects holes and hidden slots;
   - `detachAll` detaches in order.
