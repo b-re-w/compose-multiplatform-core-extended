@@ -391,3 +391,81 @@ when asked.
    `onPreFling`/`onPostFling`? If so, `awaitStop` could return it, from the same tracker.
 6. **Projection.** Should `mouseWheelScrollDelta` take an `Orientation` and project, instead of the
    caller copying the 1D rule?
+
+## Open questions: findings
+
+Checked at `16cf784a18a`. Paths under `compose/foundation/foundation/` unless stated.
+
+### (a) `@ExperimentalFoundationApi` or an internal marker
+
+Evidence:
+
+- Both markers are `@RequiresOptIn`: `ExperimentalFoundationApi` ("experimental and is likely to
+  change or be removed", `src/commonMain/.../ExperimentalFoundationApi.kt:19-25`) and
+  `InternalFoundationApi` ("This API is internal to library.", `InternalFoundationApi.kt:19`).
+- Both are in `NON_PUBLIC_MARKERS`
+  (`buildSrc-fork/private/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsAndroidXImplPlugin.kt:102-114`,
+  applied at `:94`). So the desktop and klib dumps change the same way under either one.
+- The fork already uses `@InternalFoundationApi` for its own platform hooks:
+  `src/webMain/.../gestures/JsScrollable.web.kt:186` and `src/desktopMain/.../text/TextFieldKeyInput.desktop.kt:34`.
+  Those are the only two uses in foundation.
+- Root `AGENTS.md:66`: "Unless a feature is intended for GA, avoid introduction of public API changes."
+  This API is for one embedder (compose-rust), not for GA.
+
+Recommendation: **`@InternalFoundationApi`**. It says what the API is (an embedder hook, not an
+app API on its way to stable), it has fork precedent for exactly this kind of hook, and it costs
+the same in the dumps. `@ExperimentalFoundationApi` would invite app use and imply a path to GA,
+which `AGENTS.md:66` asks us to avoid. Do not invent a fork-only marker: it is not in
+`NON_PUBLIC_MARKERS`, so every signature would land in the dumps.
+
+### (b) Where dispatch happens
+
+Evidence:
+
+- The scrollable dispatches its own wheel delta through its node's `NestedScrollDispatcher`
+  (`src/commonMain/.../gestures/Scrollable.kt:652` `dispatchPreScroll`, `:668` `dispatchPostScroll`,
+  `:704-710` fling). It does so only for deltas it takes; at an edge outside a run it leaves the
+  event unconsumed (spec, "What is wrong today").
+- Everything the spec adds is a *reading* of Compose's rule (delta, run stop). Neither piece needs
+  to dispatch.
+- The only dispatch-related coupling is open question 2: the run loop cancels an animation when a
+  frame is not consumed in full (`MouseWheelScrollingLogic.kt:275-277`).
+
+Recommendation: **dispatch stays in compose-rust**, through its own `NestedScrollDispatcher`, as
+the spec's opening says. Compose exposes only `mouseWheelScrollDelta` and `MouseWheelScrollRun`;
+it does not dispatch on the caller's behalf. For exact parity in smooth mode, let
+`MouseWheelScrollRun` take an optional `dispatch: (Offset) -> Offset` (returning consumed,
+default identity). That is the caller's own dispatch handed in, not Compose dispatching, and it
+closes open question 2 at no API-dump cost under an internal marker.
+
+Placement: put the new public file in **`src/skikoMain`**, not `commonMain`. `platformScrollConfig()`
+is an `internal expect` in `commonMain` (`Scrollable.kt:579`) and is visible from `skikoMain`.
+That keeps the new API off Android entirely (see (c)). The shared-loop refactor of
+`MouseWheelScrollingLogic.kt` stays in `commonMain`, is internal-only, and still needs approval
+under `AGENTS.md:65`.
+
+### (c) Whether Android files are touched
+
+Evidence:
+
+- `AGENTS.md:18`: the fork does not validate, build or test Android.
+- `api/android/foundation.api` is 0 bytes. `api/current.txt` is upstream's metalava file; it lists
+  experimental APIs with `@SuppressCompatibility` (for example `BasicTooltipDefaults`, `:61`), and
+  the fork does not run metalava.
+- `.github/workflows/extended-public-api.yml:43` checks `*.api` only; `current.txt` is not gated.
+- The Android config `AndroidConfig` (`src/androidMain/.../gestures/AndroidScrollable.android.kt:31-70`)
+  already implements `calculateMouseWheelScroll`; nothing there needs to change. `androidMain`
+  has no wheel logic of its own: it uses the common `MouseWheelScrollingLogic`.
+
+Recommendation: **touch no Android files.** With the API in `skikoMain`, there is nothing for
+`api/current.txt` or `api/android/foundation.api` to list, so they stay correct, not just
+untouched. The internal `commonMain` refactor compiles into Android too but changes no Android
+API and no behavior; the existing skiko tests cover it.
+
+### Summary for the leader
+
+1. Marker: `@InternalFoundationApi`.
+2. Dispatch: in compose-rust; `MouseWheelScrollRun` optionally takes the caller's `dispatch` for
+   consumption parity.
+3. Android: untouched; new API in `skikoMain`. Only the klib dump gets the `Api:` commit; the
+   desktop dump does not change. Approval still needed for the internal `commonMain` refactor.
