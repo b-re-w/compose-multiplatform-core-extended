@@ -17,7 +17,7 @@ dependencies:
   - ../../scene: compile-only
   # Skia's classes, which a compile-only module does not pass on. The application's own
   # skiko-awt is the one it runs with.
-  - org.jetbrains.skiko:skiko-awt:0.144.6: compile-only
+  - org.jetbrains.skiko:skiko-awt:0.156.1: compile-only
 
 test-dependencies:
   - $kotlin.test
@@ -33,7 +33,7 @@ settings:
     enabled: true
     group: org.thisisthepy.compose.window
     artifactId: graalvm-macos
-    version: 1.11.1-ext.6
+    version: 1.13.0-rc01-ext.1
 
 repositories:
   - id: mavenLocal
