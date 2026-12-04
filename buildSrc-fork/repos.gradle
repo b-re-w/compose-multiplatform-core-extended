@@ -97,6 +97,28 @@ def addMavenRepositories(RepositoryHandler handler) {
                 includeModule("org.spdx", "spdx-gradle-plugin")
             }
         }
+        // Node, which Kotlin's Wasm and JS tests download, from nodejs.org and from nowhere else.
+        // Kotlin adds its own repository for it at the end of the list, so every repository
+        // above was asked first, the Plugin Portal among them, which hands Central's 429 back and
+        // ends the lookup (train-24 47095818150, 47138339232: org.nodejs:node:26.12.1). The layout
+        // is the one Kotlin's own repository uses, so it names the same files.
+        handler.exclusiveContent {
+            forRepository {
+                handler.ivy {
+                    name = "NodeDistributions"
+                    url = "https://nodejs.org/dist"
+                    patternLayout {
+                        artifact("v[revision]/[artifact](-v[revision]-[classifier]).[ext]")
+                    }
+                    metadataSources {
+                        artifact()
+                    }
+                }
+            }
+            filter {
+                includeModule("org.nodejs", "node")
+            }
+        }
         def mavenMirror = System.getenv("COMPOSE_MAVEN_MIRROR")
         if (mavenMirror != null) {
             for (mirrorUrl in mavenMirror.split("[\\s,]+")) {

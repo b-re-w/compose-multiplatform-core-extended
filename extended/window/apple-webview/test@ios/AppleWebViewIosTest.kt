@@ -1,5 +1,6 @@
 package org.thisisthepy.compose.window.apple.webview
 
+import org.thisisthepy.compose.window.NavigationDecision
 import org.thisisthepy.compose.window.WebFocusDirection
 import org.thisisthepy.compose.window.WebResourceHandler
 import org.thisisthepy.compose.window.WebView
@@ -61,12 +62,28 @@ class AppleWebViewIosTest {
         override fun onFocusLeaving(direction: WebFocusDirection) {
             events += "leaving $direction"
         }
+
+        override fun onFailed(reason: String) {
+            events += "failed $reason"
+        }
+
+        override fun onProcessGone(reason: String) {
+            events += "gone $reason"
+        }
+
+        override fun onNavigationStarting(url: String, isMainFrame: Boolean, userInitiated: Boolean): NavigationDecision {
+            events += "starting $url"
+            return super.onNavigationStarting(url, isMainFrame, userInitiated)
+        }
     }
 
-    private fun pumpUntil(what: String, seconds: Double = 30.0, done: () -> Boolean) {
+    private fun pumpUntil(what: String, seconds: Double = 30.0, heard: Heard? = null, done: () -> Boolean) {
         val start = TimeSource.Monotonic.markNow()
         while (!done()) {
-            check(start.elapsedNow().inWholeMilliseconds < seconds * 1000) { "timed out waiting for $what" }
+            // What the view reported by then, such as a web content process that ended, says why.
+            check(start.elapsedNow().inWholeMilliseconds < seconds * 1000) {
+                "timed out waiting for $what" + (heard?.let { "; heard ${it.events}" } ?: "")
+            }
             NSRunLoop.currentRunLoop.runMode(NSDefaultRunLoopMode, beforeDate = NSDate.dateWithTimeIntervalSinceNow(0.02))
         }
     }
@@ -79,7 +96,7 @@ class AppleWebViewIosTest {
         pumpUntil("onReady") { heard.ready != null }
         // The first page of a run also starts the simulator's web content process, which on a
         // simulator just booted took longer than 30 s (a second run: under a second).
-        pumpUntil("the first page", seconds = 180.0) { heard.events.any { it.startsWith("loaded ") } }
+        pumpUntil("the first page", seconds = 180.0, heard = heard) { heard.events.any { it.startsWith("loaded ") } }
         return view to heard
     }
 
