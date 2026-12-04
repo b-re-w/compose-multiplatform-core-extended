@@ -24,6 +24,7 @@
 #include "win32_popup_menu.h"
 #include "win32_dpi.h"
 #include "win32_native_views.h"
+#include "win32_media_queue.h"
 #include "win32_window.h"
 #include "win32_probe_judge.h"
 #include "win32_uia.h"
@@ -74,6 +75,102 @@ static void ext_win_13_toasts_wake_the_registered_callback(void) {
     CHECK(ext_win_13_wakes == 1);
     CHECK(dxc_notify_next_event(key, sizeof key, &value) == 2);
     CHECK(dxc_notify_next_event(key, sizeof key, &value) == 0);
+}
+
+
+// compose-rust #1168: the media transport controls' presses. The handlers run on threads of
+// the system's and push; the UI thread drains. The queue is win32_media_queue.h, checked here
+// without the Windows Runtime.
+static void media_queue_is_empty_at_first(void) {
+    struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    int64_t value = 99;
+    CHECK(dxc_media_queue_pop(&queue, &value) == 0);
+    CHECK(value == 99);  // untouched when there is nothing
+}
+
+static void media_queue_keeps_order_and_values(void) {
+    struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    int64_t value = 0;
+    dxc_media_queue_push(&queue, DXC_MEDIA_PLAY, 0);
+    dxc_media_queue_push(&queue, DXC_MEDIA_SEEK, 83000);
+    dxc_media_queue_push(&queue, DXC_MEDIA_SKIP, -15000);
+    dxc_media_queue_push(&queue, DXC_MEDIA_PAUSE, 0);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_PLAY);
+    CHECK(value == 0);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_SEEK);
+    CHECK(value == 83000);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_SKIP);
+    CHECK(value == -15000);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_PAUSE);
+    CHECK(dxc_media_queue_pop(&queue, &value) == 0);
+    // The constants are the ones the renderer reads.
+    CHECK(DXC_MEDIA_PLAY == 1 && DXC_MEDIA_PAUSE == 2 && DXC_MEDIA_TOGGLE == 3);
+    CHECK(DXC_MEDIA_SEEK == 4 && DXC_MEDIA_SKIP == 5);
+}
+
+// A full queue forgets its oldest press rather than the newest: the latest seek is the one wanted.
+static void media_queue_drops_the_oldest_when_full(void) {
+    struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    int64_t value = 0;
+    for (int64_t i = 0; i < DXC_MEDIA_QUEUE_CAPACITY + 6; i++) dxc_media_queue_push(&queue, DXC_MEDIA_SEEK, i);
+    int count = 0;
+    int64_t first = -1, last = -1;
+    while (dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_SEEK) {
+        if (count == 0) first = value;
+        last = value;
+        count++;
+    }
+    CHECK(count == DXC_MEDIA_QUEUE_CAPACITY);
+    CHECK(first == 6);
+    CHECK(last == DXC_MEDIA_QUEUE_CAPACITY + 5);
+}
+
+#define MEDIA_QUEUE_PUSHES 20000
+static DWORD WINAPI media_queue_producer(LPVOID queue) {
+    for (int64_t i = 0; i < MEDIA_QUEUE_PUSHES; i++) {
+        dxc_media_queue_push((struct dxc_media_queue *)queue, DXC_MEDIA_SEEK, i);
+        if ((i & 63) == 0) Sleep(0);
+    }
+    return 0;
+}
+
+// Pushed from another thread while this one drains: what arrives is in the order pushed, and
+// the last press always arrives.
+static void media_queue_takes_presses_from_another_thread(void) {
+    static struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    HANDLE thread = CreateThread(NULL, 0, media_queue_producer, &queue, 0, NULL);
+    CHECK(thread != NULL);
+    if (thread == NULL) return;
+    int64_t previous = -1, value = 0;
+    int ordered = 1, done = 0;
+    while (!done) {
+        done = WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
+        int32_t kind;
+        while ((kind = dxc_media_queue_pop(&queue, &value)) != 0) {
+            if (kind != DXC_MEDIA_SEEK || value <= previous) ordered = 0;
+            previous = value;
+        }
+    }
+    CloseHandle(thread);
+    CHECK(ordered);
+    CHECK(previous == MEDIA_QUEUE_PUSHES - 1);
+}
+
+// Before start, and where there is no window to attach to, every call is a quiet no.
+static void media_controls_are_safe_without_a_window(void) {
+    int64_t value = 7;
+    dxc_media_controls_update("before start", 1, 1000, 60000, 1.0);
+    dxc_media_controls_update(NULL, 0, 0, 0, 0.0);
+    dxc_media_controls_clear();
+    CHECK(dxc_media_controls_next_event(&value) == 0);
+    dxc_media_controls_set_wake(NULL);
+    int32_t started = dxc_media_controls_start();
+    CHECK(started == 0 || started == 1);
+    dxc_media_controls_update("t\xC3\xADtulo \xF0\x9F\x8E\xB5", 1, 5000, 60000, 1.5);
+    dxc_media_controls_update("live", 0, 5000, 0, 1.0);
+    dxc_media_controls_clear();
+    CHECK(dxc_media_controls_start() == started);  // a second start answers the same
+    CHECK(dxc_media_controls_next_event(&value) == 0);
 }
 
 // The first window's outside against the work area of its monitor (#185).
@@ -2398,6 +2495,11 @@ int main(int argc, char **argv) {
     fr81_native_views_in_a_real_window(1);
     nfr8_uia_reader_requests_reach_the_scene();
     fr72_filter_lines_become_dialog_patterns();
+    media_queue_is_empty_at_first();
+    media_queue_keeps_order_and_values();
+    media_queue_drops_the_oldest_when_full();
+    media_queue_takes_presses_from_another_thread();
+    media_controls_are_safe_without_a_window();
     fr72_a_dialog_that_cannot_start_answers_nothing();
     fr72_an_open_dialog_does_not_hold_the_loop_and_answers_once();
     fr72_dialogs_answer_what_the_reader_chose();
@@ -2428,6 +2530,7 @@ int main(int argc, char **argv) {
         (void)dxc_native_frame_time_nanos();
         dxc_native_wake();
         dxc_notify_start();
+        dxc_media_controls_start();
         dxc_native_file_dialog_show(window.window, 1, DXC_FILE_DIALOG_OPEN_FILE, argv[0], argv[0], argv[0], argv[0], 0);
         dxc_native_file_dialog_cancel(1);
         dxc_native_file_dialog_next(NULL, NULL, NULL, NULL, NULL);

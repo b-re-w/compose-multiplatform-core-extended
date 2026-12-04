@@ -19,6 +19,14 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** The Windows window has the system media transport controls: the media keys and
+  the Now Playing flyout (`c/win32_media_controls.c`, `dxc_media_controls_*`), for both the
+  Kotlin/Native cinterop and the GraalVM image (`Win32MediaControls`, `@InternalWindowApi`).
+  The application starts them once its window is shown, gives them what plays, and drains
+  play, pause, seek and skip presses on its UI thread after the wake it registered with
+  `dxc_media_controls_set_wake`. Nothing changes for an application that does not call them.
+  (DarkPyonix/compose-rust#1168)
+
 - **Feature.** The Windows window says when it cannot be seen: `WindowEvent.WINDOW_HIDDEN` when it
   is minimised or its session is locked, and `WindowEvent.WINDOW_SHOWN` when it is restored or
   maximised and unlocked again, with the reasons (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`) in
