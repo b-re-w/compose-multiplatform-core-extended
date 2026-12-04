@@ -5,18 +5,6 @@
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
-### 기반과 좌표
-
-- **바뀐 것.** 포크가 JetBrains 의 `v1.13.0-rc01`(Jetpack Compose 1.12.0-beta01 소스, Kotlin 2.4.20,
-  skiko 0.156.1) 위에 있고, 모든 것이 `1.13.0-rc01-ext.1` 로 배포됩니다 (#349). 소비자는 한 버전을 옮기고
-  Kotlin 2.4.20 으로 빌드합니다.
-- **없앤 것.** Lifecycle, SavedState, NavigationEvent, WindowManager 와 내부용 annotation, collection
-  라이브러리는 더 이상 `org.thisisthepy.compose` 아래로 배포하지 않습니다. JetBrains 도 멈췄습니다 (#3357,
-  #3151). Google 의 `androidx.*` 아티팩트를 쓰면 됩니다. 이 포크가 내는 모든 타깃, Linux 와 MinGW 까지
-  덮습니다.
-- **추가.** 업스트림의 새 모듈 `ui-skiko` 와 `material3-ripple` 을 포크의 Linux, MinGW 타깃과 함께
-  배포합니다. `Font(identity, SkData)` 는 이제 `ui-skiko` 에 있습니다.
-
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
 - **기능.** Windows 창이 보이지 않게 된 때를 알립니다. 최소화되거나 세션이 잠기면
@@ -51,6 +39,26 @@
   libsoup 은 `dlopen` 으로 열고, 뷰가 있는 동안 창 루프가 `pollDescriptors()` 를 기다리고 `pump()` 를
   부릅니다. Windows 와 Linux 는 하나의 C 계약과 그 위의 Kotlin 계층, 공통 `NativeWebViewHost` 를
   함께 씁니다.
+- **수정.** 구멍이 전부를 덮는 Kotlin/Native X11 네이티브 뷰가 더 이상 통째로 보이지 않습니다.
+  GraalVM 창처럼 컨테이너의 그리기·입력 셰이프가 비어 있습니다(#379). 빈 셰이프는 이제 개수 0의
+  NULL이 아닌 버퍼로 `dxc_native_view_place`에 전달되며, 헤더는 이를 셰이프를 지우는 NULL과 구분해 적습니다.
+
+## 1.13.0-rc01-ext.1 (2026-12-03)
+
+### 기반과 좌표
+
+- **바뀐 것.** 포크가 JetBrains 의 `v1.13.0-rc01`(Jetpack Compose 1.12.0-beta01 소스, Kotlin 2.4.20,
+  skiko 0.156.1) 위에 있고, 모든 것이 `1.13.0-rc01-ext.1` 로 배포됩니다 (#349). 소비자는 한 버전을 옮기고
+  Kotlin 2.4.20 으로 빌드합니다.
+- **없앤 것.** Lifecycle, SavedState, NavigationEvent, WindowManager 와 내부용 annotation, collection
+  라이브러리는 더 이상 `org.thisisthepy.compose` 아래로 배포하지 않습니다. JetBrains 도 멈췄습니다 (#3357,
+  #3151). Google 의 `androidx.*` 아티팩트를 쓰면 됩니다. 이 포크가 내는 모든 타깃, Linux 와 MinGW 까지
+  덮습니다.
+- **추가.** 업스트림의 새 모듈 `ui-skiko` 와 `material3-ripple` 을 포크의 Linux, MinGW 타깃과 함께
+  배포합니다. `Font(identity, SkData)` 는 이제 `ui-skiko` 에 있습니다.
+
+### 창 모듈 (`org.thisisthepy.compose.window`)
+
 - **수정.** 수정 키만 눌렀다 떼도 장면에 키로 도착하고, `LocalWindowInfo.current.keyboardModifiers` 가
   포인터 이동이나 포커스된 필드 없이도 눌린 키를 따릅니다 (#337, compose-rust #1089). 두 macOS 창은
   `flagsChanged:` 를 그 키의 누름이나 뗌으로 바꾸고(공유 `AppKitModifierKeys`), X11 창은 수정 키의
@@ -63,9 +71,6 @@
 - **수정.** macOS Kotlin/Native의 전체 크기 콘텐츠 창은 전체 화면에서 도구 막대와 캡션을 숨겨 콘텐츠 위의
   불투명한 띠를 없앱니다. 전체 화면을 종료하거나 AppKit이 전체 화면에 진입하지 못하면 도구 막대가 보이던 상태와
   창 모드의 캡션을 복원합니다. (#323)
-- **수정.** 구멍이 전부를 덮는 Kotlin/Native X11 네이티브 뷰가 더 이상 통째로 보이지 않습니다.
-  GraalVM 창처럼 컨테이너의 그리기·입력 셰이프가 비어 있습니다(#379). 빈 셰이프는 이제 개수 0의
-  NULL이 아닌 버퍼로 `dxc_native_view_place`에 전달되며, 헤더는 이를 셰이프를 지우는 NULL과 구분해 적습니다.
 
 ### 디자인 시스템 (`org.thisisthepy.compose.designsystem`)
 

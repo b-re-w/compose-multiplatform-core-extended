@@ -5,18 +5,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
-### Base and coordinates
-
-- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
-  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
-  consumer moves its one version and builds with Kotlin 2.4.20.
-- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
-  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
-  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
-  fork ships, Linux and MinGW included.
-- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
-  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
-
 ### Window modules (`org.thisisthepy.compose.window`)
 
 - **Feature.** The Windows window has the system media transport controls: the media keys and
@@ -117,6 +105,23 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   with no caller outside this repository. Use the `NativeViews` interface that
   `Win32NativeWindow.nativeViews` and `Win32GraalWindow.nativeViews` return; `attached` and
   `detachAll` are the window's own business now, done on close (#363).
+
+## 1.13.0-rc01-ext.1 (2026-12-03)
+
+### Base and coordinates
+
+- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
+  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
+  consumer moves its one version and builds with Kotlin 2.4.20.
+- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
+  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
+  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
+  fork ships, Linux and MinGW included.
+- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
+  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+
+### Window modules (`org.thisisthepy.compose.window`)
+
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the
@@ -229,10 +234,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the content's rectangle on the screen with the control placed from its top
   (`axScreenRect`), whatever the parent view's flip. The GraalVM window converts through its
   own flipped view and was right. (DarkPyonix/compose-rust#937)
-
-## 1.11.1-ext.6 (2026-11-23)
-
-### Window modules (`org.thisisthepy.compose.window`)
 
 - **Change.** The Windows window's toasts no longer call `compose_rust_renderer_request_frame`,
   a renderer's symbol every application had to define (EXT-WIN-13). An application gives
