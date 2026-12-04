@@ -92,6 +92,11 @@ jobs:
             }
           done
 
+      - name: The resize probe finds only a full-height marker square
+        run: |
+          cc -O2 -Wall -Werror -o build/native/appkit_vprobe_marker_test macos-shared/c/test/appkit_vprobe_marker_test.c
+          build/native/appkit_vprobe_marker_test
+
       - name: The frame time follows the display link's schedule
         run: |
           cc -O2 -Wall -Werror -o build/native/appkit_frame_time_test graalvm/graalvm-macos/native/appkit_frame_time_test.c
