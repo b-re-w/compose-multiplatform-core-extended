@@ -19,6 +19,9 @@ import org.thisisthepy.compose.window.ElementRole
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.windows.c.dxc_element
 import org.thisisthepy.compose.window.windows.c.dxc_event
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_PAN_END
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_PAN_MOVE
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_PAN_START
 import org.thisisthepy.compose.window.windows.c.DXC_EVENT_WINDOW_HIDDEN
 import org.thisisthepy.compose.window.windows.c.DXC_EVENT_WINDOW_SHOWN
 import org.thisisthepy.compose.window.windows.c.DXC_HIDDEN_MINIMISED
@@ -177,6 +180,26 @@ class Win32RecordsTest {
         record.kind = WindowEvent.TEXT_SCALE_CHANGED
         record.x = 150f
         assertEquals(WindowEvent.TextScaleChanged(1.5f), Win32Records.readEvent(record))
+    }
+
+    /**
+     * #401: the header's pan kinds are common's. win32_shared_test.c asserts the header's against
+     * win32_pan.h, and win32_window.c its own copy against win32_pan.h, so the three agree.
+     */
+    @Test
+    fun the_pan_kinds_in_the_header_are_window_event_s() = memScoped {
+        assertEquals(WindowEvent.PAN_START, DXC_EVENT_PAN_START.toInt())
+        assertEquals(WindowEvent.PAN_MOVE, DXC_EVENT_PAN_MOVE.toInt())
+        assertEquals(WindowEvent.PAN_END, DXC_EVENT_PAN_END.toInt())
+        val record = alloc<dxc_event>()
+        record.kind = WindowEvent.PAN_MOVE
+        record.x = 0f
+        record.y = 40f
+        record.modifiers = 1
+        val event = Win32Records.readEvent(record)
+        assertEquals(WindowEvent.PAN_MOVE, event.kind)
+        assertEquals(40f, event.y)
+        assertEquals(ModifierKeys.SHIFT_BIT, event.modifiers, "a pan's modifiers reach the shared bits")
     }
 
     /** FR-96: minimise and session lock reach the application with what hides the window. */

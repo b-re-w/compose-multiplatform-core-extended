@@ -264,6 +264,63 @@ static void check_event_time(NSWindow *window, void *view_pointer) {
           "the double-click interval is the system's, got %lld", (long long)interval);
 }
 
+// #401: a scrollWheel: is written down raw and decided on the Kotlin side (AppKitScrollGesture),
+// so the record carries AppKit's own deltas, the phase in key_code, the momentum phase in
+// code_point, and DXC_SCROLL_PRECISE in buttons for a precise (pixel) event only. The events
+// are CoreGraphics' own; its phase numbers read back as NSEvent's (docs/trackpad-pan.md).
+static NSEvent *scroll_event(int32_t vertical, CGScrollEventUnit unit, int64_t phase, int64_t momentum) {
+    CGEventRef made = CGEventCreateScrollWheelEvent2(NULL, unit, 1, vertical, 0, 0);
+    if (phase != 0) CGEventSetIntegerValueField(made, kCGScrollWheelEventScrollPhase, phase);
+    if (momentum != 0) CGEventSetIntegerValueField(made, kCGScrollWheelEventMomentumPhase, momentum);
+    NSEvent *event = [NSEvent eventWithCGEvent:made];
+    CFRelease(made);
+    return event;
+}
+
+static void check_scroll_phases(NSWindow *window, void *view_pointer) {
+    (void)window;
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    struct { int32_t vertical; CGScrollEventUnit unit; int64_t phase, momentum; int32_t key_code, code_point; int precise; } cases[] = {
+        {0, kCGScrollEventUnitPixel, 1, 0, 1, 0, 1},    // Began
+        {-40, kCGScrollEventUnitPixel, 2, 0, 4, 0, 1},  // Changed
+        {0, kCGScrollEventUnitPixel, 4, 0, 8, 0, 1},    // Ended
+        {-30, kCGScrollEventUnitPixel, 0, 1, 0, 1, 1},  // momentum Begin
+        {-20, kCGScrollEventUnitPixel, 0, 2, 0, 4, 1},  // momentum Continue
+        {0, kCGScrollEventUnitPixel, 0, 3, 0, 8, 1},    // momentum End
+        {0, kCGScrollEventUnitPixel, 128, 0, 32, 0, 1}, // MayBegin
+        {0, kCGScrollEventUnitPixel, 8, 0, 16, 0, 1},   // Cancelled
+        {-3, kCGScrollEventUnitLine, 0, 0, 0, 0, 0},    // a wheel
+    };
+    int count = (int)(sizeof cases / sizeof cases[0]);
+    for (int index = 0; index < count; index++) {
+        [view scrollWheel:scroll_event(cases[index].vertical, cases[index].unit, cases[index].phase, cases[index].momentum)];
+        int read = 0;
+        while (dxc_native_poll_event(&event)) {
+            if (event.kind == DXC_EVENT_SCROLL) {
+                CHECK(0, "case %d: a scroll is no longer decided in C", index);
+                continue;
+            }
+            if (event.kind != DXC_EVENT_APPKIT_SCROLL) continue;
+            read++;
+            CHECK(event.y == (float)cases[index].vertical,
+                  "case %d: the raw scrollingDeltaY %d, got %.2f", index, cases[index].vertical, event.y);
+            CHECK(event.x == 0.0f, "case %d: no horizontal travel, got %.2f", index, event.x);
+            CHECK(event.key_code == cases[index].key_code,
+                  "case %d: the phase is %d, got %d", index, cases[index].key_code, event.key_code);
+            CHECK(event.code_point == cases[index].code_point,
+                  "case %d: the momentum phase is %d, got %d", index, cases[index].code_point, event.code_point);
+            CHECK(((event.buttons & DXC_SCROLL_PRECISE) != 0) == cases[index].precise,
+                  "case %d: precise is %d, buttons 0x%x", index, cases[index].precise, event.buttons);
+            CHECK(event.time_millis > 0, "case %d: the record has the event's time", index);
+        }
+        CHECK(read == 1, "case %d: one raw scroll record, got %d", index, read);
+    }
+    CHECK(DXC_EVENT_APPKIT_SCROLL == 64, "the raw scroll is the C-only kind 64");
+    CHECK(DXC_SCROLL_PRECISE == (1 << 24), "precise is bit 24, above every button bit");
+}
+
 // F1 to F12 and the menu key reach the queue as their own key numbers, and Shift with F10,
 // which asks for a context menu, keeps Shift in its modifiers. The renderer's key table then
 // reads these numbers; a key the view dropped or renumbered would never reach it.
@@ -680,6 +737,7 @@ int main(void) {
         check_appearance(windows[0]);
         check_backing_change(windows[0], opened[0].view);
         check_event_time(windows[0], opened[0].view);
+        check_scroll_phases(windows[0], opened[0].view);
         check_function_keys(windows[0], opened[0].view);
         check_editing_shortcuts(windows[0], opened[0].view);
         check_modifier_keys(windows[0], opened[0].view);
