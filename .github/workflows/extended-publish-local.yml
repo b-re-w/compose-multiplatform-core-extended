@@ -211,12 +211,14 @@ jobs:
         run: |
           set -euo pipefail
           ./extended/publish-local-all.sh "$RUNNER_TEMP/publish" $PUBLISH_DEV_ARG
-          find ~/.m2/repository/org/thisisthepy/compose/window -path '*windows-shared*' -name '*.module' | sort
+          find ~/.m2/repository/org/thisisthepy/compose/window \( -path '*windows-shared*' -o -path '*windows-webview*' \) -name '*.module' | sort
 
       - uses: actions/upload-artifact@v4
         with:
           name: org-thisisthepy-windows
-          path: ~/.m2/repository/org/thisisthepy/compose/window/windows-shared*
+          path: |
+            ~/.m2/repository/org/thisisthepy/compose/window/windows-shared*
+            ~/.m2/repository/org/thisisthepy/compose/window/windows-webview*
           retention-days: 14
 
   consumer:
