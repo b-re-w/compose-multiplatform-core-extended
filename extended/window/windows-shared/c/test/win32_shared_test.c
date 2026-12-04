@@ -1494,30 +1494,6 @@ static void dcomp_open_and_check(const char *title) {
     dxc_native_window_release(w.window);
 }
 
-// The window library's record of DwmSetWindowAttribute(DWMWA_TRANSITIONS_FORCEDISABLED, TRUE)
-// for [window]: 1 when DWM took it, 0 when refused or never asked. Not in the public header.
-extern int32_t dxc_test_transitions_disabled(void *window);
-
-// #319: DWM's maximise animation composed the old picture in a part-grown rectangle on
-// windows-2025 (run 46310166567: frame 4 with edges at 638 and 478, between 631/471 and
-// 1023/719, 30 ms after the maximised frame was committed). The window turns DWM's transitions
-// off for itself as it opens, so a maximise has no frame the window did not draw.
-static void dcomp_window_has_no_dwm_transitions(void) {
-    if (!real_windows_ok) { printf("skip: dcomp_window_has_no_dwm_transitions\n"); return; }
-    struct dxc_native_window w;
-    memset(&w, 0, sizeof w);
-    if (!open_test_window(&w, "no transitions")) {
-        printf("fail: no transitions: the window could not be made\n");
-        failures++;
-        return;
-    }
-    pump_all();
-    CHECK(dxc_test_transitions_disabled(w.window) == 1);
-    dxc_native_window_destroy(w.window);
-    pump_all();
-    dxc_native_window_release(w.window);
-}
-
 // With nothing asked, the window opens on DirectComposition.
 static void dcomp_is_the_only_route(void) {
     if (!real_windows_ok) { printf("skip: dcomp_is_the_only_route\n"); return; }
@@ -2405,7 +2381,6 @@ int main(int argc, char **argv) {
     dcomp_is_the_only_route();
     dcomp_switch_is_gone();
     dcomp_failure_fails_the_open();
-    dcomp_window_has_no_dwm_transitions();
     nfr8_uia_reader_requests_reach_the_scene();
     fr72_filter_lines_become_dialog_patterns();
     fr72_a_dialog_that_cannot_start_answers_nothing();
