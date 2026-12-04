@@ -19,6 +19,8 @@ dependencies:
 
 test-dependencies:
   - $kotlin.test
+  # The webview host's placement probe puts a real WKWebView in a slot (NativeViewSlotTest).
+  - ../macos-webview
   - org.thisisthepy.compose.animation:animation:1.13.0-rc01-ext.1
 
 settings:

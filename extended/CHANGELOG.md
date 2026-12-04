@@ -19,6 +19,12 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **New.** The OS webview host (`docs/webview-host.md`, #332). `common` has `WebViewHost`,
+  `WebView` and the page's bridge script (`window.darkpyonix.postMessage` and its `message`
+  event). The new module `native/macos-webview` (`native-macos-webview`) has `MacosWebViewHost`,
+  the system's WKWebView. Its view goes in a native view slot with `NativeViews.attach`. Custom
+  schemes may be answered later, from any thread, and the bridge works only for the
+  application's own origins.
 - **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
   `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
   detaches every view, in the order attached, before it destroys the window, and

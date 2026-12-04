@@ -19,6 +19,11 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **추가.** OS 웹뷰 호스트 (`docs/webview-host.md`, #332). `common` 에 `WebViewHost`, `WebView`,
+  페이지 쪽 다리 스크립트(`window.darkpyonix.postMessage` 와 그 `message` 이벤트)가 있습니다. 새
+  모듈 `native/macos-webview` (`native-macos-webview`) 의 `MacosWebViewHost` 는 시스템 WKWebView
+  입니다. 그 뷰는 `NativeViews.attach` 로 네이티브 뷰 슬롯에 놓입니다. 사용자 스킴은 나중에, 어느
+  스레드에서든 답할 수 있고, 다리는 애플리케이션 자신의 출처에서만 동작합니다.
 - **수정.** 수정 키만 눌렀다 떼도 장면에 키로 도착하고, `LocalWindowInfo.current.keyboardModifiers` 가
   포인터 이동이나 포커스된 필드 없이도 눌린 키를 따릅니다 (#337, compose-rust #1089). 두 macOS 창은
   `flagsChanged:` 를 그 키의 누름이나 뗌으로 바꾸고(공유 `AppKitModifierKeys`), X11 창은 수정 키의
