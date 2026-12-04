@@ -15,7 +15,7 @@ web content does not depend on this module, and its image links none of it.
 | System | Compile | Link |
 |---|---|---|
 | Windows | `windows-webview/c/win32_webview.cpp` with MSVC (`cl /c /std:c++17 /GR- /EHs-c-`, the WebView2 SDK's headers from `windows-webview/fetch-webview2-sdk.sh`) | the object, `WebView2LoaderStatic.lib`, `user32 gdi32 ole32 oleaut32 shlwapi advapi32` |
-| macOS | `apple-webview/cinterop/include/apple_webview.m` with `clang -c -fobjc-arc` | the object, `-framework WebKit -framework AppKit -framework CoreGraphics` |
+| macOS | `apple-webview/cinterop/include/apple_webview.m` with `clang -c -fobjc-arc` | the object, `-framework AppKit -framework CoreGraphics` (WebKit is opened with `dlopen` by the first host, #384) |
 | Linux | `linux-webview/cinterop/include/x11_webview.c` with `cc -c -fPIC` | the object, `-ldl -lpthread`; GTK, WebKitGTK and libsoup are opened with `dlopen` |
 
 ## The loop

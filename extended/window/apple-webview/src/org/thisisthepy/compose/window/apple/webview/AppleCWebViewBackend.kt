@@ -82,6 +82,9 @@ internal object AppleCWebViewBackend : NativeWebViewBackend {
         }
         if (view == null) {
             ref.dispose()
+            // WebKit is loaded by the first host (#384); if it could not be, that is the error.
+            val (ok, why) = available()
+            check(ok) { why }
             return null
         }
         return CView(view, ref)

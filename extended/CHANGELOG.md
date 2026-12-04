@@ -41,6 +41,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **New.** iOS in the webview host: `apple-webview` (was `native/macos-webview`, not yet
   released) builds the same `AppleWebViewHost` (was `MacosWebViewHost`) for `iosArm64` and
   `iosSimulatorArm64`; `common` builds for both too.
+- **Change.** `apple-webview` no longer links WebKit (#384, for compose-rust #1127 NFR-2): the
+  first host opens it with `dlopen` and finds its classes by name, so an application on macOS
+  or iOS that links the module but makes no webview never loads WebKit. If WebKit cannot be
+  loaded, creating the host throws an `IllegalStateException` that says why. A native image
+  that compiles `apple_webview.m` drops `-framework WebKit` from its link too.
 - **New.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): the webview host on
   Linux, `LinuxWebViewHost`, on WebKitGTK 4.1 in a GtkPlug that goes in a native view slot.
   GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on
