@@ -19,6 +19,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** The GraalVM X11 window places native views, as the Kotlin/Native one does:
+  `X11Window.nativeViews`, over linux-shared's `x11_native_views.c` bound with `@CFunction`
+  (#362). A native image with `graalvm-linux` compiles that file in and links `-lXext` beside
+  `-lX11 -lGL`; `-lXext` is required, for the SHAPE calls, and the server needs SHAPE 1.1, as on
+  Kotlin/Native. Focus is what the server says: a view taking the focus no longer unfocuses the
+  window, and `onFocusChanged` and `isKey` follow the top-level window. `close` detaches every
+  view, in the order attached, before the window closes, and `parentHandle` is 0 after it.
 - **New.** The OS webview host (`docs/webview-host.md`, #332). `common` has `WebViewHost`,
   `WebView` and the page's bridge script (`window.darkpyonix.postMessage` and its `message`
   event). The new module `apple-webview` (`apple-webview`) has `AppleWebViewHost`,
