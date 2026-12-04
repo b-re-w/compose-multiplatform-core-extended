@@ -77,8 +77,12 @@ internal object X11Natives {
     external fun windowOrigin(x: CIntPointer?, y: CIntPointer?)
 
     @JvmStatic
-    @CFunction("dxc_native_window_focused")
-    external fun windowFocused(): Int
+    @CFunction("dxc_native_take_focus_dirty")
+    external fun takeFocusDirty(): Int
+
+    @JvmStatic
+    @CFunction("dxc_native_set_focus")
+    external fun setFocus(focused: Int, view: Int)
 
     @JvmStatic
     @CFunction("dxc_native_take_paste")
