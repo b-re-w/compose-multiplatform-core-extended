@@ -596,6 +596,53 @@ static void check_one_step_vertical_resize_title_bar(NSWindow *window, void *vie
           initial_bar_height, settled_bar_height);
 }
 
+// The window's content view is a plain root the slots hang from, with the Metal view filling
+// it (#364): a layer-hosting view takes no subviews. Everything that read the content view
+// before must now find the Metal view: the title bar refreshed by the window delegate on a
+// resize, the layer following the size, and a reader walking the window down to the records.
+static void check_slot_root(NSWindow *window, void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    NSView *root = window.contentView;
+    CHECK(root != view, "the content view is a root above the Metal view, not the Metal view");
+    CHECK(![root.layer isKindOfClass:[CAMetalLayer class]], "the root is not the Metal layer's host");
+    CHECK(view.superview == root, "the Metal view hangs from the root");
+    CHECK(root.subviews.firstObject == view, "the Metal view is the bottom of the root's views");
+    CHECK(NSEqualRects(view.frame, root.bounds), "the Metal view fills the root: %s in %s",
+          NSStringFromRect(view.frame).UTF8String, NSStringFromRect(root.bounds).UTF8String);
+    CHECK(window.firstResponder == view, "the keyboard goes to the Metal view");
+    CHECK([view.layer isKindOfClass:[CAMetalLayer class]], "the Metal view keeps its layer");
+    CHECK((view.autoresizingMask & (NSViewWidthSizable | NSViewHeightSizable)) ==
+              (NSViewWidthSizable | NSViewHeightSizable), "the Metal view follows the root's size");
+
+    // A resize: the Metal view follows, its drawable with it, and the delegate refreshes the
+    // title bar it caches (read from the cache: a read through the C would refresh it itself).
+    NSRect start = window.frame;
+    NSRect bigger = NSMakeRect(start.origin.x, start.origin.y, start.size.width + 60, start.size.height + 40);
+    [window setFrame:bigger display:YES];
+    spin(0.1);
+    CAMetalLayer *layer = (CAMetalLayer *)view.layer;
+    CGFloat scale = window.backingScaleFactor > 0 ? window.backingScaleFactor : 1;
+    CHECK(NSEqualRects(view.frame, root.bounds), "the Metal view still fills the root after a resize");
+    CHECK(layer.drawableSize.width == view.bounds.size.width * scale &&
+              layer.drawableSize.height == view.bounds.size.height * scale,
+          "the drawable follows the resize, got %.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height);
+    DxcView *metal = (DxcView *)view;
+    CHECK(metal->_hasCachedTitleBar && metal->_cachedTitleBar[0] == (float)window.frame.size.height,
+          "the delegate refreshed the title bar on the resize: cached %.1f, window %.1f",
+          metal->_cachedTitleBar[0], window.frame.size.height);
+    [window setFrame:start display:YES];
+    spin(0.1);
+
+    // A reader walking the window from the top still reaches the records the view holds.
+    static char snapshot[1 << 20];
+    int32_t length = dxc_native_accessibility_snapshot(snapshot, sizeof snapshot - 1);
+    CHECK(length > 0 && length < (int32_t)sizeof snapshot, "the snapshot is %d bytes", length);
+    if (length > 0 && length < (int32_t)sizeof snapshot) {
+        snapshot[length] = 0;
+        CHECK(strstr(snapshot, "\tForm\t") != NULL, "a reader walking the window reaches the records");
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -629,6 +676,7 @@ int main(void) {
             CHECK(strstr(snapshot, "AXMinimizeButton") != NULL, "a minimise button is in the snapshot");
         }
         check_accessibility(windows[0], opened[0].view);
+        check_slot_root(windows[0], opened[0].view);
         check_appearance(windows[0]);
         check_backing_change(windows[0], opened[0].view);
         check_event_time(windows[0], opened[0].view);
