@@ -69,6 +69,12 @@ jobs:
             exit 1
           }
 
+      # The arithmetic of the plain-commit split gate (c/test/split-gate.sh), checked before any
+      # probe step uses it.
+      - name: The split gate's arithmetic
+        shell: bash
+        run: bash c/test/split-gate-test.sh
+
       - name: The resize path keeps its proof lines and its one swapchain, on DirectComposition
         shell: bash
         run: |
