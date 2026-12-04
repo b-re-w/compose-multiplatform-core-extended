@@ -51,6 +51,13 @@ enum {
     // apart, since it can be longer than an event's text, and read with
     // dxc_native_take_accessibility_argument, one per SET_VALUE event, oldest first.
     DXC_EVENT_ACCESSIBILITY_ACTION = 23,
+    // A precision touchpad's two-finger scroll as a trackpad pan (#401): the fingers went down,
+    // moved (this step's offset in client pixels in x and y, the sign of SCROLL), and lifted.
+    // Read through DirectManipulation; a window where it could not be set up sends the wheel
+    // messages Windows synthesizes as SCROLL. common's WindowEvent has the same numbers.
+    DXC_EVENT_PAN_START = 25,
+    DXC_EVENT_PAN_MOVE = 26,
+    DXC_EVENT_PAN_END = 27,
     // FR-96: the window can no longer be seen (minimised, or the session locked), or can be
     // seen again. Sent when the first reason begins and when the last one ends; `key_code`
     // holds the DXC_HIDDEN_* bits still in force (0 on WINDOW_SHOWN). common's WindowEvent

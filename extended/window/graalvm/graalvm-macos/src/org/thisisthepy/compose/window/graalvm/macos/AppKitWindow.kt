@@ -269,7 +269,7 @@ class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
      * Takes everything the window has heard since the last frame, as [drainWindowEvents] does,
      * with what the focus did among native views put where the C said it may have moved.
      */
-    fun drainEvents(): List<WindowEvent> = withFocus(pollWindowEvents())
+    fun drainEvents(): List<WindowEvent> = withFocus(pollWindowEvents(measure().scale.toDouble()))
 
     /**
      * [raw] with each internal "focus may have moved" event replaced by what common's slot logic
@@ -301,6 +301,7 @@ class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
     @OptIn(InternalWindowApi::class)
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        scrollGesture.clear()
         slots.detachAll()
         if (openWindow === this) openWindow = null
         destroyWindow(this)
@@ -335,11 +336,15 @@ class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
 fun drainWindowEvents(): List<WindowEvent> {
     val open = NativeWindow.openWindow
     if (open != null) return open.drainEvents()
-    return pollWindowEvents().filter { it.kind != FOCUS_MAYBE_MOVED_EVENT }
+    // No window is open to say its scale; a pan read here has nothing to scroll.
+    return pollWindowEvents(1.0).filter { it.kind != FOCUS_MAYBE_MOVED_EVENT }
 }
 
-/** The window's queue as the C wrote it, flagsChanged: made key presses and releases. */
-private fun pollWindowEvents(): List<WindowEvent> {
+/**
+ * The window's queue as the C wrote it, flagsChanged: made key presses and releases and each
+ * raw scrollWheel: made a scroll, a trackpad pan or nothing, at the window's [scale].
+ */
+private fun pollWindowEvents(scale: Double): List<WindowEvent> {
     val record = StackValue.get<Pointer>(EVENT_STRUCT_BYTES)
     val events = ArrayList<WindowEvent>()
     // A key remembered down while the window had the keyboard may be let go elsewhere.
@@ -368,11 +373,43 @@ private fun pollWindowEvents(): List<WindowEvent> {
                 text = if (length == 0) "" else String(bytes, 0, length, Charsets.UTF_8),
                 timeMillis = record.readLong(TIME_OFFSET),
             )
-        // flagsChanged: becomes the press or release of its modifier key, as on Kotlin/Native.
-        modifierKeys.heard(event)?.let(events::add)
+        if (event.kind == APPKIT_SCROLL_EVENT) {
+            // scrollWheel: becomes what the Kotlin/Native window sends for it (#401).
+            events += scrollGesture.heardRaw(event, scale)
+        } else {
+            // flagsChanged: becomes the press or release of its modifier key, as on Kotlin/Native.
+            modifierKeys.heard(event)?.let(events::add)
+        }
     }
     return events
 }
+
+/** Whether a trackpad pan is open in the view; one window, so one for the process. */
+private val scrollGesture = org.thisisthepy.compose.window.AppKitScrollGesture()
+
+/**
+ * `appkit_window.m`'s raw scrollWheel: record (DXC_EVENT_APPKIT_SCROLL): AppKit's deltas in x
+ * and y, the phase in keyCode, the momentum phase in codePoint, and [SCROLL_PRECISE] in buttons.
+ * C-only, outside the shared numbers, as X11's paste record is.
+ */
+internal const val APPKIT_SCROLL_EVENT = 64
+
+/** `DXC_SCROLL_PRECISE`: the raw scroll's deltas are precise (points, not lines). */
+internal const val SCROLL_PRECISE = 1 shl 24
+
+/** The records a raw scroll record [raw] becomes, decided in common as on Kotlin/Native. */
+internal fun org.thisisthepy.compose.window.AppKitScrollGesture.heardRaw(raw: WindowEvent, scale: Double): List<WindowEvent> =
+    heard(
+        phase = raw.keyCode,
+        momentumPhase = raw.codePoint,
+        precise = raw.buttons and SCROLL_PRECISE != 0,
+        deltaX = raw.x.toDouble(),
+        deltaY = raw.y.toDouble(),
+        scale = scale,
+        buttons = raw.buttons and SCROLL_PRECISE.inv(),
+        modifiers = raw.modifiers,
+        timeMillis = raw.timeMillis,
+    )
 
 /** Which modifier keys are down, for flagsChanged:; one keyboard, so one for the process. */
 private val modifierKeys = org.thisisthepy.compose.window.AppKitModifierKeys()

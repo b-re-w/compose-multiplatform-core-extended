@@ -19,6 +19,18 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** A trackpad scroll is a pan with a lift: the macOS windows (Kotlin/Native and
+  GraalVM) and the Windows window send `WindowEvent.PAN_START`, `PAN_MOVE` and `PAN_END` (25, 26,
+  27) instead of `SCROLL`, and the scene hands them to Compose as `PanStart`, `PanMove` and
+  `PanEnd` at the pointer, so a scrollable moves with the fingers and flings on the lift. macOS
+  reads NSEvent's `phase` and drops the momentum after the lift (it no longer scrolls a second
+  time); the decision is common's `appKitScroll`, used by both windows (the GraalVM window's
+  queue carries a raw `scrollWheel:` record, kind 64, decided at drain). Windows reads a precision
+  touchpad through DirectManipulation (`c/win32_direct_manipulation.cpp`, `c/win32_pan.h`); DirectManipulation is on every supported Windows, so a failure to set it up is an error: the window
+  logs `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` once, and the touchpad stays `SCROLL`. A mouse wheel is `SCROLL` as before, and Linux X11 is unchanged. Consumers that link
+  `dxc_win32_window.lib` themselves add `win32_direct_manipulation.obj`. See
+  `window/docs/trackpad-pan.md`. (#401, DarkPyonix/compose-rust#1116)
+
 - **Feature.** The Windows window has the system media transport controls: the media keys and
   the Now Playing flyout (`c/win32_media_controls.c`, `dxc_media_controls_*`), for both the
   Kotlin/Native cinterop and the GraalVM image (`Win32MediaControls`, `@InternalWindowApi`).

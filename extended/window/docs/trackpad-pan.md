@@ -5,6 +5,28 @@ and the Windows window (`windows-shared`, one C window for Kotlin/Native and Gra
 not change. Paths are relative to `extended/window/` unless they start with `compose/`. Line numbers
 are at `2c1ffaa1915`.
 
+## Status
+
+Implemented in #401. The windows send `WindowEvent.PAN_START`, `PAN_MOVE` and `PAN_END` (25, 26,
+27) for a trackpad, and the scene maps them to Compose's `PanStart`, `PanMove` and `PanEnd`:
+
+- **macOS, both windows.** `common/src/org/thisisthepy/compose/window/AppKitScroll.kt`
+  (`appKitScroll`, `AppKitScrollGesture`) is the table below, once. `MacosWindow.scrollWheel`
+  calls it with the NSEvent; `appkit_window.m` writes a raw `DXC_EVENT_APPKIT_SCROLL` (64) and
+  `AppKitWindow.kt`'s drain calls it with that record and the window's scale.
+- **Windows.** `windows-shared/c/win32_pan.h` maps a DirectManipulation viewport's status and
+  content to pan records; `c/win32_direct_manipulation.cpp` (`.h`) holds the COM objects, one
+  set a window, and `win32_window.c` hands a touchpad contact to them on `DM_POINTERHITTEST`,
+  updates them once a turn while a gesture is live, and pushes their records.
+- **Scene.** `SceneInput.receive` sends the pan kinds at the pointer with `panGestureOffset`.
+- **Linux.** Unchanged.
+
+The edge pull reaches nested scroll since #378 (option A of "Question 1: findings"), so the scene's
+edge test expects `onPostScroll`. Open questions 2, 4 and 5 are as proposed (no
+`TRANSLATION_INERTIA`, Chromium's rails, the C-only kind 64); question 3 (fingers resting stop a
+fling) is not in scope. The sections below are the design as it was written before #401; where
+the code differs, it says so.
+
 ## Why
 
 compose-rust pulls a page past its top and decides "open or spring back" when the gesture ends. A
@@ -13,7 +35,7 @@ them records it as wheel travel (`WindowEvent.SCROLL`), and the OS momentum afte
 more wheel travel. Compose already has the model for a trackpad: `PanStart`, `PanMove`, `PanEnd`,
 with a fling on `PanEnd`. The windows only have to send it.
 
-## What is wrong today
+## What was wrong before #401
 
 **The windows.**
 
@@ -359,14 +381,15 @@ Kotlin/Native 2.4.20) has no `directmanipulation.h`, only the Windows 7 `manipul
 (`graalvm/graalvm-windows/src/.../Win32GraalWindow.kt:444-480`). Records go through `win32Event` →
 `win32SharedEvent`, which, with the kinds added at `Win32Keys.kt:73`, is all it needs.
 
-**When DirectManipulation is unavailable.** Each step above can fail: `CoCreateInstance`, then any
-call after it. On a failure the window releases what it made, sets `win->dm = NULL`, and writes one
-line to standard error: `compose-rust: dm: off because <step> 0x<hr>`, in the style of the existing
-`compose-rust: dcomp: route gdi because` line. `DM_POINTERHITTEST` then goes to `DefWindowProcW`.
+**When DirectManipulation fails to set up.** DirectManipulation is on every supported Windows
+(1809 and later), so a failure is a bug, not a mode. Each step above can fail: `CoCreateInstance`,
+then any call after it. On a failure the window releases what it made, sets `win->dm = NULL`, and
+logs one error line to standard error, once for that window: `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL`. `win32_shared_test.c`
+(`direct_manipulation_failure_is_logged_once_per_window`) makes a step fail through the test-only
+`dxc_dm_fail_next_for_test` and checks the line. `DM_POINTERHITTEST` then goes to `DefWindowProcW`.
 Windows keeps synthesizing `WM_MOUSEWHEEL` for the touchpad, which is `SCROLL` as today, with no
-lift. `DXC_DIRECT_MANIPULATION=0` forces this path, as `DXC_DCOMP=0` does for the GDI route
-(`win32_window.c:7056`). It is a switch for comparing the two paths and a way out on a machine
-where DirectManipulation misbehaves.
+lift. There is no switch to force this path: the window has one way to read a touchpad, and
+DirectManipulation that fails to set up is the only way to the wheel messages.
 
 ## Linux
 
@@ -393,9 +416,9 @@ record carries a `timeMillis` 16 ms after the one before.
 - The same with (0, −40) after scrolling to 200 moves it back to 80, then lower.
 - A `Modifier.pointerInput` sees `PanStart`, `PanMove` with `panOffset == (0, 40)`, and `PanEnd`, at
   the pointer's place.
-- **Edge, pinned as the base behaves.** A `NestedScrollConnection` above a `verticalScroll` at 0
-  receives no `onPostScroll` for `PAN_MOVE` (0, −40), and receives `onPreFling` after `PAN_END`. If
-  open question 1 changes Compose, this test changes with it.
+- **Edge.** A `NestedScrollConnection` above a `verticalScroll` at 0 receives `onPostScroll`
+  (available (0, 40)) for `PAN_MOVE` (0, −40), and `onPreFling` after `PAN_END`: question 1 was
+  answered with option A in #378.
 - A lone `PAN_MOVE` scrolls, through the synthetic start. A `PAN_START` with no `PAN_END`, followed
   by a `PAN_START`, flings the first gesture.
 
@@ -459,9 +482,8 @@ and 2 are covered by the common test, not here.
   - `INERTIA→RUNNING` (fingers back down) gives `PAN_START`.
 - `DXC_EVENT_PAN_* == DXC_PAN_*` with `_Static_assert` against the header. `Win32RecordsTest.kt`
   asserts that the header constants equal `WindowEvent.PAN_*`.
-- `wheel_messages_reach_the_scene_with_the_documented_sign` (`:860`) still passes. A window opened
-  with `DXC_DIRECT_MANIPULATION=0` writes the `dm: off` line, which matters for CI's GitHub runners
-  with no touchpad.
+- `wheel_messages_reach_the_scene_with_the_documented_sign` (`:860`) still passes: a wheel message
+  is `SCROLL` whether or not the window has a viewport, since only a touchpad contact is handed to it.
 - **By hand.** Windows cannot inject `PT_TOUCHPAD` input. A precision touchpad is checked on
   hardware and recorded in `windows-shared/README.md`. Check that the scroll direction follows the
   system setting both ways, that the lift flings, and that there is no second scroll after the lift.
