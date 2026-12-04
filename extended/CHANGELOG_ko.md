@@ -19,6 +19,12 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **기능.** Windows 창이 보이지 않게 된 때를 알립니다. 최소화되거나 세션이 잠기면
+  `WindowEvent.WINDOW_HIDDEN`, 복원·최대화되고 잠금이 풀리면 `WindowEvent.WINDOW_SHOWN` 이 오고, 이유
+  (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`)는 `keyCode` 에 담깁니다. Kotlin/Native 와 GraalVM 창 모두 같은
+  C 창에서 보내므로, 백그라운드 재생을 고르지 않은 플레이어는 macOS 에서 앱이 가려질 때처럼 멈출 수 있습니다.
+  세션 잠금은 `wtsapi32.dll` 을 이름으로 불러 쓰는 `WTSRegisterSessionNotification` 으로 받고(새로 링크할 것
+  없음), 창이 없어질 때 등록을 풉니다 (#387).
 - **추가.** OS 웹뷰 호스트 (`docs/webview-host.md`, #332). `common` 에 `WebViewHost`, `WebView`,
   페이지 쪽 다리 스크립트(`window.darkpyonix.postMessage` 와 그 `message` 이벤트)가 있습니다. 새
   모듈 `apple-webview` 의 `AppleWebViewHost` 는 시스템 WKWebView 이며, macOS 와 iOS 가 같은

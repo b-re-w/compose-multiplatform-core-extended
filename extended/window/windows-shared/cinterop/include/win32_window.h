@@ -51,6 +51,18 @@ enum {
     // apart, since it can be longer than an event's text, and read with
     // dxc_native_take_accessibility_argument, one per SET_VALUE event, oldest first.
     DXC_EVENT_ACCESSIBILITY_ACTION = 23,
+    // FR-96: the window can no longer be seen (minimised, or the session locked), or can be
+    // seen again. Sent when the first reason begins and when the last one ends; `key_code`
+    // holds the DXC_HIDDEN_* bits still in force (0 on WINDOW_SHOWN). common's WindowEvent
+    // has the same numbers.
+    DXC_EVENT_WINDOW_HIDDEN = 28,
+    DXC_EVENT_WINDOW_SHOWN = 29,
+};
+
+// Why a window is hidden, the bits of a WINDOW_HIDDEN event's `key_code`.
+enum {
+    DXC_HIDDEN_MINIMISED = 1,
+    DXC_HIDDEN_SESSION_LOCKED = 2,
 };
 
 // Room for what an input method is composing, which is a syllable or a word and never a

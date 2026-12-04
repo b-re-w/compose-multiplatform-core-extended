@@ -2367,6 +2367,86 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     dxc_native_window_release(window.window);
 }
 
+// FR-96: a window that cannot be seen says so, so a player that did not ask to keep playing in
+// the background can pause. Minimised or behind a locked session is hidden; WINDOW_HIDDEN comes
+// when the first of the two begins and WINDOW_SHOWN when the last ends, with what still hides
+// the window in key_code. The lock is the message WTSRegisterSessionNotification delivers, sent
+// here directly since a runner cannot lock its own session.
+static int visibility_events(struct dxc_native_window *window, int32_t *kinds, int32_t *reasons, int room) {
+    int count = 0;
+    struct dxc_event event;
+    pump_all();
+    dxc_native_window_select(window->window);
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind != DXC_EVENT_WINDOW_HIDDEN && event.kind != DXC_EVENT_WINDOW_SHOWN) continue;
+        if (count < room) {
+            kinds[count] = event.kind;
+            reasons[count] = event.key_code;
+        }
+        count++;
+    }
+    return count;
+}
+
+static void fr96_minimise_and_session_lock_hide_the_window(void) {
+    if (!real_windows_ok) { printf("skip: fr96_minimise_and_session_lock_hide_the_window\n"); return; }
+    struct dxc_native_window w;
+    memset(&w, 0, sizeof w);
+    if (!open_test_window(&w, "visibility")) return;
+    HWND hwnd = (HWND)w.window;
+    int32_t kinds[4];
+    int32_t reasons[4];
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    (void)visibility_events(&w, kinds, reasons, 4);
+
+    // Minimised, then restored.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_HIDDEN && reasons[0] == DXC_HIDDEN_MINIMISED);
+    // Minimised again: already hidden, nothing new.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN && reasons[0] == 0);
+
+    // Minimised, then maximised: shown too.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    ShowWindow(hwnd, SW_MAXIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN);
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+
+    // The session locked and unlocked.
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_HIDDEN && reasons[0] == DXC_HIDDEN_SESSION_LOCKED);
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN && reasons[0] == 0);
+
+    // Locked while minimised: shown only once both are over.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN);
+
+    // Any other session change says nothing about whether the window can be seen.
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+
+    dxc_native_window_destroy(w.window);
+    pump_all();
+    dxc_native_window_release(w.window);
+}
+
 int main(int argc, char **argv) {
     ext_win_13_toasts_wake_the_registered_callback();
     resize_decisions();
@@ -2410,6 +2490,7 @@ int main(int argc, char **argv) {
     fr53_close_request_reaches_only_its_window();
     fr53_destroying_one_window_does_not_quit();
     fr53_activate_reports_focus();
+    fr96_minimise_and_session_lock_hide_the_window();
     fr81_native_views_in_a_real_window(0);
     fr81_native_views_in_a_real_window(1);
     nfr8_uia_reader_requests_reach_the_scene();
