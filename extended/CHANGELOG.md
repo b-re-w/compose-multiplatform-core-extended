@@ -26,6 +26,38 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   Kotlin/Native. Focus is what the server says: a view taking the focus no longer unfocuses the
   window, and `onFocusChanged` and `isKey` follow the top-level window. `close` detaches every
   view, in the order attached, before the window closes, and `parentHandle` is 0 after it.
+- **New.** The OS webview host (`docs/webview-host.md`, #332). `common` has `WebViewHost`,
+  `WebView` and the page's bridge script (`window.darkpyonix.postMessage` and its `message`
+  event). The new module `apple-webview` (`apple-webview`) has `AppleWebViewHost`,
+  the system's WKWebView, one body of Kotlin for macOS and iOS. Its view goes in a native view slot with `NativeViews.attach`. Custom
+  schemes may be answered later, from any thread, and the bridge works only for the
+  application's own origins.
+- **New.** `windows-webview` (`org.thisisthepy.compose.window:windows-webview`): the webview
+  host on Windows, `WindowsWebViewHost`, on WebView2 in a child window that goes in a native view
+  slot. Its C++ is linked with `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`), so no
+  loader DLL ships beside the application. Tab out of a page and its title are now taken from
+  any page; messages still only from the application's own.
+- **New.** Android in the webview host: `android-webview` (`AndroidWebViewHost`), the
+  android.webkit.WebView under the same `NativeWebViewHost`, with androidx.webkit 1.17.1;
+  `common` builds for Android too.
+- **New.** The webview host on the native image: `graalvm/graalvm-webview`
+  (`org.thisisthepy.compose.window:graalvm-webview`), `GraalWebViewHost`, calls every system's
+  webview C by name. The three systems now share one C contract, `dxc_webview.h` (with a view tag
+  in every callback, and `pump`/`poll_fds` everywhere), and WKWebView is Objective-C
+  (`apple_webview.m`) under common's `NativeWebViewHost` on Kotlin/Native too.
+- **New.** iOS in the webview host: `apple-webview` (was `native/macos-webview`, not yet
+  released) builds the same `AppleWebViewHost` (was `MacosWebViewHost`) for `iosArm64` and
+  `iosSimulatorArm64`; `common` builds for both too.
+- **Change.** `apple-webview` no longer links WebKit (#384, for compose-rust #1127 NFR-2): the
+  first host opens it with `dlopen` and finds its classes by name, so an application on macOS
+  or iOS that links the module but makes no webview never loads WebKit. If WebKit cannot be
+  loaded, creating the host throws an `IllegalStateException` that says why. A native image
+  that compiles `apple_webview.m` drops `-framework WebKit` from its link too.
+- **New.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): the webview host on
+  Linux, `LinuxWebViewHost`, on WebKitGTK 4.1 in a GtkPlug that goes in a native view slot.
+  GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on
+  `pollDescriptors()` and calls `pump()` while a view lives. Windows and Linux share one C
+  contract and one Kotlin layer above it, common's `NativeWebViewHost`.
 - **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
   `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
   detaches every view, in the order attached, before it destroys the window, and
