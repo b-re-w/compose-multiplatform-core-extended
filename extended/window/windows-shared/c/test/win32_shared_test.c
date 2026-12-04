@@ -969,7 +969,9 @@ static void capture_stderr(void (*body)(void *), void *argument, char *into, int
     const char *path = "win32_shared_test_stderr.txt";
     fflush(stderr);
     int saved = _dup(_fileno(stderr));
-    int file = _open(path, _O_CREAT | _O_TRUNC | _O_WRONLY, _S_IREAD | _S_IWRITE);
+    // Binary, so the CRT writes each line's "\n" as it is and not as "\r\n" (the file is read
+    // back with "rb" and matched against the window's exact lines).
+    int file = _open(path, _O_CREAT | _O_TRUNC | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
     _dup2(file, _fileno(stderr));
     body(argument);
     fflush(stderr);
@@ -1032,7 +1034,10 @@ static void direct_manipulation_failure_is_logged_once_per_window(void) {
     CHECK(count_of(log,
         "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; trackpad stays SCROLL\n") == 1);
     CHECK(scrolled == 1);
-    if (count_of(log, "DirectManipulation") != 1) printf("stderr was:\n%s\n", log);
+    if (count_of(log, "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; "
+                      "trackpad stays SCROLL\n") != 1) {
+        printf("stderr was:\n%s\n", log);
+    }
 }
 
 static void wheel_messages_reach_the_scene_with_the_documented_sign(void) {
