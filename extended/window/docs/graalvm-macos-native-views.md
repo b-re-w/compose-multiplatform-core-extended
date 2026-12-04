@@ -1,6 +1,8 @@
 # Native view slots in the GraalVM macOS window (#364, compose-rust #1142)
 
-SPEC only. Nothing here is built yet; the tests listed at the end are written first.
+Built in #380 as specified here. Tests 1 to 21 and 23 below are written (the Kotlin ones in
+`GraalMacosNativeViewsTest`, the Obj-C ones in `native/appkit_native_views_test.m`, 20 in
+`native/appkit_window_test.m`); 22 is not, for the reason given under it.
 
 ## What is asked
 
@@ -240,6 +242,20 @@ Obj-C tests in `appkit_window_test.m` (or a new `appkit_native_views_test.m`), m
     live-resize callback do not deadlock.
 22. Port of `NativeViewSameFrameTest`: a slot placed in the same turn as the frame drawn under it
     shows in the same picture (measurement first; the pass bar set from what it shows).
+    **Not written: it cannot run without the Screen Recording permission.** What it checks is
+    which picture the window server composited each change into: the slot container's frame,
+    committed by the main thread's Core Animation transaction, and the `CAMetalLayer` drawable,
+    presented from the draw thread. Nothing in the process records that. The model and
+    presentation layer trees hold the slot's new frame as soon as its transaction commits,
+    whether or not the drawable drawn for it has reached the screen; the drawable's
+    `presentedTime` says when it was shown, but not which commit of the layer tree it was shown
+    with. Only a picture of the screen does. `CGWindowListCreateImage` needs the same permission
+    and draws the window again rather than returning what was composited (the Kotlin/Native
+    test measured it disagreeing with ScreenCaptureKit in 61 of 96 pictures), so it is no way
+    round. GitHub's macOS runners grant no Screen Recording permission, so the Kotlin/Native
+    test skips there too. The port is left for a machine that has the permission, as a test
+    that skips without it, like the original; until then the placement path is the simple
+    `dispatch_sync` one this spec recommends, unmeasured for skew.
 23. Placing four views a frame costs what changed (port of the cost test, logged, not gated).
 
 ## Open questions in #364, and recommendations

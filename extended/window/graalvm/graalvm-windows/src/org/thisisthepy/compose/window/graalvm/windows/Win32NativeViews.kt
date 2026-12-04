@@ -13,7 +13,6 @@ import org.thisisthepy.compose.window.NativeViewSlotsBackend
  * Whether this window module places native views ([Win32GraalWindow.nativeViews]), readable
  * before a window is open, as graalvm-macos's constant of the same name is.
  */
-@InternalWindowApi
 const val NATIVE_VIEWS_SUPPORTED: Boolean = true
 
 // The native view calls of the shared C (windows-shared/c/win32_window.c, dxc_native_view_*),

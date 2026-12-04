@@ -138,9 +138,9 @@ static void dxc_nv_root_pixels(DxcSlotRoot *root, NSPoint point, double *px, dou
     *py = (root.bounds.size.height - point.y) * scale;
 }
 
-static DxcSlotContainer *dxc_nv_slot(int32_t id) {
+static DxcSlotContainer *dxc_nv_slot(int32_t slot_id) {
     for (DxcSlotContainer *slot in dxc_nv_slots) {
-        if (slot->_slotId == id) return slot;
+        if (slot->_slotId == slot_id) return slot;
     }
     return nil;
 }
@@ -442,23 +442,23 @@ int64_t dxc_appkit_native_view_parent_handle(void) {
 }
 
 /**
- * Puts the NSView [handle] into the window as slot [id], hidden, above every slot attached
+ * Puts the NSView [handle] into the window as slot [slot_id], hidden, above every slot attached
  * before it. 0 when no window is open, the id is taken, or the handle is no NSView, is the root
  * or the scene, or is already in a slot.
  */
-int32_t dxc_appkit_native_view_attach(int32_t id, int64_t handle) {
+int32_t dxc_appkit_native_view_attach(int32_t slot_id, int64_t handle) {
     __block int32_t attached = 0;
     dxc_on_main(^{
     @autoreleasepool {
         DxcSlotRoot *root = dxc_nv_root;
-        if (root == nil || handle == 0 || dxc_nv_slot(id) != nil) return;
+        if (root == nil || handle == 0 || dxc_nv_slot(slot_id) != nil) return;
         NSObject *object = (__bridge NSObject *)(void *)(intptr_t)handle;
         if (![object isKindOfClass:[NSView class]]) return;
-        NSView *view = object;
+        NSView *view = (NSView *)object;
         if (view == root || view == dxc_scene_view(root.window) || dxc_nv_slot_of(view) != nil) return;
         if (dxc_nv_slots == nil) dxc_nv_slots = [NSMutableArray array];
         DxcSlotContainer *slot = [[DxcSlotContainer alloc] initWithFrame:NSZeroRect];
-        slot->_slotId = id;
+        slot->_slotId = slot_id;
         slot->_child = view;
         slot.wantsLayer = YES;
         slot.layer.masksToBounds = YES;
@@ -507,37 +507,37 @@ static void dxc_nv_set_region(DxcSlotContainer *slot, BOOL hasFrame, int32_t x, 
     [CATransaction commit];
 }
 
-/** Where slot [id] is, in window pixels from the top left of the content. */
-void dxc_appkit_native_view_set_frame(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h) {
+/** Where slot [slot_id] is, in window pixels from the top left of the content. */
+void dxc_appkit_native_view_set_frame(int32_t slot_id, int32_t x, int32_t y, int32_t w, int32_t h) {
     dxc_on_main(^{
-        DxcSlotContainer *slot = dxc_nv_slot(id);
+        DxcSlotContainer *slot = dxc_nv_slot(slot_id);
         if (slot != nil) dxc_nv_set_region(slot, YES, x, y, w, h, NO, 0, 0, 0, 0, 0, NULL, 0);
     });
 }
 
-/** What of slot [id] shows: inside the clip when [has_clip], outside the holes (five ints each). */
-void dxc_appkit_native_view_set_visible_region(int32_t id, int32_t has_clip, int32_t cx, int32_t cy, int32_t cw,
+/** What of slot [slot_id] shows: inside the clip when [has_clip], outside the holes (five ints each). */
+void dxc_appkit_native_view_set_visible_region(int32_t slot_id, int32_t has_clip, int32_t cx, int32_t cy, int32_t cw,
                                                int32_t ch, const int32_t *holes, int32_t count) {
     dxc_on_main(^{
-        DxcSlotContainer *slot = dxc_nv_slot(id);
+        DxcSlotContainer *slot = dxc_nv_slot(slot_id);
         if (slot != nil) dxc_nv_set_region(slot, NO, 0, 0, 0, 0, YES, has_clip, cx, cy, cw, ch, holes, count);
     });
 }
 
-/** The frame and the visible region of slot [id] in one main-thread hop. */
-void dxc_appkit_native_view_place(int32_t id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t has_clip,
+/** The frame and the visible region of slot [slot_id] in one main-thread hop. */
+void dxc_appkit_native_view_place(int32_t slot_id, int32_t x, int32_t y, int32_t w, int32_t h, int32_t has_clip,
                                   int32_t cx, int32_t cy, int32_t cw, int32_t ch, const int32_t *holes,
                                   int32_t count) {
     dxc_on_main(^{
-        DxcSlotContainer *slot = dxc_nv_slot(id);
+        DxcSlotContainer *slot = dxc_nv_slot(slot_id);
         if (slot != nil) dxc_nv_set_region(slot, YES, x, y, w, h, YES, has_clip, cx, cy, cw, ch, holes, count);
     });
 }
 
-/** Shows or hides slot [id]. A hidden slot that had the keyboard gives it back to the scene. */
-void dxc_appkit_native_view_set_visible(int32_t id, int32_t visible) {
+/** Shows or hides slot [slot_id]. A hidden slot that had the keyboard gives it back to the scene. */
+void dxc_appkit_native_view_set_visible(int32_t slot_id, int32_t visible) {
     dxc_on_main(^{
-        DxcSlotContainer *slot = dxc_nv_slot(id);
+        DxcSlotContainer *slot = dxc_nv_slot(slot_id);
         if (slot == nil) return;
         if (!visible) dxc_nv_release_focus(slot);
         slot.hidden = visible ? NO : YES;
@@ -545,10 +545,10 @@ void dxc_appkit_native_view_set_visible(int32_t id, int32_t visible) {
     });
 }
 
-/** Gives slot [id]'s view the keyboard. */
-void dxc_appkit_native_view_focus(int32_t id) {
+/** Gives slot [slot_id]'s view the keyboard. */
+void dxc_appkit_native_view_focus(int32_t slot_id) {
     dxc_on_main(^{
-        DxcSlotContainer *slot = dxc_nv_slot(id);
+        DxcSlotContainer *slot = dxc_nv_slot(slot_id);
         if (slot == nil || slot.hidden || slot.window == nil) return;
         [slot.window makeFirstResponder:slot->_child];
     });
@@ -562,10 +562,10 @@ void dxc_appkit_native_view_focus_scene(void) {
     });
 }
 
-/** Takes slot [id] out of the window; the caller still owns its view. */
-void dxc_appkit_native_view_detach(int32_t id) {
+/** Takes slot [slot_id] out of the window; the caller still owns its view. */
+void dxc_appkit_native_view_detach(int32_t slot_id) {
     dxc_on_main(^{
-        DxcSlotContainer *slot = dxc_nv_slot(id);
+        DxcSlotContainer *slot = dxc_nv_slot(slot_id);
         if (slot != nil) dxc_nv_remove(slot);
     });
 }

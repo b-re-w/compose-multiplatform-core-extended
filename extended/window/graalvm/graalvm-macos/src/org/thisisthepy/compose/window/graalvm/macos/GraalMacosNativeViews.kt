@@ -15,7 +15,6 @@ import org.thisisthepy.compose.window.PixelRoundRect
  * a window is open: the platform's `nativeViews` is null until then by contract, and a caller
  * picking a code path needs to know earlier.
  */
-@InternalWindowApi
 const val NATIVE_VIEWS_SUPPORTED: Boolean = true
 
 // The native view calls of native/appkit_native_views.h. None names a window: the process has

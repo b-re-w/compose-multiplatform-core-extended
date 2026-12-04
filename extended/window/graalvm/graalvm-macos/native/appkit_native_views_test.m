@@ -174,8 +174,12 @@ static void check_hole_and_clip(void) {
     CHECK(hit(SLOT_X + 40, SLOT_Y + SLOT_H - 10) == view, "below the hole the view: no hole mirrored");
     CHECK(hit(SLOT_X + 100, SLOT_Y + 30) == view, "right of the hole the view");
     CHECK(hit(SLOT_X + SLOT_W - 20, SLOT_Y + 30) == scene, "past the clip the scene");
-    // The mask's path, in the container's (unflipped) layer: the hole is at its top.
+    // The mask's path, in the container's (unflipped) layer: the hole is at its top. The path is
+    // read in the mask's own space, so that space must not be flipped by the mask or any layer
+    // above it, or the hole the path puts at the top would show at the bottom.
     CAShapeLayer *shape = (CAShapeLayer *)container.layer.mask;
+    CHECK(!container.layer.geometryFlipped && !shape.geometryFlipped && !shape.contentsAreFlipped,
+          "the mask's space is not flipped");
     CGFloat top = container.bounds.size.height;
     CHECK(!CGPathContainsPoint(shape.path, NULL, CGPointMake(40, top - 30), true), "the path is cut at the top");
     CHECK(CGPathContainsPoint(shape.path, NULL, CGPointMake(40, 10), true), "and shows at the bottom");
@@ -198,6 +202,11 @@ static void check_overlapping_holes(void) {
     CHECK(hit(SLOT_X + 30, SLOT_Y + 30) == scene, "in the first only");
     CHECK(hit(SLOT_X + 100, SLOT_Y + 100) == scene, "in the second only");
     CHECK(hit(SLOT_X + 150, SLOT_Y + 30) == view, "outside both");
+    CHECK(hit(SLOT_X + 30, SLOT_Y + SLOT_H - 30) == view, "the first hole mirrored top to bottom is the view's");
+    // The image is shown upright: its first row at the top of the mask. A mask whose contents
+    // were flipped would show the holes mirrored, whatever the image holds.
+    CHECK(!container.layer.geometryFlipped && !mask.geometryFlipped && !mask.contentsAreFlipped,
+          "the mask image is shown upright");
     if (mask.contents != nil) {
         CGImageRef image = (__bridge CGImageRef)mask.contents;
         size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
@@ -209,6 +218,14 @@ static void check_overlapping_holes(void) {
         uint8_t overlap = pixels[(size_t)px(65) * width + (size_t)px(65)];
         uint8_t outside = pixels[(size_t)px(30) * width + (size_t)px(150)];
         CHECK(overlap == 0 && outside == 255, "the overlap is clear (%d), outside both opaque (%d)", overlap, outside);
+        // Orientation: the overlap and the point outside both read the same mirrored top to
+        // bottom, so they cannot tell an upside-down image. A point in the first hole only is
+        // clear near the top and opaque at the same distance from the bottom.
+        CHECK(height == (size_t)px(SLOT_H) && width == (size_t)px(SLOT_W), "the image is the bounds in pixels: %zux%zu",
+              width, height);
+        uint8_t first = pixels[(size_t)px(30) * width + (size_t)px(30)];
+        uint8_t mirrored = pixels[(size_t)px(SLOT_H - 30) * width + (size_t)px(30)];
+        CHECK(first == 0 && mirrored == 255, "the first hole is cut at the top (%d), not the bottom (%d)", first, mirrored);
         free(pixels);
     }
     without_slot();
@@ -286,6 +303,11 @@ static void check_hidden_and_detached(void) {
         dxc_appkit_native_view_detach(1);
         CHECK(weak != nil, "alive while the caller holds it");
     }
+    // What AppKit or Core Animation lets go only at the end of a turn (a display cycle, a
+    // transaction's layers) is let go before the window is asked; a view the window kept is
+    // still held after any number of turns.
+    [CATransaction flush];
+    spin(0.05);
     CHECK(weak == nil, "released by its caller, not kept by the window");
     drain();
 }
@@ -382,19 +404,35 @@ static void check_pointer_exit_and_enter(void) {
 
 // 18. A scroll over the view reaches the view and not the scene; an unhandled one stops at the
 // container. The scene's tracking area asks for no cursor updates, so it resets no cursor.
+//
+// The window sends a scroll to the view hit testing finds under the pointer, and one that view
+// leaves unhandled climbs its responder chain. Both are done here as the window does them,
+// rather than through sendEvent: with a made-up event, whose place in the window would depend
+// on the screens the runner has.
 static void check_scroll_over_view(void) {
     TestView *view = with_slot();
     CGEventRef wheel = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, -3);
-    NSPoint at = [window convertPointToScreen:in_window(SLOT_X + 20, SLOT_Y + 20)];
-    CGFloat screenHeight = NSScreen.screens.firstObject.frame.size.height;
-    CGEventSetLocation(wheel, CGPointMake(at.x, screenHeight - at.y));
     NSEvent *event = [NSEvent eventWithCGEvent:wheel];
     CFRelease(wheel);
+    CHECK(event.type == NSEventTypeScrollWheel, "a scroll event");
     NSView *target = hit(SLOT_X + 20, SLOT_Y + 20);
     CHECK(target == view, "a scroll over the view is hit tested to it");
     [target scrollWheel:event];
     CHECK(view.scrolls == 1, "the view heard it");
-    [view.superview scrollWheel:event];
+    CHECK(count_kind(DXC_EVENT_SCROLL) == 0, "the scene heard nothing");
+    // A view that handles no scroll, in a slot of its own: the scroll climbs from it to its
+    // container, which keeps it.
+    NSView *plain = [[NSView alloc] initWithFrame:NSZeroRect];
+    CHECK(dxc_appkit_native_view_attach(2, (int64_t)(intptr_t)(__bridge void *)plain) == 1, "a plain view is attached");
+    dxc_appkit_native_view_place(2, px(SLOT_X), px(SLOT_Y + SLOT_H + 20), px(40), px(40), 0, 0, 0, 0, 0, NULL, 0);
+    dxc_appkit_native_view_set_visible(2, 1);
+    drain();
+    NSView *plainTarget = hit(SLOT_X + 10, SLOT_Y + SLOT_H + 30);
+    CHECK(plainTarget == plain, "a scroll over the plain view is hit tested to it");
+    CHECK(plain.nextResponder == plain.superview && [plain.superview isKindOfClass:[DxcSlotContainer class]],
+          "its responder chain climbs to its container first");
+    [plainTarget scrollWheel:event];
+    CHECK(view.scrolls == 1, "the other slot's view heard nothing of it");
     CHECK(count_kind(DXC_EVENT_SCROLL) == 0, "the scene heard nothing, an unhandled one stopped at the container");
     BOOL cursorUpdates = NO;
     for (NSTrackingArea *area in scene.trackingAreas) {

@@ -177,9 +177,15 @@ class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
     val device: Long,
     val queue: Long,
     val layer: Long,
-    private val viewsBackend: GraalMacosViewsBackend,
+    viewsBackend: GraalMacosViewsBackend,
     private val destroyWindow: (NativeWindow) -> Unit,
 ) {
+
+    // The backend is kept in a property of the body, opted in there, rather than as a `val` of
+    // the constructor: a property declared in the constructor is a declaration of its own that
+    // the constructor's opt-in does not cover, and its type needs one (as Win32GraalWindow).
+    @OptIn(InternalWindowApi::class)
+    private val viewsBackend: GraalMacosViewsBackend = viewsBackend
 
     /**
      * The window over its five pointers, its views placed through AppKit. Kept apart from the
@@ -256,14 +262,13 @@ class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
      * order attached. Focus moving into and out of them, and the pointer leaving the scene for
      * one, arrive among [drainEvents].
      */
-    @InternalWindowApi
+    @OptIn(InternalWindowApi::class)
     val nativeViews: NativeViews get() = slots
 
     /**
      * Takes everything the window has heard since the last frame, as [drainWindowEvents] does,
      * with what the focus did among native views put where the C said it may have moved.
      */
-    @InternalWindowApi
     fun drainEvents(): List<WindowEvent> = withFocus(pollWindowEvents())
 
     /**
