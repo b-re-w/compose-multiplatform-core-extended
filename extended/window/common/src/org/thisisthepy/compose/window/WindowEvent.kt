@@ -244,10 +244,9 @@ data class WindowEvent(
          *
          * Sent when the first reason begins, and followed by [WINDOW_SHOWN] when the last one
          * ends; a second reason beginning while the window is already hidden sends nothing. It
-         * is the window's counterpart of an application going to the background, for a
-         * platform that has no application background: a player that did not opt into
-         * background playback pauses on it as it would on macOS when the application is
-         * hidden, and resumes on [WINDOW_SHOWN].
+         * reports what the window is, not what to do: FR-96 keeps a desktop or web player
+         * playing while its window is hidden or minimised (only iOS and Android pause when
+         * the application goes to the background), so a player does not pause on it.
          *
          * | Window | Hidden when |
          * |---|---|

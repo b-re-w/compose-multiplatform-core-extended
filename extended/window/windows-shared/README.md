@@ -440,8 +440,9 @@ the event, because it can be longer than an event's text, and read with
 
 ## Whether the window can be seen (FR-96)
 
-Windows has no application background, so the window reports what stands in for it: it cannot
-be seen. `WM_SIZE` with `SIZE_MINIMIZED` and `WM_WTSSESSION_CHANGE` with `WTS_SESSION_LOCK` each
+The window reports when it cannot be seen. This is state only: under FR-96 a desktop player
+keeps playing while its window is hidden or minimised (only iOS and Android pause in the
+background). `WM_SIZE` with `SIZE_MINIMIZED` and `WM_WTSSESSION_CHANGE` with `WTS_SESSION_LOCK` each
 set a reason (`DXC_HIDDEN_MINIMISED`, `DXC_HIDDEN_SESSION_LOCKED`); `SIZE_RESTORED` or
 `SIZE_MAXIMIZED` and `WTS_SESSION_UNLOCK` clear it. `DXC_EVENT_WINDOW_HIDDEN` is queued when the
 first reason is set and `DXC_EVENT_WINDOW_SHOWN` when the last is cleared, with the reasons still
