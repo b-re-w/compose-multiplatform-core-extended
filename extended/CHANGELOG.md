@@ -3,7 +3,7 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
-## Unreleased
+## 1.13.0-rc01-ext.2 (2026-12-05)
 
 ### Base and coordinates
 
