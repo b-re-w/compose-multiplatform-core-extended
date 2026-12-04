@@ -10,6 +10,7 @@ import org.thisisthepy.compose.window.WebViewListener
 import kotlinx.cinterop.CPointed
 import kotlinx.cinterop.interpretObjCPointerOrNull
 import kotlinx.cinterop.toCPointer
+import platform.Foundation.NSClassFromString
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSProcessInfo
@@ -17,7 +18,6 @@ import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
 import platform.UIKit.UIView
-import platform.WebKit.WKWebView
 import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
@@ -116,7 +116,9 @@ class AppleWebViewIosTest {
         assertEquals(WebViewAvailability.Available, AppleWebViewHost().availability)
         val (view, heard) = open(WebViewConfig(html = "<!doctype html><title>T</title>", baseUrl = "app://test/", schemes = noScheme))
         val handle = interpretObjCPointerOrNull<UIView>(view.handle.toCPointer<CPointed>()!!.rawValue)
-        assertNotNull(handle as? WKWebView, "the handle is the WKWebView, a UIView")
+        assertNotNull(handle, "the handle is a UIView")
+        // WKWebView is named only at run time: the module links no WebKit (#384).
+        assertTrue(handle.isKindOfClass(NSClassFromString("WKWebView")), "the handle is the WKWebView")
         assertTrue("loaded app://test/ true" in heard.events, heard.events.toString())
         assertEquals("2", view.eval("1+1").getOrThrow())
         assertEquals("{\"a\":[1,\"x\"]}", view.eval("({a: [1, 'x']})").getOrThrow())
