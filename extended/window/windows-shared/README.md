@@ -87,6 +87,20 @@ build 22000, so windows-2022 cannot measure it; the gate runs on windows-2025 wi
 `DXC_DCOMP_SYNC=0`. With the synchronized commit (Windows 11, Server 2025) the judged drags'
 strict gate applies.
 
+**A maximise has no DWM transition (#319).** On windows-2025 a maximise showed frames the
+window never drew: in run 46310166567, about 30 ms after the maximised frame was committed, a
+composition showed the old 624x472 picture in a rectangle part-way grown (edges at 638 and 478,
+between 631/471 before and 1023/719 after). That is DWM's maximise animation, built from its own
+copy of the window. It is not the order of the commit and the rectangle: #320 tried every order
+and timing, and each one kept or worsened the fault (run 45939620888). Windows gives a maximise
+no resize token, so the synchronized commit cannot hold it either. windows-2022 showed none. The
+window therefore turns DWM's transitions off for itself as it opens
+(`DWMWA_TRANSITIONS_FORCEDISABLED`). It then has no minimise, maximise or restore animation, and
+every frame of a size change is one it drew. The window logs whether DWM took the attribute and
+whether the system animates a maximise. The shared test checks the attribute was taken
+(`dcomp_window_has_no_dwm_transitions`). The probe gates a maximise on its own: at most 5 %
+wrong frames by the bounds judge, on both runners.
+
 **When it cannot be had.** Where the composition device or its surface and visual cannot be set
 up (no `dcomp.dll`, no Direct3D 11 device, a session without DWM), `dxc_native_window_open`
 fails with 13 (`DXC_OPEN_COMP_FAILED`), leaves no window, and says why on standard error
