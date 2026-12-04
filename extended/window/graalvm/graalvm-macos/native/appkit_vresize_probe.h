@@ -32,6 +32,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "appkit_vprobe_marker.h"
+
 // Where the marks are, in points from the frame's top left (the cyan one from its bottom).
 #define DXC_VPROBE_MARK_X 40
 #define DXC_VPROBE_MARK_TOP 64
@@ -143,9 +145,6 @@ static void dxc_vprobe_mark(id<MTLCommandBuffer> buffer, id<MTLTexture> texture,
     }
 }
 
-static int dxc_vprobe_is(const uint8_t *p, int r, int g, int b) {
-    return abs(p[0] - r) < 48 && abs(p[1] - g) < 48 && abs(p[2] - b) < 48;
-}
 
 /** Reads one row of blocks, located from where the magenta square was found. */
 static long dxc_vprobe_read_bits(const uint8_t *rgba, size_t width, size_t height,
@@ -186,17 +185,10 @@ static void dxc_vprobe_sample(dxc_vprobe_capture_fn capture, int index) {
 
     double scale = dxc_vprobe_scale;
     long column = lround((DXC_VPROBE_MARK_X + DXC_VPROBE_MARK_SIZE / 2.0) * scale);
-    long top = -1, bottom = -1, cyan_bottom = -1;
+    dxc_vprobe_marker marker = dxc_vprobe_find_marker(rgba, width, height, column,
+                                                      lround(DXC_VPROBE_MARK_SIZE * scale));
+    long top = marker.top, bottom = marker.bottom, cyan_bottom = -1;
     if (column < (long)width) {
-        for (long y = 0; y < (long)height; y++) {
-            const uint8_t *p = rgba + ((size_t)y * width + (size_t)column) * 4;
-            if (dxc_vprobe_is(p, 255, 0, 255)) {
-                if (top < 0) top = y;
-                bottom = y;
-            } else if (top >= 0) {
-                break;
-            }
-        }
         for (long y = (long)height - 1; y >= 0; y--) {
             const uint8_t *p = rgba + ((size_t)y * width + (size_t)column) * 4;
             if (dxc_vprobe_is(p, 0, 255, 255)) {
@@ -223,12 +215,13 @@ static void dxc_vprobe_sample(dxc_vprobe_capture_fn capture, int index) {
             "compose-rust: vresize %s i=%d t_ms=%.2f image=%zux%zu scale=%.2f found=%d "
             "marker_top_pt=%.2f marker_h_pt=%.2f bottom_gap_pt=%.2f shown_frame=%ld "
             "shown_height_px=%ld image_height_px=%zu last_drawn_frame=%d last_drawn_height_px=%d "
-            "control_top_pt=%.2f\n",
+            "control_top_pt=%.2f marker_runs=%d shortest_run_pt=%.2f\n",
             dxc_vprobe_target, index, at, width, height, scale, top >= 0 ? 1 : 0, top >= 0 ? top / scale : -1.0,
             top >= 0 ? (bottom - top + 1) / scale : -1.0,
             cyan_bottom >= 0 ? ((long)height - 1 - cyan_bottom) / scale : -1.0, frame, drawn,
             height, atomic_load(&dxc_vprobe_frame_count), atomic_load(&dxc_vprobe_last_height),
-            control_top >= 0 ? control_top / scale : -1.0);
+            control_top >= 0 ? control_top / scale : -1.0, marker.runs,
+            marker.shortest >= 0 ? marker.shortest / scale : -1.0);
 }
 
 /** The view was given a size; said only while the drag is being watched. */

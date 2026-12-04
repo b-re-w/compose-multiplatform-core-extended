@@ -21,26 +21,33 @@ typedef struct {
 } dxc_vprobe_marker;
 
 /**
- * Scans [column] of an RGBA image top to bottom for the magenta square, [side] pixels tall.
- * Still the old rule: the first run of magenta, whatever its height.
+ * Scans [column] of an RGBA image top to bottom for the magenta square, [side] pixels tall
+ * (lround(16 pt * scale)), and returns the first run at least that tall. Shorter runs, such
+ * as a sliver of a step caught part-way on the screen, are skipped (compose-rust#1175): they
+ * are not the square, and the stamp read below one decodes to garbage. A taller run is
+ * accepted, as before.
  */
 static dxc_vprobe_marker dxc_vprobe_find_marker(const uint8_t *rgba, size_t width, size_t height,
                                                 long column, long side) {
-    (void)side;
     dxc_vprobe_marker m = {-1, -1, 0, -1};
     if (column < 0 || column >= (long)width) return m;
-    for (long y = 0; y < (long)height; y++) {
-        const uint8_t *p = rgba + ((size_t)y * width + (size_t)column) * 4;
-        if (dxc_vprobe_is(p, 255, 0, 255)) {
-            if (m.top < 0) m.top = y;
-            m.bottom = y;
-        } else if (m.top >= 0) {
-            break;
+    long start = -1;
+    for (long y = 0; y <= (long)height; y++) {
+        int hit = y < (long)height &&
+                  dxc_vprobe_is(rgba + ((size_t)y * width + (size_t)column) * 4, 255, 0, 255);
+        if (hit) {
+            if (start < 0) start = y;
+            continue;
         }
-    }
-    if (m.top >= 0) {
-        m.runs = 1;
-        m.shortest = m.bottom - m.top + 1;
+        if (start < 0) continue;
+        long run = y - start;
+        m.runs++;
+        if (m.shortest < 0 || run < m.shortest) m.shortest = run;
+        if (m.top < 0 && run >= side) {
+            m.top = start;
+            m.bottom = y - 1;
+        }
+        start = -1;
     }
     return m;
 }

@@ -304,14 +304,29 @@ internal object VerticalResizeProbe {
         var top = -1
         var bottom = -1
         var cyanBottom = -1
+        // The first magenta run as tall as the square, no shorter: a sliver of a step caught
+        // part-way is not the square (compose-rust#1175). Same rule as dxc_vprobe_find_marker
+        // in appkit_vprobe_marker.h; keep them in step.
+        val side = kotlin.math.round(MARK_SIZE * scale).toInt()
+        var runs = 0
+        var shortest = -1
         if (column < width) {
-            for (y in 0 until height) {
-                if (isColour(pixels, (y * width + column) * 4, 255, 0, 255)) {
-                    if (top < 0) top = y
-                    bottom = y
-                } else if (top >= 0) {
-                    break
+            var start = -1
+            for (y in 0..height) {
+                val hit = y < height && isColour(pixels, (y * width + column) * 4, 255, 0, 255)
+                if (hit) {
+                    if (start < 0) start = y
+                    continue
                 }
+                if (start < 0) continue
+                val run = y - start
+                runs++
+                if (shortest < 0 || run < shortest) shortest = run
+                if (top < 0 && run >= side) {
+                    top = start
+                    bottom = y - 1
+                }
+                start = -1
             }
             for (y in height - 1 downTo 0) {
                 if (isColour(pixels, (y * width + column) * 4, 0, 255, 255)) {
@@ -340,7 +355,8 @@ internal object VerticalResizeProbe {
                 "bottom_gap_pt=${if (cyanBottom >= 0) format((height - 1 - cyanBottom) / scale) else "-1.00"} " +
                 "shown_frame=$frame shown_height_px=$drawn image_height_px=$height " +
                 "last_drawn_frame=$frames last_drawn_height_px=$lastHeight " +
-                "control_top_pt=${if (controlTop >= 0) format(controlTop / scale) else "-1.00"}",
+                "control_top_pt=${if (controlTop >= 0) format(controlTop / scale) else "-1.00"} " +
+                "marker_runs=$runs shortest_run_pt=${if (shortest >= 0) format(shortest / scale) else "-1.00"}",
         )
     }
 
