@@ -76,6 +76,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   and the GraalVM X11 window compiles into its image (#374). An application that links
   `native-linux` links `-lX11 -lXext`; `-lXext` is required, for the SHAPE calls. The trap is one
   X error handler per process that chains to the one before it.
+- **Fix.** A Kotlin/Native X11 native view whose holes cover all of it no longer shows whole: its
+  container's drawing and input shapes are empty, as the GraalVM window's are (#379). The empty
+  shape now reaches `dxc_native_view_place` as a non-NULL buffer with a count of 0, which its
+  header documents apart from NULL, which clears the shape.
 - **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
   backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
   share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).
