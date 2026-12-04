@@ -1465,8 +1465,7 @@ static int dcomp_window_is_on_composition(HWND hwnd) {
                (unsigned long)ex);
         return 0;
     }
-    // The GDI route's swapchain child was of this class. (The synchronized commit's hidden
-    // zero-size child, ComposeRustSyncChild, is the composition route's own.)
+    // The GDI route's swapchain child was of this class.
     if (FindWindowExW(hwnd, NULL, L"ComposeRustSurface", NULL) != NULL) {
         printf("note: the window has the GDI route's swapchain child\n");
         return 0;
