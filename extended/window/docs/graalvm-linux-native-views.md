@@ -131,3 +131,42 @@ covers what is this window's, its pump, named as the `LinuxNativeViewSlotTest` c
 The workflow builds it with `-lX11 -lXext -lGL` and the shared C, and checks with `nm` that
 `x11_native_views.o` defines the eleven entry points the Kotlin binds and `x11_window.o` the two
 focus calls.
+
+## Assessment: the slot bookkeeping in common
+
+`X11NativeViewsBackend` (GraalVM) and `LinuxNativeViewsBackend` (Kotlin/Native,
+`native/linux/src/LinuxNativeViews.kt`) are the same state machine over the same eleven C calls:
+the `Slot` record (asked-for region and visibility, applied region, child rect, shape, mapped,
+gone), the SHAPE 1.1 check once per display, the deferred focus (`focusWaiting`), `apply` and
+`applySlot` (the flags diff, `visibleRects()` as words, map and unmap), the stacking of mapped
+containers, `answer` marking a slot gone on `GONE`, and `readFocus`'s mapping of the focus owner
+to `FocusAnswer` (a container holding the focus is moved to the scene). None of that is platform
+code: it uses only `PixelRect`, `NativeViewRegion`, `visibleRects` and `FocusAnswer`, all in
+common already.
+
+What could move to `common`, behind `@InternalWindowApi` (common already carries X11-only helpers
+such as `X11Chrome` and `X11Scale`):
+
+- `X11NativeViewCalls` as it is in this module: the eleven calls with the display and X ids as
+  `Long`, and the `OK`/`GONE`/flag/focus constants. Kotlin/Native converts at its binding
+  (`Window` is `ULong` there, the display a `CPointer`), a few lines.
+- The backend, about 200 lines, taking the calls, `display()`, `window()` and
+  `focusMayHaveMoved()` as `X11NativeViewsBackend` does now, plus `isContainer(id)` and a
+  `childDestroyed(id)` for the Kotlin/Native connection's `DestroyNotify` routing. (The GraalVM
+  pump only marks the focus dirty and lets the slot's next request answer `GONE`; both end with
+  the slot gone.)
+- `isFocusTrigger` as a function of the event's `mode` and `detail`, so Kotlin/Native keeps one
+  copy (the GraalVM pump keeps its C twin, `dxc_is_focus_trigger`).
+- The fake-calls tests (`X11NativeViewsTest`'s first two), run for both windows.
+
+What stays per window: the binding of the calls (`SharedX11NativeViewCalls` with `@CFunction` and
+`UnmanagedMemory`, about 90 lines; the cinterop one with `memScoped`, about as many), routing
+events into the backend, and when each window calls `apply` and `readFocus`.
+
+Net: about 200 of this module's 450 lines, and most of `LinuxNativeViews.kt`, become one copy.
+The cost is one more internal common API that both modules must agree on. The two copies were
+written step for step, yet this PR's review found one slip in this copy: an empty shape (holes
+covering the whole bounds) was passed as NULL, which clears the shape and shows the whole view.
+It is fixed here. Kotlin/Native passes `IntArray(0).toCValues()`, whose pointer is not promised
+to be non-null either, so it is worth the same check there. A shared copy would have one place to
+get it right. Not done in this PR.

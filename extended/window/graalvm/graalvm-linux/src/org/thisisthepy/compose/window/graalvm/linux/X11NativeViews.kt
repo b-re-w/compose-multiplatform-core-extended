@@ -165,10 +165,13 @@ internal object SharedX11NativeViewCalls : X11NativeViewCalls {
         display: Long, window: Long, child: Long, container: Long, flags: Int,
         bounds: PixelRect, childRect: PixelRect, rects: IntArray?,
     ): Int {
-        val words = if (rects == null || rects.isEmpty()) {
+        // Null clears the shape. An empty array is a shape with nothing in it, every hole
+        // covering the bounds, and is passed as memory all the same (never of size 0, which
+        // malloc does not promise to give): a null there would show the whole view.
+        val words = if (rects == null) {
             WordFactory.nullPointer<CIntPointer>()
         } else {
-            UnmanagedMemory.malloc<CIntPointer>(rects.size * 4)
+            UnmanagedMemory.malloc<CIntPointer>(maxOf(1, rects.size) * 4)
         }
         try {
             if (rects != null) for ((index, word) in rects.withIndex()) words.write(index, word)
@@ -179,7 +182,7 @@ internal object SharedX11NativeViewCalls : X11NativeViewCalls {
                 words, (rects?.size ?: 0) / 4,
             )
         } finally {
-            if (rects != null && rects.isNotEmpty()) UnmanagedMemory.free(words)
+            if (rects != null) UnmanagedMemory.free(words)
         }
     }
 

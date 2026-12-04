@@ -54,7 +54,7 @@ class X11Window @OptIn(InternalWindowApi::class) internal constructor(
      * parameter it never passes.
      */
     @OptIn(InternalWindowApi::class)
-    constructor() : this(::sharedViewsBackend, ::closeNativeWindow)
+    constructor() : this({ sharedViewsBackend(it) }, { closeNativeWindow() })
 
     override val name: String = "graalvm-linux-x11"
 
