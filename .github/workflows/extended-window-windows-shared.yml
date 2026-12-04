@@ -34,10 +34,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The probe steps run on the window's one route, DirectComposition (the GDI route is gone,
     # compose-rust #1175), which roughly halves the runs below. 90: the judged drags (four
-    # modes three runs, seven modes two runs, and one comparison way of the composition route
-    # one run a mode) add their probe runs, the 200 % run
+    # modes three runs, seven modes two runs) add their probe runs, the 200 % run
     # on windows-2025 22 more, and the lag probe script 8. 110: the states runs of the
-    # composition route's orders (16) and of the synchronized commit on and off (16).
+    # composition route (16 and 3 at 30 ms).
     timeout-minutes: 110
     defaults:
       run:
@@ -382,107 +381,26 @@ jobs:
           done
           exit $status
 
-      # The synchronized commit (Windows 11): the composition route's device is an interop
-      # compositor's, and a size change's frame is committed with the window's resize token, so DWM
-      # holds the new rectangle until the frame of its size comes (DXC_DCOMP_SYNC, on unless 0).
-      # windows-2025 is Windows 11's code base (build 26100): there it must be on, and restore and
-      # the snaps each show at most 5 % wrong frames by the bounds judge over 8 runs. Windows gives
-      # a token to a drag's size-move loop only, not to a maximise, so maximise is printed and
-      # followed in #319.
-      # windows-2022 (build 20348) has no Windows 11 composition: there it must say it fell back,
-      # and the route is gated by the steps above. DXC_DCOMP_SYNC=0 runs beside it for comparison.
-      - name: Resize probe, maximise, restore and snap, synchronized commit (Windows 11)
-        shell: bash
-        run: |
-          for way in on off; do
-            flag=$([ "$way" = off ] && echo 0 || echo 1)
-            for run in 1 2 3 4 5 6 7 8; do
-              DXC_DCOMP_SYNC=$flag PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-dcomp-sync-$way-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-dcomp-sync-$way-$run.log || true
-            done
-          done
-          for log in out/probe-dcomp-sync-*-?.log; do
-            grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; exit 1; }
-          done
-          judged() { # <way> <phases regex>: wrong frames in those phases, and their changes
-            local logs=(out/probe-dcomp-sync-$1-?.log) wrong changes
-            wrong=$(grep -h 'probe: bounds judge:' "${logs[@]}" | sed -nE 's/.*judge: [0-9]+ of [0-9]+ frames[^;]*;(.*)/\1/p' |
-              awk -v want="^($2)$" '{for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] ~ want) w += kv[2] } } END {print w + 0}')
-            changes=$(cat "${logs[@]}" | grep -cE "probe: phase ($2) at" || true)
-            echo "$wrong $changes"
-          }
-          for way in on off; do
-            grep -h 'compose-rust: dcomp: synchronized commit o[nf]' out/probe-dcomp-sync-$way-1.log | head -1 | sed "s/^/  $way: /" || true
-            grep -h 'compose-rust: dcomp: synchronized commit closed' out/probe-dcomp-sync-$way-?.log | head -2 | sed "s/^/  $way: /" || true
-            # Which size changes Windows gave no resize token (the first three per run).
-            grep -h 'compose-rust: dcomp: synchronized commit: no resize token' out/probe-dcomp-sync-$way-?.log | head -6 | sed "s/^/  $way: /" || true
-            echo "  $way: $(cat out/probe-dcomp-sync-$way-?.log | grep -c 'compose-rust: dcomp: synchronized commit [0-9]' || true) commit lines logged (the first three per window)"
-            line="synchronized commit $way:"
-            for phases in maximise restore 'left-half|back'; do
-              read -r wrong changes <<<"$(judged $way "$phases")"
-              line="$line ${phases//|/+} $wrong of $changes;"
-            done
-            echo "$line strips judge $(cat out/probe-dcomp-sync-$way-?.log | grep -c 'probe: FAULT' || true) faulty frames"
-            grep -h 'probe: BOUNDS' out/probe-dcomp-sync-$way-?.log | sed -nE 's/.*phase ([a-z-]+): picture (.*), before.*/\1 \2/p' | sort | uniq -c | sort -rn | head -6 | sed 's/^/  /' || true
-          done
-          status=0
-          if [ "${{ matrix.os }}" = windows-2025 ]; then
-            grep -q 'compose-rust: dcomp: synchronized commit on' out/probe-dcomp-sync-on-1.log || {
-              echo "windows-2025: the synchronized commit did not come on:" >&2
-              grep -h 'compose-rust: dcomp: synchronized commit' out/probe-dcomp-sync-on-1.log >&2 || true
-              status=1
-            }
-            # Maximise is reported, not gated: Windows hands out no resize token for a state
-            # change (WINDOWPOS 0x8024 and 0x4 come without one, fork-train-16), so the
-            # synchronized commit cannot hold its rectangle. That is #319.
-            read -r wrong changes <<<"$(judged on maximise)"
-            echo "maximise (reported, #319): $wrong wrong frames with the synchronized commit in $changes changes"
-            for phases in restore 'left-half|back'; do
-              read -r wrong changes <<<"$(judged on "$phases")"
-              limit=$(( (changes * 5 + 99) / 100 ))
-              if [ "$changes" -lt 20 ]; then
-                echo "${phases//|/+}: expected at least 20 changes, counted $changes" >&2; status=1
-              elif [ "$wrong" -gt "$limit" ]; then
-                echo "${phases//|/+}: $wrong wrong frames with the synchronized commit, more than 5 % of $changes ($limit)" >&2; status=1
-              fi
-            done
-          else
-            grep -q 'compose-rust: dcomp: synchronized commit off because this Windows is older' out/probe-dcomp-sync-on-1.log || {
-              echo "${{ matrix.os }}: expected the fallback for an older Windows:" >&2
-              grep -h 'compose-rust: dcomp: synchronized commit' out/probe-dcomp-sync-on-1.log >&2 || true
-              status=1
-            }
-          fi
-          exit $status
-
-      # One way to commit a growth (a maximise): in WM_SIZE, after the rectangle. #320's other
-      # ways (DXC_DCOMP_GROW, DXC_DCOMP_TRANSITIONS) were alternate drawing paths and are gone:
-      # none was measurably better (run 45939620888, 24 maximises each: ahead and ahead-noflush
-      # cut the frame on every maximise on both runners, wmsize-flush 16 + 2 of 24 against
-      # wmsize's 19 on windows-2025, both clean on windows-2022). No source may read them, and
-      # the window says it commits a growth in WM_SIZE. #319: a maximise, measured by the bounds
-      # judge.
-      - name: One way to commit a growth, in WM_SIZE; nothing in the composition reaches past the frame
+      # #319: a maximise, measured by the bounds judge.
+      - name: Nothing in the composition reaches past the frame; a maximise shows at most 5 % wrong frames
         if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
         shell: bash
         run: |
           set -uo pipefail
           status=0
-          if grep -nE 'getenv\("DXC_DCOMP_(GROW|TRANSITIONS|BACKING)"\)' c/*.c c/*.cpp c/*.h; then
-            echo "the window still reads DXC_DCOMP_GROW, DXC_DCOMP_TRANSITIONS or DXC_DCOMP_BACKING" >&2; status=1
-          fi
-          grep -q 'compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, after the rectangle' out/probe-dcomp-states-1.log || {
-            echo "the window did not say it commits a growth in WM_SIZE" >&2; status=1
-          }
           # #319: on windows-2025, in the composition after a maximise's WM_SIZE, DWM composed the
           # window at its restored rectangle without cutting away its invisible resize borders, and
           # the one-colour backing behind the frame (32768 px from the client area's top left)
           # filled them: the picture read x 8-638 y 1-478 against 8-631/1-471 before, 7 px past the
           # client area on the right and bottom only, with the old picture's strips (run
           # 47338589144: 33 of 57 maximises; the next composition was right). Nothing in the
-          # window's composition may reach past its frame, so the window has no backing, and a
-          # maximise then shows at most 5 % frames that are neither before nor after by the bounds
-          # judge, on its own (not summed with restore), over the states runs, on both runners.
-          # The first states run keeps its maximise frames as BMP files.
+          # window's composition may reach past its frame, so the window has no backing and no
+          # switch for one, and a maximise then shows at most 5 % frames that are neither before
+          # nor after by the bounds judge, on its own (not summed with restore), over the states
+          # runs, on both runners. The first states run keeps its maximise frames as BMP files.
+          if grep -nE 'getenv\("DXC_DCOMP_BACKING"\)' c/*.c c/*.cpp c/*.h; then
+            echo "the window still reads DXC_DCOMP_BACKING" >&2; status=1
+          fi
           if grep -h 'compose-rust: dcomp: backing under the frame' out/probe-dcomp-states-1.log; then
             echo "the window still puts a backing behind its frame" >&2; status=1
           fi
@@ -496,6 +414,34 @@ jobs:
             echo "maximise: expected at least 20 maximises, counted $changes" >&2; status=1
           elif [ "$wrong" -gt "$limit" ]; then
             echo "maximise: $wrong wrong frames, more than 5 % of $changes ($limit)" >&2; status=1
+          fi
+          exit $status
+
+      # The handoff gate (#319): every size change is painted into the window's redirection
+      # surface and the frames at rest go to the composition visual. The switch each way must
+      # show no wrong frame: the frames DWM presented during each handoff (and the first after
+      # a handoff back to the visual) are judged by the bounds judge, over the states runs above.
+      - name: The handoff between the visual and the redirection surface shows no wrong frame (#319)
+        if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs=$(ls out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
+          read -r handoffs frames wrong <<<"$(grep -h 'probe: handoff judge:' $logs |
+            sed -nE 's/.*judge: ([0-9]+) handoffs .*, ([0-9]+) frames at them, ([0-9]+) wrong.*/\1 \2 \3/p' |
+            awk '{h += $1; f += $2; w += $3} END {print h + 0, f + 0, w + 0}')"
+          changes=$(cat $logs | grep -cE 'probe: phase (maximise|restore|left-half|back) at' || true)
+          echo "handoff gate: $handoffs handoffs in $changes size changes, $frames frames at them, $wrong wrong"
+          grep -h 'probe: HANDOFF' $logs | head -20 || true
+          status=0
+          if [ "$handoffs" -lt "$changes" ]; then
+            echo "expected a handoff for every size change ($changes), counted $handoffs" >&2; status=1
+          fi
+          if [ "$frames" -lt 1 ]; then
+            echo "no frame was presented at a handoff, so the gate judged nothing" >&2; status=1
+          fi
+          if [ "$wrong" -gt 0 ]; then
+            echo "$wrong frames at a handoff are neither the state before nor after their change" >&2; status=1
           fi
           exit $status
 
@@ -520,8 +466,8 @@ jobs:
       # gated: waiting for a composition before every step (fix/926, the pace cost the owner
       # accepted) merges fast moves, and fork-train-4 (45064211320) had the removed GDI route
       # covering 43 to 100 % with 1 faulty frame of 809 judged. These were the GDI route's gates;
-      # with GDI gone they are DirectComposition's (compose-rust #1175). One comparison way of
-      # the same route is printed beside it, not gated.
+      # with GDI gone they are DirectComposition's (compose-rust #1175). Every drag step is
+      # painted into the window's redirection surface (#319).
       #
       # WARP (these runners) waits for a composition in BeginDraw, about 20 ms a step, so a step
       # here takes as long as a composition and the see-through fault is rarer than on a real
@@ -531,25 +477,16 @@ jobs:
         shell: bash
         run: |
           modes="drag-left drag-top drag-topleft drag-fast drag-right drag-bottom drag-bottomright drag-topright drag-bottomleft drag-mixed drag-slow"
-          # Beside the route, one other way of the composition route, by its switch (printed,
-          # one run a mode):
-          #   dcomp               the route's own order (DXC_DCOMP_DRAG=sized, the default): every
-          #                       step the frame written, a composition waited for, the rectangle,
-          #                       the commit in WM_SIZE
-          #   dcomp-order         the order before: a step that shrinks committed first and waited
-          #                       for, one that grows committed after, no wait before a step
-          routes="dcomp dcomp-order"
+          routes="dcomp"
           switches() { # <route>: the environment that gives it
             case "$1" in
               dcomp) echo "DXC_REPORT_LATENCY=1" ;;
-              dcomp-order) echo "DXC_DCOMP_DRAG=order" ;;
             esac
           }
           for route in $routes; do
             for mode in $modes; do
               runs="1 2 3"
               case $mode in drag-left|drag-top|drag-topleft|drag-fast) ;; *) runs="1 2" ;; esac
-              case $route in dcomp) ;; *) runs="1" ;; esac
               for run in $runs; do
                 env $(switches $route) DXC_REPORT_LATENCY=1 PROBE_SAVE="out\\frames-judge-$route-$mode-$run" ./out/win32_resize_probe.exe $mode > out/judge-$route-$mode-$run.log 2>&1 || true
               done
@@ -562,7 +499,7 @@ jobs:
           field() { # <regex with one group> <line>
             sed -nE "s/$1/\1/p" <<<"$2"
           }
-          echo "judged drags (dcomp 3 runs of the first four modes, 2 of the others; comparisons 1): mode, route, composed frames in the drag, judged, faulty anchor, faulty see-through (of them: frame of another size, size unreadable), worst shift px, widest see-through px"
+          echo "judged drags (dcomp 3 runs of the first four modes, 2 of the others): mode, route, composed frames in the drag, judged, faulty anchor, faulty see-through (of them: frame of another size, size unreadable), worst shift px, widest see-through px"
           printf '%-13s %-18s %9s %7s %13s %18s %10s %10s %12s\n' mode route composed judged anchor see-through other-size unreadable worst-shift
           gate_judged=0 gate_faulty=0
           rm -f out/judge-totals.txt
@@ -650,15 +587,12 @@ jobs:
             echo "judged dcomp (the gate): $gate_faulty faulty of $gate_judged judged frames, limit 2 %"
             test "$((gate_faulty * 50))" -le "$gate_judged" || { echo "dcomp: $gate_faulty faulty of $gate_judged judged frames in the judged drags, above 2 %" >&2; status=1; }
           fi
-          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go). dcomp-order is a comparison, printed, not gated."
+          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go)."
           echo "judged drags, every mode together: route, faulty frames of judged frames"
           for route in $routes; do
             awk -v r="$route" '$1 == r { j += $2; f += $3 } END { if (j > 0) printf "judged total %s: %d faulty of %d judged (%.1f %%)\n", r, f, j, 100 * f / j }' out/judge-totals.txt 2>/dev/null || true
           done
           for route in $routes; do
-            grep -h 'dcomp: drag timing' out/judge-$route-drag-topleft-1.log | head -2 | sed "s/^/  $route drag-topleft /" || true
-          done
-          for route in dcomp dcomp-order; do
             echo "first judged faults, $route (run 1 of each mode):"
             for mode in $modes; do
               grep -h 'probe: calibrated at rest\|probe: calibration:\|edge: pressed at\|sides moved over\|pace moves' out/judge-$route-$mode-1.log | head -6 | sed "s/^/  $mode /" || true
@@ -667,20 +601,16 @@ jobs:
           done
           exit $status
 
-      # The known limit before Windows 11 (README, "DirectComposition is the only route"): with
-      # plain commits the rectangle (USER32) and the commit are two changes to DWM, and a step
-      # that moves the window's origin can split across two compositions, the picture sliding by
-      # the step. Measured at 1 split in 79 origin-moving steps (run 44985517612, windows-2025
-      # before the synchronized commit). Gated at 2 % (split_gate, c/test/split-gate.sh): the
-      # measured 1.3 % passes, and twice that rate, or one split in every 50 steps, does not.
+      # Splits of origin-moving drag steps (README, "A size change"): a step that moves the
+      # window's origin whose picture is shown at the other origin for a composition, the picture
+      # sliding by the step. Every drag step is painted into the redirection surface in WM_SIZE,
+      # which DWM moves and resizes with the window, on every Windows. Gated at 2 % (split_gate,
+      # c/test/split-gate.sh), the bound this step had for the plain commits before #319.
       #
       # The splits are counted by the border judges, which need DWMWA_BORDER_COLOR (build 22000).
       # windows-2022 (Server 2022, build 20348) has no border colour, so a split cannot be seen
-      # there; this step says so and checks that the judges really report "not available". The
-      # plain commits are measured where they can be: windows-2025 with DXC_DCOMP_SYNC=0, which
-      # is the commit Windows 10 and Server 2022 get. With the synchronized commit (the default on
-      # windows-2025) the strict gate of the judged drags above applies.
-      - name: Resize probe, plain-commit splits of origin-moving drag steps (the limit before Windows 11)
+      # there; this step says so and checks that the judges really report "not available".
+      - name: Resize probe, splits of origin-moving drag steps
         if: always() && steps.build_probe.outcome == 'success'
         shell: bash
         run: |
@@ -689,20 +619,19 @@ jobs:
           modes="drag-left drag-top drag-topleft"
           for mode in $modes; do
             for run in 1 2 3; do
-              DXC_DCOMP_SYNC=0 DXC_REPORT_LATENCY=1 ./out/win32_resize_probe.exe $mode > out/split-plain-$mode-$run.log 2>&1 || true
+              DXC_REPORT_LATENCY=1 ./out/win32_resize_probe.exe $mode > out/split-plain-$mode-$run.log 2>&1 || true
             done
           done
           status=0
           for log in out/split-plain-*.log; do
             grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; status=1; }
           done
-          grep -h 'compose-rust: dcomp: synchronized commit' out/split-plain-drag-left-1.log | head -1 || true
           if grep -q 'probe: anchor .* not available' out/split-plain-*.log; then
             if [ "${{ matrix.os }}" = windows-2025 ]; then
               echo "the border judges are not available on windows-2025, where DWMWA_BORDER_COLOR exists" >&2
               exit 1
             fi
-            echo "plain-commit splits on ${{ matrix.os }}: not measurable (no DWMWA_BORDER_COLOR before build 22000); the limit is gated on windows-2025 with DXC_DCOMP_SYNC=0"
+            echo "splits on ${{ matrix.os }}: not measurable (no DWMWA_BORDER_COLOR before build 22000); the limit is gated on windows-2025"
             exit $status
           fi
           # Origin-moving steps: the window's own step lines for the left, top and top-left edges.

@@ -19,22 +19,23 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   route's swapchain child, are gone too. The resize probe's gates the GDI route had (the bounds
   judge, the judged drags at 2 %, every drag settling within 2 px) are now DirectComposition's.
 
-- **Change.** A size change that only grows (a maximise) outside a drag has one way to the
-  screen on the DirectComposition route: its frame, drawn ahead, is committed in `WM_SIZE` after
-  the rectangle. #320 measured three more timings (run 45939620888, 24 maximises each): a commit
-  before the rectangle was cut by the old one on every maximise on both runners, and a
-  composition's wait before the commit (16 + 2 wrong of 24 on windows-2025) was no better than
-  none (19 of 24). None of them is kept, and no variable selects one.
-
-- **Fix.** A maximise on the Windows window no longer shows a frame it never drew (#319). On
-  windows-2025, in the composition right after the maximise's `WM_SIZE`, DWM composed the
-  window at its restored rectangle without cutting away its invisible resize borders, and the
-  one-colour backing behind the frame, which reached 32768 px right and down from the client
-  area, filled them: the old picture plus 7 px on the right and bottom (x 8-638 y 1-478), in
-  33 of 57 maximises (run 47338589144). The backing is gone, with `DXC_DCOMP_BACKING`: the
-  window's composition is the frame's visual alone, clipped to the frame. A grown rectangle
-  composed before its frame now shows the desktop beside the old picture for that composition
-  instead of one colour. The probe gates a maximise on its own at 5 % wrong frames.
+- **Fix.** A maximise, restore or snap on the Windows window no longer shows a frame of
+  another size (#319). Windows hands out the resize token that binds a commit to the window's
+  rectangle only inside the size-move loop; every other size change reached DWM as two
+  changes, the commit and the rectangle, a composition apart (run 47352794065: on windows-2025
+  the new frame cut to the old rectangle, on windows-2022 the old picture at the new origin).
+  Now every size change, edge drags included, is painted into the window's GDI redirection
+  surface in `WM_SIZE`, which DWM resizes together with the window (the old GDI route measured
+  0 and 1 of 114 maximise and restore frames wrong, run 47307919692); at rest frames go to the
+  DirectComposition visual. The handoffs show the same picture at the same size on both sides:
+  to the redirection surface before the window takes the size, back to the visual in the
+  commit of a frame of the settled size. The window keeps its redirection bitmap. The
+  one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
+  from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
+  `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
+  this replaces, are gone. The synchronized commit (the interop compositor's device, the resize
+  token, `DXC_DCOMP_SYNC`) is gone too: a size change commits nothing, so it had nothing left to
+  carry. The probe gates the frames at each handoff.
 
 ### Base and coordinates
 

@@ -52,6 +52,8 @@ static int failures;
 #define CHECK(condition) \
     do { if (!(condition)) { printf("fail: %s (line %d)\n", #condition, __LINE__); failures++; } } while (0)
 
+#include "win32_route_test.h"
+
 // EXT-WIN-13: nothing under extended/window names a renderer. The toasts wake whatever the
 // application registered with dxc_notify_set_wake when an answer arrives, and no one before.
 static int ext_win_13_wakes;
@@ -1461,13 +1463,15 @@ static int nv_above(HWND above, HWND below) {
     return 0;
 }
 
-// DirectComposition is the window's only route (compose-rust #1175). A window on it has no
-// redirection surface (WS_EX_NOREDIRECTIONBITMAP) and no swapchain child window: the GDI route had
-// both. What the window took is read from the window itself, not from the log.
+// DirectComposition is the window's only route (compose-rust #1175), with no swapchain child
+// window (the GDI route had one). The window keeps its redirection surface: size changes are
+// painted into it (#319), so it is not made with WS_EX_NOREDIRECTIONBITMAP. What the window took
+// is read from the window itself, not from the log.
 static int dcomp_window_is_on_composition(HWND hwnd) {
     LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    if ((ex & WS_EX_NOREDIRECTIONBITMAP) == 0) {
-        printf("note: the window has a redirection surface (ex style 0x%08lx)\n", (unsigned long)ex);
+    if ((ex & WS_EX_NOREDIRECTIONBITMAP) != 0) {
+        printf("note: the window has no redirection surface to paint a size change into (ex style 0x%08lx)\n",
+               (unsigned long)ex);
         return 0;
     }
     // The GDI route's swapchain child was of this class. (The synchronized commit's hidden
@@ -2337,6 +2341,7 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
 int main(int argc, char **argv) {
     ext_win_13_toasts_wake_the_registered_callback();
     resize_decisions();
+    route_tests();
     resize_predraw_decisions();
     probe_judge_arithmetic();
     function_keys_reach_the_scene();

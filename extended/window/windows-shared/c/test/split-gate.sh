@@ -1,5 +1,5 @@
-# The plain-commit split gate (README, "DirectComposition is the only route": the known limit
-# before Windows 11). Sourced by the workflow and by split-gate-test.sh.
+# The split gate on origin-moving drag steps (README, "A size change"; the bound the plain
+# commits had before #319). Sourced by the workflow and by split-gate-test.sh.
 #
 # split_gate <splits> <origin_steps> <ceiling_per_mille>
 #   Prints one line. Returns 0 when splits / origin_steps <= ceiling_per_mille / 1000, 1 when

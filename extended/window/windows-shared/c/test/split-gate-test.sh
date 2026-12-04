@@ -26,7 +26,7 @@ expect 0 0 79 20
 expect 0 1 50 20
 expect 1 2 79 20
 expect 1 3 100 20
-# A ceiling of zero (the synchronized commit): any split fails.
+# A ceiling of zero: any split fails.
 expect 0 0 120 0
 expect 1 1 120 0
 # Nothing measured is not a pass.
