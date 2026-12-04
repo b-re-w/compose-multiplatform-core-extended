@@ -15,7 +15,12 @@ import org.thisisthepy.compose.window.WindowCaption
 import org.thisisthepy.compose.window.WindowEdge
 import org.thisisthepy.compose.window.X11Chrome
 import org.thisisthepy.compose.window.atspi.AtspiWindow
+import org.thisisthepy.compose.window.FocusAnswer
 import org.thisisthepy.compose.window.FramePresentRecord
+import org.thisisthepy.compose.window.InternalWindowApi
+import org.thisisthepy.compose.window.NativeViewSlots
+import org.thisisthepy.compose.window.NativeViewSlotsBackend
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.ResizeStats
 import org.thisisthepy.compose.window.SystemTheme
 import org.thisisthepy.compose.window.TextScale
@@ -34,8 +39,23 @@ import org.thisisthepy.compose.window.X11Events
  * module. This class opens the window, reads what C queued, and hands it to the listener.
  * Calls go down through [X11Natives]. The one call that comes back up is the frame painter
  * in [X11Upcalls], used while a resize is being handled.
+ *
+ * [viewsBackend] makes the backend of the window's native views, and [closeWindow] is what
+ * closing does to the C window once the views are out: a test gives its own of both.
  */
-class X11Window : WindowPlatform {
+class X11Window @OptIn(InternalWindowApi::class) internal constructor(
+    viewsBackend: (X11Window) -> X11ViewsBackend,
+    private val closeWindow: () -> Unit,
+) : WindowPlatform {
+
+    /**
+     * A window whose native views are placed through linux-shared's C. Kept apart from the
+     * constructor above so that a caller is not made to opt in to [InternalWindowApi] by a
+     * parameter it never passes.
+     */
+    @OptIn(InternalWindowApi::class)
+    constructor() : this({ sharedViewsBackend(it) }, { closeNativeWindow() })
+
     override val name: String = "graalvm-linux-x11"
 
     private var listener: WindowListener? = null
@@ -84,6 +104,43 @@ class X11Window : WindowPlatform {
     private var fullscreen = false
     private var closed = false
 
+    // Whether the window has the keyboard, as the server last said. Not key until it says so: a
+    // window opens without the focus, and asks for it.
+    private var key = false
+
+    // A slot was detached or found gone, so the focus may have moved: read at the end of the turn,
+    // with what the C heard (dxc_native_take_focus_dirty).
+    private var focusDirty = false
+
+    /** The display while the window is open, 0 before and after. */
+    internal val openDisplay: Long get() = if (closed) 0 else queuePointer
+
+    /** The window's X id while it is open, 0 before and after. */
+    internal val openWindowId: Long get() = if (closed) 0 else windowPointer
+
+    @OptIn(InternalWindowApi::class)
+    private val viewBackend: X11ViewsBackend = viewsBackend(this)
+
+    // The views answer as a closed window's once close has run: no handle to make a view
+    // against and nothing attached, whatever the backend would say.
+    @OptIn(InternalWindowApi::class)
+    private val slots = NativeViewSlots(
+        object : NativeViewSlotsBackend by viewBackend {
+            override val parentHandle: Long get() = if (closed) 0 else viewBackend.parentHandle
+
+            override fun attach(id: Int, handle: Long): Boolean = !closed && viewBackend.attach(id, handle)
+        },
+        key = false,
+    )
+
+    /**
+     * The platform views placed in this window, such as a web view's X window the caller made
+     * against [NativeViews.parentHandle] (this window's X id). Focus moving into and out of them
+     * arrives through [WindowListener.onEvent].
+     */
+    @OptIn(InternalWindowApi::class)
+    override val nativeViews: NativeViews get() = slots
+
     // The last press of the primary button, in window pixels and on the monotonic clock, which
     // is where a press in the caption the scene draws was made.
     private var pressX = 0f
@@ -130,6 +187,8 @@ class X11Window : WindowPlatform {
         } finally {
             title.close()
         }
+        // linux-shared's X error handler, first in the process, ahead of the native views' requests.
+        installX11ErrorTrap()
         windowBuffer = out.rawValue()
         windowPointer = out.readWord<Pointer>(0).rawValue()
         queuePointer = out.readWord<Pointer>(24).rawValue()
@@ -141,15 +200,26 @@ class X11Window : WindowPlatform {
         return true
     }
 
+    @OptIn(InternalWindowApi::class)
     override fun pump(timeoutMillis: Long) {
         X11Natives.pump(timeoutMillis.coerceAtLeast(0) / 1000.0)
         if (eventBuffer == 0L) return
+        if (X11Natives.takeFocusDirty() != 0 || focusDirty) readFocus()
         while (X11Natives.pollEvent(WordFactory.pointer<Pointer>(eventBuffer)) != 0) {
             if (WordFactory.pointer<Pointer>(eventBuffer).readInt(0) == EVENT_TEXT_PASTE) {
                 takePaste()?.let { listener?.onEvent(WindowEvent(WindowEvent.TEXT_COMMIT, 0f, 0f, 0, 0, 0, 0, it)) }
                 continue
             }
-            for (event in x11Events.heard(read(eventBuffer))) {
+            val record = read(eventBuffer)
+            // Motion and buttons over a native view came up from a view whose client does not
+            // take them. The pointer is the view's there, so the scene does not hear them.
+            if ((record.kind == WindowEvent.POINTER_MOVE || record.kind == WindowEvent.POINTER_DOWN ||
+                    record.kind == WindowEvent.POINTER_UP) &&
+                slots.covers(record.x.toDouble(), record.y.toDouble())
+            ) {
+                continue
+            }
+            for (event in x11Events.heard(record)) {
                 when (event.kind) {
                     WindowEvent.POINTER_DOWN -> if (event.buttons and WindowEvent.PRIMARY_HELD != 0 &&
                         !event.isSecondaryPress
@@ -198,6 +268,38 @@ class X11Window : WindowPlatform {
         accessibility.setGeometry(size.width, size.height, size.scale)
         if (presented) accessibility.join()
         accessibility.pump(isFocused)
+        // Last, so what the listener asked for in this turn goes out with it. A frame drawn
+        // since then has already given the native views their places, when it was presented.
+        if (!closed) viewBackend.apply()
+    }
+
+    /**
+     * Asks the server where the keyboard focus is, and reports what changed: a native view
+     * gaining or losing the focus, and the window becoming key or not
+     * ([WindowListener.onFocusChanged]). Focus events alone cannot say this: a top level that
+     * loses the focus to one of its own native views hears a FocusOut, and so does one that
+     * loses it to another application.
+     */
+    @OptIn(InternalWindowApi::class)
+    private fun readFocus() {
+        focusDirty = false
+        if (closed) return
+        val answer = viewBackend.readFocus() ?: return
+        val heard = slots.focusChanged(answer)
+        val now = answer != FocusAnswer.Outside
+        // Keys that come up from a view while it has the focus are dropped, and the input
+        // method has the keyboard only while the scene has it.
+        X11Natives.setFocus(if (now) 1 else 0, if (now && slots.focused != null) 1 else 0)
+        for (event in heard) listener?.onEvent(event)
+        if (key != now) {
+            key = now
+            listener?.onFocusChanged(now)
+        }
+    }
+
+    /** A native view was detached or found gone: the focus is read again at the end of the turn. */
+    internal fun focusMayHaveMoved() {
+        focusDirty = true
     }
 
     /**
@@ -208,7 +310,9 @@ class X11Window : WindowPlatform {
     override fun wake() = X11Natives.wake()
 
     /** Whether the window has the keyboard, as the server last said. */
-    val isFocused: Boolean get() = X11Natives.windowFocused() != 0
+    val isFocused: Boolean get() = key
+
+    override val isKey: Boolean get() = key
 
     /** Where the window's top left corner is on the screen, in pixels. */
     fun originOnScreen(): Pair<Int, Int> {
@@ -302,6 +406,8 @@ class X11Window : WindowPlatform {
         frameWanted = false
         presented = true
         X11Natives.frameEnd(WordFactory.pointer<Pointer>(queuePointer))
+        // The native views move with the frame just presented, not ahead of it.
+        if (!closed) viewBackend.apply()
         val window = measure()
         countSizes(window)
         val (width, height) = if (strictResizeAccounting) serverSize() else window.width to window.height
@@ -517,13 +623,18 @@ class X11Window : WindowPlatform {
         listener?.onContextMenuChosen(-1)
     }
 
+    /**
+     * Closes the window: every native view is detached first, in the order they were attached,
+     * so each is hidden, given back to the root and kept for its caller to destroy, and the
+     * keyboard is back with the scene, while the window still exists. Safe to call more than once.
+     */
+    @OptIn(InternalWindowApi::class)
     override fun close() {
         if (closed) return
+        slots.detachAll()
         closed = true
         accessibility.close()
-        X11Upcalls.clearFramePainter()
-        X11Natives.windowAction(ACTION_CLOSE)
-        X11Natives.pump(0.0)
+        closeWindow()
         freeBuffer(eventBuffer)
         freeBuffer(windowBuffer)
         freeBuffer(textBuffer)
@@ -539,6 +650,21 @@ class X11Window : WindowPlatform {
     }
 
     private companion object {
+        @OptIn(InternalWindowApi::class)
+        fun sharedViewsBackend(window: X11Window): X11ViewsBackend = X11NativeViewsBackend(
+            SharedX11NativeViewCalls,
+            display = { window.openDisplay },
+            window = { window.openWindowId },
+            focusMayHaveMoved = { window.focusMayHaveMoved() },
+        )
+
+        /** What closing does to the C window: the frame painter dropped, and the window closed. */
+        fun closeNativeWindow() {
+            X11Upcalls.clearFramePainter()
+            X11Natives.windowAction(ACTION_CLOSE)
+            X11Natives.pump(0.0)
+        }
+
         // 4 MiB, the most one X11 property read returns: a longer clipboard answers empty.
         const val TEXT_CAPACITY = 4 * 1024 * 1024
         // dxc_native_window_action's numbers.
