@@ -295,7 +295,8 @@ static void check_scroll_phases(NSWindow *window, void *view_pointer) {
     };
     int count = (int)(sizeof cases / sizeof cases[0]);
     for (int index = 0; index < count; index++) {
-        [view scrollWheel:scroll_event(cases[index].vertical, cases[index].unit, cases[index].phase, cases[index].momentum)];
+        NSEvent *scroll = scroll_event(cases[index].vertical, cases[index].unit, cases[index].phase, cases[index].momentum);
+        [view scrollWheel:scroll];
         int read = 0;
         while (dxc_native_poll_event(&event)) {
             if (event.kind == DXC_EVENT_SCROLL) {
@@ -313,7 +314,8 @@ static void check_scroll_phases(NSWindow *window, void *view_pointer) {
                   "case %d: the momentum phase is %d, got %d", index, cases[index].code_point, event.code_point);
             CHECK(((event.buttons & DXC_SCROLL_PRECISE) != 0) == cases[index].precise,
                   "case %d: precise is %d, buttons 0x%x", index, cases[index].precise, event.buttons);
-            CHECK(event.time_millis > 0, "case %d: the record has the event's time", index);
+            CHECK(event.time_millis == (int64_t)(scroll.timestamp * 1000.0),
+                  "case %d: the record has the event's time, got %lld", index, (long long)event.time_millis);
         }
         CHECK(read == 1, "case %d: one raw scroll record, got %d", index, read);
     }
