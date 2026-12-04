@@ -410,6 +410,10 @@ class X11Window : WindowPlatform {
      * A caller with several windows pumps once per turn, on any one of them: the wait is for the
      * shared connection (and the wake pipe of every open window, and the bus socket of an open
      * file dialog), so pumping each window in turn would multiply it. Pumping a window that is closed does nothing.
+     *
+     * When the process has loaded GLib (a WebKitGTK view does), the wait is also for the default
+     * GLib main context, and what it has ready is dispatched in the same call, after the X events
+     * are read and before they are delivered (docs/x11-glib-pump.md).
      */
     override fun pump(timeoutMillis: Long) {
         connection?.pump(timeoutMillis)
