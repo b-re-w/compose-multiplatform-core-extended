@@ -68,6 +68,11 @@ internal class MacosWindowDelegate(private val owner: MacosWindow) : NSObject(),
         owner.backingChanged()
     }
 
+    // The display clock follows the window to the other screen's refresh.
+    override fun windowDidChangeScreen(notification: NSNotification) {
+        owner.clock.screenChanged()
+    }
+
     override fun windowWillEnterFullScreen(notification: NSNotification) {
         owner.beginFullScreen()
     }

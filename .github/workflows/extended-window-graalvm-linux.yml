@@ -53,6 +53,8 @@ jobs:
         run: |
           mkdir -p build
           cc -c -O2 -fPIC -Wall -o build/x11_window.o c/x11_window.c
+          # The native view slots' C, shared with native/linux (docs/linux-native-views.md).
+          cc -c -O2 -fPIC -Wall -I../../linux-shared/c -o build/x11_native_views.o ../../linux-shared/c/x11_native_views.c
 
       - name: The buttons of a pointer event use the encoding common names
         working-directory: extended/window/graalvm/graalvm-linux
