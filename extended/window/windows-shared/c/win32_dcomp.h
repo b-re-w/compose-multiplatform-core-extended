@@ -77,6 +77,11 @@ const char *dxc_dcomp_synchronized(dxc_dcomp *comp);
  * back to dxc_dcomp_commit where the device is plain or the call fails. As dxc_dcomp_commit.
  */
 int dxc_dcomp_commit_synchronized(dxc_dcomp *comp, HANDLE token);
+/**
+ * Puts the visual on the window (shown 1) or takes it off (0), so the window shows its GDI
+ * redirection surface (#319). Takes effect at the next commit. Zero on success.
+ */
+int dxc_dcomp_set_shown(dxc_dcomp *comp, int shown);
 /** Waits until DWM has taken the last commit (IDCompositionDevice::WaitForCommitCompletion). */
 void dxc_dcomp_wait(dxc_dcomp *comp);
 

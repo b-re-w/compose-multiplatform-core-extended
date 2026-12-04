@@ -57,6 +57,9 @@ struct dxc_dcomp {
     // DCompositionCreateDevice2's and commits are plain. why_plain says why.
     IUnknown *partner6;
     const char *why_plain;
+    // 1 while the visual is taken off the window (dxc_dcomp_set_shown), so the window shows its
+    // redirection surface; a tree made again keeps it off.
+    int off;
 };
 
 namespace {
@@ -293,7 +296,7 @@ bool build_tree(dxc_dcomp *comp) {
     HRESULT visual = SUCCEEDED(target) ? comp->device->CreateVisual(&comp->visual) : E_ABORT;
     HRESULT content = SUCCEEDED(visual) ? comp->visual->SetContent(comp->surfaces[0]) : E_ABORT;
     HRESULT clipped = SUCCEEDED(content) ? apply_clip(comp) : E_ABORT;
-    HRESULT root = SUCCEEDED(clipped) ? comp->target->SetRoot(comp->visual) : E_ABORT;
+    HRESULT root = SUCCEEDED(clipped) ? comp->target->SetRoot(comp->off ? nullptr : comp->visual) : E_ABORT;
     fprintf(stderr,
             "compose-rust: dcomp: tree for window %p: CreateSurfaceFactory 0x%08lx CreateVirtualSurface 0x%08lx "
             "(%d of %dx%d) CreateTargetForHwnd 0x%08lx CreateVisual 0x%08lx SetContent 0x%08lx SetClip 0x%08lx "
@@ -468,6 +471,18 @@ extern "C" int dxc_dcomp_commit(dxc_dcomp *comp) {
     }
     fprintf(stderr, "compose-rust: dcomp: the device was made again\n");
     return 1;
+}
+
+extern "C" int dxc_dcomp_set_shown(dxc_dcomp *comp, int shown) {
+    if (comp == nullptr || comp->target == nullptr) return -1;
+    HRESULT hr = comp->target->SetRoot(shown ? comp->visual : nullptr);
+    if (FAILED(hr)) {
+        fprintf(stderr, "compose-rust: dcomp: error: SetRoot(%s) failed 0x%08lx\n", shown ? "visual" : "none",
+                static_cast<unsigned long>(hr));
+        return -1;
+    }
+    comp->off = shown ? 0 : 1;
+    return 0;
 }
 
 extern "C" void dxc_dcomp_wait(dxc_dcomp *comp) {

@@ -152,7 +152,7 @@ Read when a window opens. The defaults are what the probe runs below measured.
 | `DXC_DCOMP_SURFACES` | `1`, `2` (default), `3` | How many surfaces take turns. |
 | `DXC_DCOMP_UPLOAD` | `on12` | Write the surfaces with the D3D11On12 device. |
 | `DXC_DRAG_FLUSH` | `0` | Leaves out the wait for a composition before a drag step. |
-| `DXC_REPORT_LATENCY` | any | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) and, on the DirectComposition route, whether the step's frame was `committed first` (before the rectangle) or `committed in WM_SIZE`. |
+| `DXC_REPORT_LATENCY` | any | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) (the frame of every step is copied into the redirection surface in `WM_SIZE`). |
 
 `DXC_DCOMP` is no longer read. `DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`,
 `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH` named the GDI route's swapchain child and are gone
@@ -193,8 +193,9 @@ What is asked for during a frame is given to the windows after that frame is pre
 at the end of the next pump.
 
 The visual's target is made below the window's child windows (`CreateTargetForHwnd` with
-topmost false), so DWM composes the slots above the frame. The window has no GDI surface, so a
-container is a layered child window (Windows 8 and later, as the application's manifest
+topmost false), so DWM composes the slots above the frame. During a size change the frame is
+copied into the window's redirection surface cut around the shown slots. A container is a
+layered child window (Windows 8 and later, as the application's manifest
 declares) for a view that draws with GDI; where one cannot be made the window says so on
 standard error.
 
