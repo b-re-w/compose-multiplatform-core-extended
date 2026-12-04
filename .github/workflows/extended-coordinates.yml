@@ -31,6 +31,7 @@ jobs:
             extended/window/scripts
             buildSrc-fork/repos.gradle
             settings-plugin-management-fork.gradle
+            /gradle.properties
             gradlew
             gradle/wrapper
             .github/workflows
