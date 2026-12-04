@@ -238,7 +238,7 @@ jobs:
           }
           for route in dcomp; do
             for run in 1 2 3 4 5 6 7 8; do
-              PROBE_DRAW_MS=5 PROBE_SAVE="out\\frames-$route-drag245-ahead-$run" ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-ahead-$run.log || true
+              PROBE_AUDIT="out\\audit-drag245-$run" PROBE_DRAW_MS=5 PROBE_SAVE="out\\frames-$route-drag245-ahead-$run" ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-ahead-$run.log || true
             done
           done
           for log in out/probe-*-drag245-*-?.log; do
@@ -787,6 +787,16 @@ jobs:
               echo "judged2x $mode $route: ${anchor:-not judged} ${see} ${follow}"
             done
           done
+
+      # The drag245 audit (PROBE_AUDIT, instrumentation of the probe only): per run, the first
+      # 40 frames the strip judge flags and up to 8 it passes, each as a BMP, and audit.txt with
+      # the window, client and DWM frame rects at capture, the size drawn and the judge's readings.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shared-drag245-audit-${{ matrix.os }}
+          if-no-files-found: warn
+          path: extended/window/windows-shared/out/audit-drag245-*/
 
       - uses: actions/upload-artifact@v4
         if: always()
