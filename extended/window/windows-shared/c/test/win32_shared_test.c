@@ -9,12 +9,15 @@
 #include <string.h>
 #include <windows.h>
 #include <wchar.h>
+#include <io.h>
+#include <fcntl.h>
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
 #include "win32_ime_text.h"
 #include "win32_wheel.h"
 #include "win32_pan.h"
+#include "win32_direct_manipulation.h"
 #include "win32_keys.h"
 #include "win32_caption.h"
 #include "win32_multi.h"
@@ -961,6 +964,77 @@ static void pointer_events_carry_the_message_time(void) {
 // a notch away from the reader (WM_MOUSEWHEEL, positive delta) asks for what is above, a
 // negative y, and a tilt to the right (WM_MOUSEHWHEEL, positive) for what is to the right, a
 // positive x. Both in lines, the notches times the lines a notch moves in the mouse settings.
+// The lines of standard error written while [body] ran, into [into] (at most [room] bytes).
+static void capture_stderr(void (*body)(void *), void *argument, char *into, int room) {
+    const char *path = "win32_shared_test_stderr.txt";
+    fflush(stderr);
+    int saved = _dup(_fileno(stderr));
+    int file = _open(path, _O_CREAT | _O_TRUNC | _O_WRONLY, _S_IREAD | _S_IWRITE);
+    _dup2(file, _fileno(stderr));
+    body(argument);
+    fflush(stderr);
+    _dup2(saved, _fileno(stderr));
+    _close(saved);
+    _close(file);
+    into[0] = 0;
+    FILE *read = fopen(path, "rb");
+    if (read != NULL) {
+        size_t length = fread(into, 1, (size_t)room - 1, read);
+        into[length] = 0;
+        fclose(read);
+    }
+    remove(path);
+}
+
+static int count_of(const char *text, const char *part) {
+    int count = 0;
+    for (const char *at = strstr(text, part); at != NULL; at = strstr(at + 1, part)) count++;
+    return count;
+}
+
+// Two windows: the first with DirectManipulation made to fail at CreateViewport, through the
+// test-only seam, the second as the system gives it; each pumped, resized and scrolled.
+static void dm_failure_windows(void *argument) {
+    int *scrolled = (int *)argument;
+    struct dxc_native_window failed, fine;
+    memset(&failed, 0, sizeof failed);
+    memset(&fine, 0, sizeof fine);
+    dxc_dm_fail_next_for_test("CreateViewport", (long)0x80004005L);
+    if (!open_test_window(&failed, "dm failed")) return;
+    if (!open_test_window(&fine, "dm fine")) { dxc_native_window_destroy(failed.window); return; }
+    dxc_native_window_select(failed.window);
+    pump_all();
+    SetWindowPos((HWND)failed.window, NULL, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER);
+    pump_all();
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    POINT at = {20, 20};
+    ClientToScreen((HWND)failed.window, &at);
+    SendMessageW((HWND)failed.window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA / 4), MAKELPARAM(at.x, at.y));
+    pump_all();
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind == DXC_EVENT_SCROLL) (*scrolled)++;
+    }
+    dxc_native_window_destroy(failed.window);
+    dxc_native_window_destroy(fine.window);
+    pump_all();
+}
+
+// #401 follow-up: DirectManipulation exists on every supported Windows, so a failure to set it
+// up is an error. The window logs it once, with the call and its HRESULT, and the touchpad
+// stays SCROLL; a window where it did not fail logs nothing.
+static void direct_manipulation_failure_is_logged_once_per_window(void) {
+    if (!real_windows_ok) { printf("skip: direct_manipulation_failure_is_logged_once_per_window\n"); return; }
+    static char log[16384];
+    int scrolled = 0;
+    capture_stderr(dm_failure_windows, &scrolled, log, (int)sizeof log);
+    CHECK(count_of(log, "DirectManipulation") == 1);
+    CHECK(count_of(log,
+        "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; trackpad stays SCROLL\n") == 1);
+    CHECK(scrolled == 1);
+    if (count_of(log, "DirectManipulation") != 1) printf("stderr was:\n%s\n", log);
+}
+
 static void wheel_messages_reach_the_scene_with_the_documented_sign(void) {
     if (!real_windows_ok) { printf("skip: wheel_messages_reach_the_scene_with_the_documented_sign\n"); return; }
     UINT lines = 3;
@@ -2658,6 +2732,7 @@ int main(int argc, char **argv) {
     fr82_maximised_window_stays_maximised_across_a_dpi_change();
     pointer_events_carry_the_message_time();
     wheel_messages_reach_the_scene_with_the_documented_sign();
+    direct_manipulation_failure_is_logged_once_per_window();
     fr53_close_request_reaches_only_its_window();
     fr53_destroying_one_window_does_not_quit();
     fr53_activate_reports_focus();
