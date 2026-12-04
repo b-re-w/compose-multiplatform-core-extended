@@ -168,6 +168,15 @@ material shows through. It is provisional
 alternative not taken is a separate blur window behind the main one, which keeps the live
 blur but adds a second window to order, move and resize with the first.
 
+### Linux native views
+
+Both X11 windows, `native/linux` and `graalvm/graalvm-linux`, place native views through one C
+file, `window/linux-shared/c/x11_native_views.c` (`window/docs/linux-native-views.md`). Its SHAPE
+calls are libXext's, so an application links `-lX11 -lXext`, and a GraalVM native image that
+carries `graalvm-linux` links `-lX11 -lXext -lGL` with `x11_window.c` and `x11_native_views.c`
+compiled in. The X server needs SHAPE 1.1, checked when the first view is attached: without it
+no view is attached, and the window says so once on standard error.
+
 ### macOS window diagnostics
 
 `native/macos` reads these environment variables, all off by default. Each prints its readings
