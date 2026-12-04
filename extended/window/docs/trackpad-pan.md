@@ -381,10 +381,12 @@ Kotlin/Native 2.4.20) has no `directmanipulation.h`, only the Windows 7 `manipul
 (`graalvm/graalvm-windows/src/.../Win32GraalWindow.kt:444-480`). Records go through `win32Event` →
 `win32SharedEvent`, which, with the kinds added at `Win32Keys.kt:73`, is all it needs.
 
-**When DirectManipulation is unavailable.** Each step above can fail: `CoCreateInstance`, then any
-call after it. On a failure the window releases what it made, sets `win->dm = NULL`, and writes one
-line to standard error: `compose-rust: dm: off because <step> 0x<hr>`, in the style of the existing
-`compose-rust: dcomp: route gdi because` line. `DM_POINTERHITTEST` then goes to `DefWindowProcW`.
+**When DirectManipulation fails to set up.** DirectManipulation is on every supported Windows
+(1809 and later), so a failure is a bug, not a mode. Each step above can fail: `CoCreateInstance`,
+then any call after it. On a failure the window releases what it made, sets `win->dm = NULL`, and
+logs one error line to standard error, once for that window: `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL`. `win32_shared_test.c`
+(`direct_manipulation_failure_is_logged_once_per_window`) makes a step fail through the test-only
+`dxc_dm_fail_next_for_test` and checks the line. `DM_POINTERHITTEST` then goes to `DefWindowProcW`.
 Windows keeps synthesizing `WM_MOUSEWHEEL` for the touchpad, which is `SCROLL` as today, with no
 lift. There is no switch to force this path: the window has one way to read a touchpad, and
 DirectManipulation that fails to set up is the only way to the wheel messages.

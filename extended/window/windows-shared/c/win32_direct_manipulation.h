@@ -27,10 +27,18 @@ typedef void (*dxc_dm_record)(void *context, int32_t kind, float x, float y);
  * Sets DirectManipulation up on [window], whose client area is [width] x [height] pixels, in
  * Chromium's order. The calls run on the window's thread, which is already an OLE apartment.
  * Pan records go to [record] with [context], from inside dxc_dm_update and dxc_dm_set_contact.
- * Answers NULL where any step failed, after releasing what was made and writing one line,
- * `compose-rust: dm: off because <step> 0x<hr>`; the window then keeps the wheel messages.
+ * Answers NULL where any step failed, after releasing what was made, with the failing call in
+ * [failed_call] and its HRESULT in [failed_hr]. DirectManipulation is on every supported
+ * Windows, so that is an error, which the window logs; the touchpad then stays SCROLL.
  */
-dxc_dm *dxc_dm_create(HWND window, int32_t width, int32_t height, dxc_dm_record record, void *context);
+dxc_dm *dxc_dm_create(HWND window, int32_t width, int32_t height, dxc_dm_record record, void *context,
+                      const char **failed_call, long *failed_hr);
+
+/**
+ * Test-only seam: the next dxc_dm_create fails at the step named [call] (as it would name it in
+ * failed_call) with [hr], having made the steps before it. Used by win32_shared_test.c only.
+ */
+void dxc_dm_fail_next_for_test(const char *call, long hr);
 
 /** The client area is now [width] x [height] pixels: the viewport is stopped and resized. */
 void dxc_dm_resize(dxc_dm *dm, int32_t width, int32_t height);

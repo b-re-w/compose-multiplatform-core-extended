@@ -7724,8 +7724,17 @@ static int32_t dxc_open_window(
     {
         RECT client;
         GetClientRect(window, &client);
+        const char *failed_call = "";
+        long failed_hr = 0;
         dxc_w->dm = dxc_dm_create(window, (int32_t)(client.right - client.left), (int32_t)(client.bottom - client.top),
-                                  dxc_push_pan, dxc_w);
+                                  dxc_push_pan, dxc_w, &failed_call, &failed_hr);
+        // DirectManipulation is on every supported Windows (1809 and later), so this is a bug and
+        // not a mode: logged once, for the window it happened to, and the touchpad stays SCROLL.
+        if (dxc_w->dm == NULL) {
+            fprintf(stderr, "compose-rust: error: DirectManipulation %s failed hr=0x%08lx; trackpad stays SCROLL\n",
+                    failed_call, (unsigned long)failed_hr);
+            fflush(stderr);
+        }
     }
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);

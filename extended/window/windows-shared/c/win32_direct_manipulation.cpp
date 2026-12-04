@@ -24,6 +24,7 @@
 #include <new>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 static_assert(DXC_DM_BUILDING == DIRECTMANIPULATION_BUILDING, "win32_pan.h's BUILDING is the SDK's");
 static_assert(DXC_DM_ENABLED == DIRECTMANIPULATION_ENABLED, "win32_pan.h's ENABLED is the SDK's");
@@ -154,53 +155,96 @@ static void dxc_dm_free(dxc_dm *dm) {
     free(dm);
 }
 
-static dxc_dm *dxc_dm_off(dxc_dm *dm, const char *step, HRESULT hr) {
-    fprintf(stderr, "compose-rust: dm: off because %s 0x%08lx\n", step, (unsigned long)hr);
-    fflush(stderr);
-    dxc_dm_free(dm);
-    return nullptr;
+// The test-only seam's step and HRESULT, cleared once the next create has used them.
+static const char *dxc_dm_test_fail_call;
+static HRESULT dxc_dm_test_fail_hr;
+
+extern "C" void dxc_dm_fail_next_for_test(const char *call, long hr) {
+    dxc_dm_test_fail_call = call;
+    dxc_dm_test_fail_hr = (HRESULT)hr;
 }
 
-extern "C" dxc_dm *dxc_dm_create(HWND window, int32_t width, int32_t height, dxc_dm_record record, void *context) {
+/** [hr], or the seam's HRESULT when the seam names [call]. */
+static HRESULT dxc_dm_step(const char *call, HRESULT hr) {
+    if (dxc_dm_test_fail_call != nullptr && strcmp(dxc_dm_test_fail_call, call) == 0) return dxc_dm_test_fail_hr;
+    return hr;
+}
+
+extern "C" dxc_dm *dxc_dm_create(HWND window, int32_t width, int32_t height, dxc_dm_record record, void *context,
+                                 const char **failed_call, long *failed_hr) {
+    const char *seam = dxc_dm_test_fail_call;
     dxc_dm *dm = (dxc_dm *)calloc(1, sizeof *dm);
-    if (dm == nullptr) return nullptr;
-    dm->window = window;
-    dm->width = width;
-    dm->height = height;
-    dm->record = record;
-    dm->context = context;
-    HRESULT hr = CoCreateInstance(__uuidof(DirectManipulationManager), nullptr, CLSCTX_INPROC_SERVER,
-                                  __uuidof(IDirectManipulationManager), (void **)&dm->manager);
-    if (FAILED(hr)) return dxc_dm_off(dm, "CoCreateInstance", hr);
-    hr = dm->manager->GetUpdateManager(__uuidof(IDirectManipulationUpdateManager), (void **)&dm->update_manager);
-    if (FAILED(hr)) return dxc_dm_off(dm, "GetUpdateManager", hr);
-    hr = dm->manager->CreateViewport(nullptr, window, __uuidof(IDirectManipulationViewport), (void **)&dm->viewport);
-    if (FAILED(hr)) return dxc_dm_off(dm, "CreateViewport", hr);
-    DIRECTMANIPULATION_CONFIGURATION configuration = (DIRECTMANIPULATION_CONFIGURATION)(
-        (int)DIRECTMANIPULATION_CONFIGURATION_INTERACTION | (int)DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X |
-        (int)DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y | (int)DIRECTMANIPULATION_CONFIGURATION_RAILS_X |
-        (int)DIRECTMANIPULATION_CONFIGURATION_RAILS_Y);
-    hr = dm->viewport->ActivateConfiguration(configuration);
-    if (FAILED(hr)) return dxc_dm_off(dm, "ActivateConfiguration", hr);
-    // The content moves only when the window calls Update.
-    hr = dm->viewport->SetViewportOptions(DIRECTMANIPULATION_VIEWPORT_OPTIONS_MANUALUPDATE);
-    if (FAILED(hr)) return dxc_dm_off(dm, "SetViewportOptions", hr);
-    RECT rect = {0, 0, width, height};
-    hr = dm->viewport->SetViewportRect(&rect);
-    if (FAILED(hr)) return dxc_dm_off(dm, "SetViewportRect", hr);
-    hr = dm->manager->Activate(window);
-    if (FAILED(hr)) return dxc_dm_off(dm, "Activate", hr);
-    hr = dm->viewport->Enable();
-    if (FAILED(hr)) return dxc_dm_off(dm, "Enable", hr);
-    dm->handler = new (std::nothrow) DxcDmHandler(dm);
-    if (dm->handler == nullptr) return dxc_dm_off(dm, "new handler", E_OUTOFMEMORY);
-    hr = dm->viewport->AddEventHandler(window, static_cast<IDirectManipulationViewportEventHandler *>(dm->handler),
-                                       &dm->cookie);
-    if (FAILED(hr)) return dxc_dm_off(dm, "AddEventHandler", hr);
-    dm->handler_added = 1;
-    hr = dm->update_manager->Update(nullptr);
-    if (FAILED(hr)) return dxc_dm_off(dm, "Update", hr);
-    return dm;
+    const char *call = "calloc";
+    HRESULT hr = dm == nullptr ? E_OUTOFMEMORY : S_OK;
+    if (dm != nullptr) {
+        dm->window = window;
+        dm->width = width;
+        dm->height = height;
+        dm->record = record;
+        dm->context = context;
+        RECT rect = {0, 0, width, height};
+        DIRECTMANIPULATION_CONFIGURATION configuration = (DIRECTMANIPULATION_CONFIGURATION)(
+            (int)DIRECTMANIPULATION_CONFIGURATION_INTERACTION | (int)DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_X |
+            (int)DIRECTMANIPULATION_CONFIGURATION_TRANSLATION_Y | (int)DIRECTMANIPULATION_CONFIGURATION_RAILS_X |
+            (int)DIRECTMANIPULATION_CONFIGURATION_RAILS_Y);
+        // Each step runs only where the one before succeeded; call names the last one run.
+        call = "CoCreateInstance";
+        hr = dxc_dm_step(call, CoCreateInstance(__uuidof(DirectManipulationManager), nullptr, CLSCTX_INPROC_SERVER,
+                                                __uuidof(IDirectManipulationManager), (void **)&dm->manager));
+        if (SUCCEEDED(hr)) {
+            call = "GetUpdateManager";
+            hr = dxc_dm_step(call, dm->manager->GetUpdateManager(__uuidof(IDirectManipulationUpdateManager),
+                                                                 (void **)&dm->update_manager));
+        }
+        if (SUCCEEDED(hr)) {
+            call = "CreateViewport";
+            hr = dxc_dm_step(call, dm->manager->CreateViewport(nullptr, window, __uuidof(IDirectManipulationViewport),
+                                                               (void **)&dm->viewport));
+        }
+        if (SUCCEEDED(hr)) {
+            call = "ActivateConfiguration";
+            hr = dxc_dm_step(call, dm->viewport->ActivateConfiguration(configuration));
+        }
+        if (SUCCEEDED(hr)) {
+            // The content moves only when the window calls Update.
+            call = "SetViewportOptions";
+            hr = dxc_dm_step(call, dm->viewport->SetViewportOptions(DIRECTMANIPULATION_VIEWPORT_OPTIONS_MANUALUPDATE));
+        }
+        if (SUCCEEDED(hr)) {
+            call = "SetViewportRect";
+            hr = dxc_dm_step(call, dm->viewport->SetViewportRect(&rect));
+        }
+        if (SUCCEEDED(hr)) {
+            call = "Activate";
+            hr = dxc_dm_step(call, dm->manager->Activate(window));
+        }
+        if (SUCCEEDED(hr)) {
+            call = "Enable";
+            hr = dxc_dm_step(call, dm->viewport->Enable());
+        }
+        if (SUCCEEDED(hr)) {
+            call = "new handler";
+            dm->handler = new (std::nothrow) DxcDmHandler(dm);
+            hr = dxc_dm_step(call, dm->handler == nullptr ? E_OUTOFMEMORY : S_OK);
+        }
+        if (SUCCEEDED(hr)) {
+            call = "AddEventHandler";
+            hr = dxc_dm_step(call, dm->viewport->AddEventHandler(
+                window, static_cast<IDirectManipulationViewportEventHandler *>(dm->handler), &dm->cookie));
+            if (SUCCEEDED(hr)) dm->handler_added = 1;
+        }
+        if (SUCCEEDED(hr)) {
+            call = "Update";
+            hr = dxc_dm_step(call, dm->update_manager->Update(nullptr));
+        }
+    }
+    if (seam != nullptr) dxc_dm_test_fail_call = nullptr;
+    if (SUCCEEDED(hr)) return dm;
+    // A step made to fail by the seam may have made its object; dxc_dm_free releases it.
+    if (dm != nullptr) dxc_dm_free(dm);
+    if (failed_call != nullptr) *failed_call = call;
+    if (failed_hr != nullptr) *failed_hr = (long)hr;
+    return nullptr;
 }
 
 extern "C" void dxc_dm_resize(dxc_dm *dm, int32_t width, int32_t height) {

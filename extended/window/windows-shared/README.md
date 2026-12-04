@@ -82,9 +82,9 @@ step in client pixels, the sign of `SCROLL`) and `PAN_END`, and the scene flings
 `DM_POINTERHITTEST` hands a `PT_TOUCHPAD` contact to the window's DirectManipulation viewport
 (`c/win32_direct_manipulation.cpp`), which is updated once a turn while the gesture is live; what
 its status changes and content updates become is `c/win32_pan.h`, tested in
-`win32_shared_test.c`. Where DirectManipulation could not be set up the window writes
-`compose-rust: dm: off because <step> 0x<hr>` and the touchpad stays `SCROLL`, from the wheel
-messages Windows synthesizes. A mouse wheel is `SCROLL` either way.
+`win32_shared_test.c`. DirectManipulation is on every supported Windows, so a failure to
+set it up is an error: the window logs `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` once, and the
+touchpad stays `SCROLL`, from the wheel messages Windows synthesizes. A mouse wheel is `SCROLL` either way.
 
 Windows cannot inject touchpad input, so this is checked by hand on a precision touchpad: the
 scroll direction follows the system setting both ways, the lift flings, and nothing scrolls a

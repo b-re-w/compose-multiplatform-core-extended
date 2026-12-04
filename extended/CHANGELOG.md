@@ -26,9 +26,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   reads NSEvent's `phase` and drops the momentum after the lift (it no longer scrolls a second
   time); the decision is common's `appKitScroll`, used by both windows (the GraalVM window's
   queue carries a raw `scrollWheel:` record, kind 64, decided at drain). Windows reads a precision
-  touchpad through DirectManipulation (`c/win32_direct_manipulation.cpp`, `c/win32_pan.h`); where
-  it cannot be set up the window writes `compose-rust: dm: off because ...` and the touchpad stays
-  `SCROLL`. A mouse wheel is `SCROLL` as before, and Linux X11 is unchanged. Consumers that link
+  touchpad through DirectManipulation (`c/win32_direct_manipulation.cpp`, `c/win32_pan.h`); DirectManipulation is on every supported Windows, so a failure to set it up is an error: the window
+  logs `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` once, and the touchpad stays `SCROLL`. A mouse wheel is `SCROLL` as before, and Linux X11 is unchanged. Consumers that link
   `dxc_win32_window.lib` themselves add `win32_direct_manipulation.obj`. See
   `window/docs/trackpad-pan.md`. (#401, DarkPyonix/compose-rust#1116)
 
