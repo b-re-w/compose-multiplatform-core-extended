@@ -45,7 +45,9 @@ internal fun Trackpad1DScrollingLogic(
         scrollLogic = scrollingLogic,
         onScrollStopped = onScrollStopped,
         density = density,
-        canConsumeDelta = { scrollingLogic.canConsumeDelta(adapter.decodeToFloat(it)) },
+        // extended: take any delta on our axis, even at the edge, so an edge pull reaches nested
+        // scroll and overscroll as a touch drag does (#372). The wheel keeps canConsumeDelta.
+        canConsumeDelta = { hasDeltaOnAxis(adapter.decodeToFloat(it)) },
     )
 }
 
@@ -60,7 +62,8 @@ internal fun Trackpad2DScrollingLogic(
         scrollLogic = scrollingLogic,
         onScrollStopped = onScrollStopped,
         density = density,
-        canConsumeDelta = { scrollingLogic.scrollableState.canScroll(adapter.decodeToOffset(it)) },
+        // extended: take any non-zero delta, even at the edge (#372). See Trackpad1DScrollingLogic.
+        canConsumeDelta = { adapter.decodeToOffset(it).let { d -> d.x != 0f || d.y != 0f } },
     )
 }
 
