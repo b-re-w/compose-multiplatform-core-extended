@@ -1,0 +1,13 @@
+# Kotlin/Native (linuxX64, linuxArm64) cinterop over the WebKitGTK webview host.
+#
+# The C is ours (include/x11_webview.c) and is compiled into the klib from the section below,
+# so an application links nothing more: GTK, WebKitGTK and libsoup are opened with dlopen when
+# the first webview is made. The native image compiles the same file with cc.
+package = org.thisisthepy.compose.window.linux.webview.c
+
+headers = dxc_webview.h
+headerFilter = dxc_webview.h
+linkerOpts = -ldl -lpthread
+
+---
+#include "x11_webview.c"
