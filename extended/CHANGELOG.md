@@ -3,19 +3,22 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
-## Unreleased
+## 1.13.0-rc01-ext.2 (2026-12-05)
 
-### Base and coordinates
+### Compose modules (`org.thisisthepy.compose`)
 
-- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
-  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
-  consumer moves its one version and builds with Kotlin 2.4.20.
-- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
-  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
-  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
-  fork ships, Linux and MinGW included.
-- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
-  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+- **Fix.** Opening a link on the desktop no longer reaches `java.awt.Desktop` when the toolkit is
+  off. `createPlatformUriHandler()` returns `DesktopUriHandler` only when
+  `ExtendedAwt.available`; otherwise `CommandUriHandler`, which runs `xdg-open`, `open` or
+  `rundll32 url.dll,FileProtocolHandler`. A GraalVM native image built with `-Dcompose.awt=false`
+  no longer fails on Linux (`ParsingError` in `Desktop.isDesktopSupported`) or on macOS
+  (forbidden `java.awt.Component`) when a text link is clicked. (#403, DarkPyonix/compose-rust#1176)
+- **Feature.** An embedder can scroll by the mouse wheel as a scrollable does:
+  `mouseWheelScrollDelta(event, bounds)` gives the delta and `MouseWheelScrollRun(node, dispatch)`
+  runs a wheel run to its end, both `@InternalFoundationApi` (#371, #377).
+- **Fix.** A trackpad pull at a scrollable's edge reaches nested scroll (`onPostScroll`) and the
+  `OverscrollEffect`, as a touch drag does; the wheel is unchanged (#372, #378,
+  DarkPyonix/compose-rust#1116).
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
@@ -129,6 +132,44 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   with no caller outside this repository. Use the `NativeViews` interface that
   `Win32NativeWindow.nativeViews` and `Win32GraalWindow.nativeViews` return; `attached` and
   `detachAll` are the window's own business now, done on close (#363).
+- **Feature.** The GraalVM macOS window places native views, as the Kotlin/Native one does:
+  `nativeViews` slots above the scene, on a plain root view that holds the Metal view (#364, #380).
+- **Performance.** While a screen reader listens, the scene tells it only what changed: a
+  semantics change describes that owner's tree again, a layout change only the nodes under it,
+  and a frame with neither describes nothing (`WindowPlatform.updateAccessibility`).
+  `AccessibilityCache` is removed, and `describeForReaders()` loses its unused `drew` argument
+  (#367, #370, DarkPyonix/compose-rust#1148).
+- **Fix.** The macOS Kotlin/Native window draws from one clock per window, the display's
+  (`WindowPlatform.drawsOnDisplayClock`), so an animation no longer draws faster than the
+  display refreshes (#365, #366, DarkPyonix/compose-rust#1144).
+- **Removed.** The macOS window's own semantics walk (`NativeSemantics` and its helpers), which
+  nothing called. `DeclaredElementRoles` stays (#369).
+- **Fix.** The macOS vertical resize probe accepts only a full-height marker square, not a sliver
+  caught mid-step (#393, #394).
+
+### Building the fork
+
+- **Fix.** Node comes from nodejs.org and Yarn from its GitHub releases, and from nowhere else, so
+  Maven Central's `429 Too Many Requests` no longer fails the Web builds (#376, #391).
+- **Fix.** `extended/skiko/build-skiko-mingw.sh` no longer overflows the stack in
+  `maven-mirror.init.gradle`: the Centrals it adds back are known by identity, not name (#352).
+
+## 1.13.0-rc01-ext.1 (2026-12-03)
+
+### Base and coordinates
+
+- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
+  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
+  consumer moves its one version and builds with Kotlin 2.4.20.
+- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
+  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
+  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
+  fork ships, Linux and MinGW included.
+- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
+  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+
+### Window modules (`org.thisisthepy.compose.window`)
+
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the
@@ -241,10 +282,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the content's rectangle on the screen with the control placed from its top
   (`axScreenRect`), whatever the parent view's flip. The GraalVM window converts through its
   own flipped view and was right. (DarkPyonix/compose-rust#937)
-
-## 1.11.1-ext.6 (2026-11-23)
-
-### Window modules (`org.thisisthepy.compose.window`)
 
 - **Change.** The Windows window's toasts no longer call `compose_rust_renderer_request_frame`,
   a renderer's symbol every application had to define (EXT-WIN-13). An application gives
