@@ -87,19 +87,24 @@ build 22000, so windows-2022 cannot measure it; the gate runs on windows-2025 wi
 `DXC_TEST_ONLY_PLAIN_COMMIT=1`, a test instrument that makes every commit plain (below). With the synchronized commit (Windows 11, Server 2025) the judged drags'
 strict gate applies.
 
-**A maximise has no DWM transition (#319).** On windows-2025 a maximise showed frames the
-window never drew: in run 46310166567, about 30 ms after the maximised frame was committed, a
-composition showed the old 624x472 picture in a rectangle part-way grown (edges at 638 and 478,
-between 631/471 before and 1023/719 after). That is DWM's maximise animation, built from its own
-copy of the window. It is not the order of the commit and the rectangle: #320 tried every order
-and timing, and each one kept or worsened the fault (run 45939620888). Windows gives a maximise
-no resize token, so the synchronized commit cannot hold it either. windows-2022 showed none. The
-window therefore turns DWM's transitions off for itself as it opens
-(`DWMWA_TRANSITIONS_FORCEDISABLED`). It then has no minimise, maximise or restore animation, and
-every frame of a size change is one it drew. The window logs whether DWM took the attribute and
-whether the system animates a maximise. The shared test checks the attribute was taken
-(`dcomp_window_has_no_dwm_transitions`). The probe gates a maximise on its own: at most 5 %
-wrong frames by the bounds judge, on both runners.
+**Nothing reaches past the frame (#319).** The window's composition is the frame's visual
+alone, clipped to the frame. Until #319 a visual of one colour (an 8x8 surface scaled to 32768
+px from the client area's top left) sat behind the frame, so a rectangle grown before its frame
+showed that colour instead of the desktop. On windows-2025 it made a maximise show a frame the
+window never drew: in the composition right after the maximise's `WM_SIZE`, DWM composed the
+window at its restored rectangle without cutting away its invisible resize borders, and the
+backing filled them. The bounds judge read the picture at x 8-638 y 1-478 against 8-631/1-471
+before and 0-1023/0-719 after: the old picture with its strips, 7 px past the client area on the
+right and bottom only, where the backing reached and nothing else could; the next composition
+was the maximised frame (run 47338589144, 33 of 57 maximises). The GDI route, which had no
+backing, showed none under the same probe (run 47307919692). It was neither DWM's maximise
+animation nor the order of the commit and the rectangle: `DWMWA_TRANSITIONS_FORCEDISABLED` was
+taken on every window of that run and changed nothing. Without the backing, a grown rectangle
+composed before its frame shows the desktop beside the old picture for that composition instead
+of one colour (the judged drags measured 1 such frame in 388 on windows-2025 without the
+backing, run 47338589144). The probe gates a maximise on its own: at most 5 % wrong frames by
+the bounds judge, on both runners, and the workflow fails while the window reads a backing
+switch or logs a backing.
 
 **When it cannot be had.** Where the composition device or its surface and visual cannot be set
 up (no `dcomp.dll`, no Direct3D 11 device, a session without DWM), `dxc_native_window_open`
@@ -160,12 +165,6 @@ are still two changes to DWM, so they usually land in the same composition, not 
 lowers a rate and does not remove the split. Only a commit that carries the rectangle with the
 frame (the private synchronized commit, the #175 spike, on Windows 11) removes it.
 
-**The backing.** The tree's root holds a visual of one colour (an 8x8 surface scaled to 32768
-px) behind the frame's visual. Where a grown rectangle is composed before its frame, DWM shows
-that colour instead of the desktop behind the window. The colour is the frame's bottom-right
-pixel, filled again only when it changes. A split on a step that moves the top left still
-slides the picture: the backing hides see-through, not the slide.
-
 Until 2026-11-22 a step that shrank with the top left where it was was committed first and
 waited for (c2b384d9). That showed the smaller picture inside the larger window for a
 composition on every such step, a see-through strip the width of the step: 9 of the 11 faulty
@@ -187,8 +186,8 @@ waits (fix/dcomp-one-path). Each switch that once did is deleted and its default
 two surfaces taking turns; the surfaces written with a native Direct3D 11 device (D3D11On12
 only where the native one cannot be made); a shrink outside a drag committed ahead and waited
 for until DWM has taken it, a growth committed in `WM_SIZE`, a snap through the frame of the
-size both rectangles hold; every drag step as above, the composition waited for; the backing
-behind the frame; frames drawn ahead in `WM_NCCALCSIZE` inside and outside a drag; the UI
+size both rectangles hold; every drag step as above, the composition waited for; nothing in
+the composition past the frame (#319); frames drawn ahead in `WM_NCCALCSIZE` inside and outside a drag; the UI
 thread above normal during a drag and a high priority command queue, the GPU thread priority
 untouched. The window logs it once it opens (`compose-rust: dcomp: one path:`), and
 `c/test/one-path-check.sh` fails CI while a deleted name is in the window's C or the workflows,

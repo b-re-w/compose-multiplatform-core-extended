@@ -34,7 +34,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The probe steps run on the window's one route, DirectComposition (the GDI route is gone,
     # compose-rust #1175), which roughly halves the runs below. 90: the judged drags (four
-    # modes three runs, seven modes two runs, and two comparison ways of the composition route
+    # modes three runs, seven modes two runs, and one comparison way of the composition route
     # one run a mode) add their probe runs, the 200 % run
     # on windows-2025 22 more, and the lag probe script 8. 110: the states runs of the
     # composition route's orders (16) and of the synchronized commit on and off (16).
@@ -297,7 +297,9 @@ jobs:
         run: |
           for route in dcomp; do
             for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-              PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-$run.log || true
+              # The first run keeps every composed frame of its maximises (#319's evidence).
+              save_phase=$([ "$run" = 1 ] && echo maximise || echo none)
+              PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-$run" PROBE_SAVE_PHASE=$save_phase ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-$run.log || true
             done
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
@@ -459,13 +461,15 @@ jobs:
       # none was measurably better (run 45939620888, 24 maximises each: ahead and ahead-noflush
       # cut the frame on every maximise on both runners, wmsize-flush 16 + 2 of 24 against
       # wmsize's 19 on windows-2025, both clean on windows-2022). No source may read them, and
-      # the window says it commits a growth in WM_SIZE.
-      - name: One way to commit a growth, in WM_SIZE
+      # the window says it commits a growth in WM_SIZE. #319: a maximise, measured by the bounds
+      # judge.
+      - name: One way to commit a growth, in WM_SIZE; nothing in the composition reaches past the frame
         if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
         shell: bash
         run: |
           set -uo pipefail
           status=0
+          # The backing's switch is a deleted name (c/test/one-path-check.sh).
           if grep -nE 'getenv\("DXC_DCOMP_(GROW|TRANSITIONS)"\)' c/*.c c/*.cpp c/*.h; then
             echo "the window still reads DXC_DCOMP_GROW or DXC_DCOMP_TRANSITIONS" >&2; status=1
           fi
@@ -482,13 +486,19 @@ jobs:
           grep -q 'compose-rust: dcomp: one path: ' out/probe-dcomp-states-1.log || {
             echo "the window did not log its one path" >&2; status=1
           }
-          # #319: DWM's maximise animation composed the old picture in a part-grown rectangle on
-          # windows-2025. The window turns DWM's transitions off for itself, and a maximise then
-          # shows at most 5 % frames that are neither before nor after by the bounds judge, on
-          # its own (not summed with restore), over the states runs, on both runners.
-          grep -q "compose-rust: dcomp: DWM's transitions off for the window" out/probe-dcomp-states-1.log || {
-            echo "the window did not turn DWM's transitions off" >&2; status=1
-          }
+          # #319: on windows-2025, in the composition after a maximise's WM_SIZE, DWM composed the
+          # window at its restored rectangle without cutting away its invisible resize borders, and
+          # the one-colour backing behind the frame (32768 px from the client area's top left)
+          # filled them: the picture read x 8-638 y 1-478 against 8-631/1-471 before, 7 px past the
+          # client area on the right and bottom only, with the old picture's strips (run
+          # 47338589144: 33 of 57 maximises; the next composition was right). Nothing in the
+          # window's composition may reach past its frame, so the window has no backing, and a
+          # maximise then shows at most 5 % frames that are neither before nor after by the bounds
+          # judge, on its own (not summed with restore), over the states runs, on both runners.
+          # The first states run keeps its maximise frames as BMP files.
+          if grep -h 'compose-rust: dcomp: backing under the frame' out/probe-dcomp-states-1.log; then
+            echo "the window still puts a backing behind its frame" >&2; status=1
+          fi
           logs=(out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
           wrong=$(grep -h 'probe: bounds judge:' "${logs[@]}" | sed -nE 's/.*judge: [0-9]+ of [0-9]+ frames[^;]*;(.*)/\1/p' |
             awk '{for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "maximise") w += kv[2] } } END {print w + 0}')
@@ -523,8 +533,8 @@ jobs:
       # gated: waiting for a composition before every step (fix/926, the pace cost the owner
       # accepted) merges fast moves, and fork-train-4 (45064211320) had the removed GDI route
       # covering 43 to 100 % with 1 faulty frame of 809 judged. These were the GDI route's gates;
-      # with GDI gone they are DirectComposition's (compose-rust #1175). Two comparison ways of
-      # the same route are printed beside it, not gated.
+      # with GDI gone they are DirectComposition's (compose-rust #1175). One comparison way of
+      # the same route is printed beside it, not gated.
       #
       # WARP (these runners) waits for a composition in BeginDraw, about 20 ms a step, so a step
       # here takes as long as a composition and the see-through fault is rarer than on a real
@@ -649,7 +659,6 @@ jobs:
           done
           for route in $routes; do
             grep -h 'dcomp: drag timing' out/judge-$route-drag-topleft-1.log | head -2 | sed "s/^/  $route drag-topleft /" || true
-            grep -h 'dcomp: backing under the frame' out/judge-$route-drag-right-1.log | head -1 | sed "s/^/  $route /" || true
           done
           for route in dcomp; do
             echo "first judged faults, $route (run 1 of each mode):"
