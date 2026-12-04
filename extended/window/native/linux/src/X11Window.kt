@@ -1,4 +1,4 @@
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class, org.thisisthepy.compose.window.InternalWindowApi::class)
 
 package org.thisisthepy.compose.window.linux
 
@@ -48,6 +48,8 @@ import org.thisisthepy.compose.window.WindowConfig
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowEventLog
 import org.thisisthepy.compose.window.NativeViews
+import org.thisisthepy.compose.window.FocusAnswer
+import org.thisisthepy.compose.window.NativeViewSlots
 import org.thisisthepy.compose.window.WindowListener
 import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.WindowPlatform
@@ -125,8 +127,21 @@ class X11Window : WindowPlatform {
     /** Where the window asked to open, as the position hint, when [WindowConfig.x] and [WindowConfig.y] were both given. */
     private var openedAt: Pair<Int, Int>? = null
 
-    /** Whether the window is the key window, as the last FocusIn or FocusOut said. */
+    /** Whether the window is the key window: the server's input focus is the window or inside it. */
     private var key = false
+
+    /**
+     * A focus event was heard on the window or on a native view since the focus was last
+     * read. The events only say that the focus may have moved; where it is, is asked of the
+     * server once at the end of the turn.
+     */
+    private var focusDirty = false
+
+    /** The pointer left the scene for a native view, and has not come back to the scene since. */
+    private var pointerInSlot = false
+
+    /** Whether a field wants text, so the input method has the keyboard whenever the scene has it. */
+    private var imeWanted = false
 
     /** The frame changed since the listener was last told, to be checked once at the end of the pump turn. */
     private var movedPending = false
@@ -240,13 +255,20 @@ class X11Window : WindowPlatform {
     /** The X id of the window, for a test that has to address it as another client. */
     internal val windowId: ULong get() = window
 
-    private val nativeViewSlots = LinuxNativeViews(
-        displayProvider = { display },
-        parentWindowProvider = { window },
-        dispatchEvent = { event -> listener?.onEvent(event) },
-    )
+    /** The window's X id while it is open, 0 before it opens, after it closes and once the server destroyed it. */
+    internal val openWindowId: ULong get() = if (display == null || isClosed) 0uL else window
 
-    override val nativeViews: NativeViews get() = nativeViewSlots
+    private val viewBackend = LinuxNativeViewsBackend(this)
+
+    // Not key until the server says so: a window opens without the focus, and asks for it.
+    private val viewSlots = NativeViewSlots(viewBackend, key = false)
+
+    override val nativeViews: NativeViews get() = viewSlots
+
+    /** A focus event was heard, here or on a native view: the focus is read at the end of the turn. */
+    internal fun focusMayHaveMoved() {
+        focusDirty = true
+    }
 
     /** Whether this window has the keyboard, as the server last said. */
     var isFocused: Boolean = true
@@ -399,6 +421,7 @@ class X11Window : WindowPlatform {
     /** Hands what the turn read to the listener, then does the per-turn work of this window. */
     internal fun deliver() {
         if (display == null) return
+        if (focusDirty) readFocus()
         drained.clear()
         log.drain(drained)
         listener?.let { target -> for (event in drained) target.onEvent(event) }
@@ -430,6 +453,31 @@ class X11Window : WindowPlatform {
         if (presented && !isClosed) accessibility.join()
         accessibility.pump(isFocused)
         for (client in busClients.toList()) client.pump()
+        // Last, so what the listener asked for in this turn goes out with it. A frame drawn
+        // since then has already given the native views their places, when it was presented.
+        if (this.display != null) viewBackend.apply()
+    }
+
+    /**
+     * Asks the server where the keyboard focus is, and reports what changed: the window
+     * becoming key or not, and a native view gaining or losing the focus. Focus events alone
+     * cannot say this: a top level that loses the focus to one of its own native views hears a
+     * FocusOut, and so does one that loses it to another application.
+     */
+    private fun readFocus() {
+        focusDirty = false
+        if (isClosed) return
+        val answer = viewBackend.readFocus() ?: return
+        for (heard in viewSlots.focusChanged(answer)) log.heard(heard)
+        val now = answer != FocusAnswer.Outside
+        isFocused = now
+        changeKey(now)
+        imeFocus()
+    }
+
+    /** The input method has the keyboard while a field wants text and the scene, not a native view, has the focus. */
+    private fun imeFocus() {
+        xim?.focus(imeWanted && isFocused && viewSlots.focused == null)
     }
 
     /** What reads a bus of its own on this window's turns, such as an open file dialog. */
@@ -558,6 +606,8 @@ class X11Window : WindowPlatform {
         presentedSinceEvent = true
         presented = true
         display?.let { XFlush(it) }
+        // The native views move with the frame that was drawn around them, not before it.
+        viewBackend.apply()
         val (width, height) = if (strictResizeAccounting) serverSize() else measured.width to measured.height
         resizeStats.presentAgainst(drawnWidth, drawnHeight, width, height)
         detail("present drawn=${drawnWidth}x$drawnHeight configured=${measured.width}x${measured.height} server=${width}x$height")
@@ -996,7 +1046,8 @@ class X11Window : WindowPlatform {
 
     /** Gives the input method the keyboard when a field wants text and the window has it. */
     fun setImeActive(wanted: Boolean) {
-        xim?.focus(wanted && isFocused)
+        imeWanted = wanted
+        imeFocus()
         if (!wanted) lastSpot = null
     }
 
@@ -1232,7 +1283,8 @@ class X11Window : WindowPlatform {
     }
 
     override fun close() {
-        nativeViewSlots.detachAll()
+        // Before the window is destroyed, which would destroy the views with it.
+        viewSlots.detachAll()
         accessibility.close()
         val clients = busClients.toList()
         busClients.clear()
@@ -1299,8 +1351,24 @@ class X11Window : WindowPlatform {
 
     internal fun handle(event: XEvent) {
         if (isClosed) return
+        if (event.xany.window != window) {
+            // A window of a native view slot, which the connection routes here too.
+            viewBackend.handle(event)
+            return
+        }
+        // A key that reaches the top level while a native view has the focus came up from the
+        // view, which did not take it. It is the view's, not the scene's.
+        if ((event.type == KeyPress || event.type == KeyRelease) && key && viewSlots.focused != null) return
         val taken = xim?.filter(event) == true
         if (taken && (event.type == KeyPress || event.type == KeyRelease)) return
+        // Motion and buttons over a native view came up from a view whose client does not
+        // take them. The pointer is the view's there, so the scene does not hear them.
+        if (event.type == MotionNotify && viewSlots.covers(event.xmotion.x.toDouble(), event.xmotion.y.toDouble())) return
+        if ((event.type == ButtonPress || event.type == ButtonRelease) &&
+            viewSlots.covers(event.xbutton.x.toDouble(), event.xbutton.y.toDouble())
+        ) {
+            return
+        }
         when (event.type) {
             MotionNotify -> {
                 log.heard(
@@ -1406,19 +1474,50 @@ class X11Window : WindowPlatform {
 
             DestroyNotify -> isClosed = true
 
-            FocusIn -> if (event.xfocus.mode == NotifyNormal || event.xfocus.mode == NotifyWhileGrabbed) {
-                isFocused = true
-                changeKey(true)
-            }
-            FocusOut -> if (event.xfocus.mode == NotifyNormal || event.xfocus.mode == NotifyWhileGrabbed) {
-                isFocused = false
-                changeKey(false)
-            }
+            FocusIn, FocusOut -> if (LinuxNativeViewsBackend.isFocusTrigger(event.xfocus)) focusDirty = true
+
+            EnterNotify, LeaveNotify -> crossed(event)
 
             SelectionNotify -> xdnd?.handleSelectionNotify(event)
             SelectionRequest -> answerSelection(event)
             SelectionClear -> ownedClipboard = null
         }
+    }
+
+    /**
+     * The pointer crossed into or out of the window, or between the scene and a native view.
+     * A view's container is entered only inside its shape, so a hole in it is the scene.
+     */
+    private fun crossed(event: XEvent) {
+        val crossing = event.xcrossing
+        // Crossings a grab makes are not the pointer moving.
+        if (crossing.mode != NotifyNormal) return
+        // The child the pointer is moving into (leaving) or came from (entering), when it is one.
+        val slot = viewBackend.isContainer(crossing.subwindow)
+        val x = crossing.x.toFloat()
+        val y = crossing.y.toFloat()
+        val kind = if (event.type == LeaveNotify) {
+            if (crossing.detail == NotifyInferior) {
+                if (pointerInSlot || !(slot || viewSlots.covers(x.toDouble(), y.toDouble()))) return
+                pointerInSlot = true
+            } else if (pointerInSlot) {
+                // Out of the window from inside a view: the scene already heard the pointer leave.
+                pointerInSlot = false
+                return
+            }
+            WindowEvent.POINTER_EXIT
+        } else {
+            if (crossing.detail == NotifyInferior) {
+                if (!pointerInSlot) return
+                pointerInSlot = false
+            } else if (slot) {
+                // Into the window straight into a view: the scene is not entered.
+                pointerInSlot = true
+                return
+            }
+            WindowEvent.POINTER_ENTER
+        }
+        log.heard(event(kind, x, y, buttonsOf(crossing.state), modifiersOf(crossing.state), crossing.time))
     }
 
     /** Answers another client asking for the text this window owns on the clipboard. */
@@ -1486,7 +1585,7 @@ class X11Window : WindowPlatform {
         const val TEXT_SCALE_POLL_NANOS = 3_000_000_000L
         const val EVENT_MASK = ExposureMask or StructureNotifyMask or PointerMotionMask or
             ButtonPressMask or ButtonReleaseMask or KeyPressMask or KeyReleaseMask or FocusChangeMask or
-            0L
+            EnterWindowMask or LeaveWindowMask
         const val SOURCE_APPLICATION = 1L
         const val SOURCE_PAGER = 2L
         const val PRIMARY_BUTTON = 1L

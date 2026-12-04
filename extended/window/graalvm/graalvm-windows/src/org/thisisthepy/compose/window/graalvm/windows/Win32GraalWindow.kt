@@ -17,6 +17,10 @@ import org.graalvm.word.WordFactory
 import org.thisisthepy.compose.window.AccessibleAction
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.FrameClock
+import org.thisisthepy.compose.window.InternalWindowApi
+import org.thisisthepy.compose.window.NativeViewSlots
+import org.thisisthepy.compose.window.NativeViewSlotsBackend
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.DoubleClick
 import org.thisisthepy.compose.window.EditMenuState
 import org.thisisthepy.compose.window.TextScale
@@ -129,16 +133,68 @@ private external fun setEditMenuNative(window: Pointer?, flags: Int)
  * value in straight-line code inside one method and nowhere else, so each is read out
  * once, here, and carried as a plain `Long` after that.
  */
-class Win32GraalWindow internal constructor(
+class Win32GraalWindow @OptIn(InternalWindowApi::class) internal constructor(
     val window: Long,
     val device: Long,
     val queue: Long,
     val adapter: Long,
     val swapchain: Long,
-    source: () -> Long = ::monotonicNanos,
+    source: () -> Long,
+    viewsBackend: NativeViewSlotsBackend,
+    private val destroyWindow: (Long) -> Unit = ::destroyNativeWindow,
 ) {
 
+    /**
+     * The window over the five pointers, its views placed through Win32. Kept apart from the
+     * constructor above so that a caller is not made to opt in to [InternalWindowApi] by a
+     * parameter it never passes.
+     */
+    @OptIn(InternalWindowApi::class)
+    internal constructor(
+        window: Long,
+        device: Long,
+        queue: Long,
+        adapter: Long,
+        swapchain: Long,
+        source: () -> Long = ::monotonicNanos,
+    ) : this(window, device, queue, adapter, swapchain, source, Win32GraalNativeViewsBackend(window))
+
     private val clock = FrameClock(source)
+
+    private var closed = false
+
+    // The views answer as a closed window's once close has run: no handle to make a view
+    // against and nothing attached, whatever the backend would say.
+    @OptIn(InternalWindowApi::class)
+    private val slots = NativeViewSlots(
+        object : NativeViewSlotsBackend by viewsBackend {
+            override val parentHandle: Long get() = if (closed) 0 else viewsBackend.parentHandle
+
+            override fun attach(id: Int, handle: Long): Boolean = !closed && viewsBackend.attach(id, handle)
+        },
+    )
+
+    /**
+     * The platform views placed in this window, such as a web view's host window the caller
+     * made against [NativeViews.parentHandle] (the window's HWND). Focus moving into and out of
+     * them, and the pointer leaving the scene for one, arrive among [drainEvents].
+     */
+    @OptIn(InternalWindowApi::class)
+    val nativeViews: NativeViews get() = slots
+
+    /**
+     * Closes the window: every native view is detached first, in the order they were attached,
+     * so each is hidden and kept for its caller to destroy and the keyboard is back with the
+     * scene, and then the window is destroyed. Safe to call more than once, and after the system
+     * closed the window.
+     */
+    @OptIn(InternalWindowApi::class)
+    fun close() {
+        if (closed) return
+        slots.detachAll()
+        closed = true
+        destroyWindow(window)
+    }
 
     /**
      * The time the frame about to be drawn is drawn at, in nanoseconds.

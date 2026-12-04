@@ -149,7 +149,16 @@ class MacosWindow(
     internal val metal = MetalSurface()
     val metalSurface: MetalSurface get() = metal
 
-    internal var frameTime: () -> Long = ::uptimeNanos
+    internal var frameTime: () -> Long = { clock.frameNanos() }
+
+    /**
+     * Called on each display tick that has a frame to draw (docs/frame-clock.md); the platform
+     * draws its host's frame from here.
+     */
+    internal var onDisplayTick: (() -> Unit)? = null
+
+    /** The one clock this window draws on: its display's. */
+    internal val clock: DisplayClock by lazy { DisplayClock(view) { onDisplayTick?.invoke() } }
 
     var onEvent: ((WindowEvent) -> Unit)? = null
 
@@ -246,6 +255,7 @@ class MacosWindow(
         if (closed) return
         closed = true
         host = null
+        clock.close()
         metal.close()
         window.delegate = null
         window.close()
@@ -255,7 +265,7 @@ class MacosWindow(
 
     fun listenForReader() {
         readerIsListening = true
-        view.needsDisplay = true
+        requestFrame()
     }
 
     val resizeStats = ResizeStats()
@@ -276,9 +286,13 @@ class MacosWindow(
         }
     }
 
+    /**
+     * Asks for one frame on the window's next display tick (docs/frame-clock.md). Any number of
+     * calls before it are one frame. It does not mark the view for display: that would have
+     * AppKit draw a second frame on its own.
+     */
     fun requestFrame() {
-        view.needsDisplay = true
-        host?.requestFrame()
+        clock.request()
     }
 
     /**
@@ -419,7 +433,7 @@ class MacosWindow(
             super.becomeKeyWindow()
             isTheKeyWindow = true
             if (chrome.fullSizeContentView && caption.value.height.value <= 0f) measureCaption()
-            view.needsDisplay = true
+            requestFrame()
             slots?.keyChanged(true)
         }
 
@@ -427,7 +441,7 @@ class MacosWindow(
             super.resignKeyWindow()
             isTheKeyWindow = false
             modifierKeys.clear()
-            view.needsDisplay = true
+            requestFrame()
             slots?.keyChanged(false)
         }
 
@@ -446,7 +460,7 @@ class MacosWindow(
         override fun accessibilityChildren(): List<*>? {
             if (!readerIsListening) {
                 readerIsListening = true
-                view.needsDisplay = true
+                requestFrame()
             }
             host?.describeForReaders()
             val natives = slots?.accessibleViews().orEmpty()
@@ -627,19 +641,18 @@ class MacosWindow(
             val scale = window?.backingScaleFactor ?: 1.0
             bounds.useContents { metal.resize(size.width, size.height, scale) }
             ResizeMetrics.frameBegin()
-            val drew = if (host != null) {
-                metal.draw(::paintFrame)
-            } else {
-                val painted = resizePainter?.invoke() == true
-                if (painted) {
-                    frame.useContents {
-                        val w = (this.size.width * scale).toInt()
-                        val h = (this.size.height * scale).toInt()
-                        measured = IntSize(w, h)
-                        resizeStats.presentAgainst(w, h, w, h)
-                    }
+            // The same path as the display clock's frames, never a second one into this layer
+            // (docs/frame-clock.md). A frame AppKit asks for here, in a live resize or after a
+            // change of scale, is the clock's frame for this tick.
+            val drew = resizePainter?.invoke() == true
+            if (drew) {
+                clock.served()
+                frame.useContents {
+                    val w = (this.size.width * scale).toInt()
+                    val h = (this.size.height * scale).toInt()
+                    measured = IntSize(w, h)
+                    resizeStats.presentAgainst(w, h, w, h)
                 }
-                painted
             }
             bounds.useContents {
                 ResizeMetrics.frameEnd((size.width * scale).toInt(), (size.height * scale).toInt())
@@ -1281,7 +1294,7 @@ class MacosWindow(
             }
             else -> onEvent?.invoke(event)
         }
-        view.needsDisplay = true
+        requestFrame()
     }
 
     fun scriptedResize(toWidth: Double, toHeight: Double, steps: Int, pauseSeconds: Double) {
