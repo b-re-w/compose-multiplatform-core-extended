@@ -34,7 +34,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # The probe steps run on the window's one route, DirectComposition (the GDI route is gone,
     # compose-rust #1175), which roughly halves the runs below. 90: the judged drags (four
-    # modes three runs, seven modes two runs, and two comparison ways of the composition route
+    # modes three runs, seven modes two runs, and one comparison way of the composition route
     # one run a mode) add their probe runs, the 200 % run
     # on windows-2025 22 more, and the lag probe script 8. 110: the states runs of the
     # composition route's orders (16) and of the synchronized commit on and off (16).
@@ -511,8 +511,8 @@ jobs:
       # gated: waiting for a composition before every step (fix/926, the pace cost the owner
       # accepted) merges fast moves, and fork-train-4 (45064211320) had the removed GDI route
       # covering 43 to 100 % with 1 faulty frame of 809 judged. These were the GDI route's gates;
-      # with GDI gone they are DirectComposition's (compose-rust #1175). Two comparison ways of
-      # the same route are printed beside it, not gated.
+      # with GDI gone they are DirectComposition's (compose-rust #1175). One comparison way of
+      # the same route is printed beside it, not gated.
       #
       # WARP (these runners) waits for a composition in BeginDraw, about 20 ms a step, so a step
       # here takes as long as a composition and the see-through fault is rarer than on a real
@@ -522,20 +522,17 @@ jobs:
         shell: bash
         run: |
           modes="drag-left drag-top drag-topleft drag-fast drag-right drag-bottom drag-bottomright drag-topright drag-bottomleft drag-mixed drag-slow"
-          # Beside the route, two other ways of the composition route, by its switches
-          # (printed, one run a mode):
+          # Beside the route, one other way of the composition route, by its switch (printed,
+          # one run a mode):
           #   dcomp               the route's own order (DXC_DCOMP_DRAG=sized, the default): every
           #                       step the frame written, a composition waited for, the rectangle,
-          #                       the commit in WM_SIZE; the backing behind the frame
-          #   dcomp-nobacking     the same without the backing (DXC_DCOMP_BACKING=0): what the
-          #                       backing changes, see-through against the frame's edge colour
+          #                       the commit in WM_SIZE
           #   dcomp-order         the order before: a step that shrinks committed first and waited
           #                       for, one that grows committed after, no wait before a step
-          routes="dcomp dcomp-nobacking dcomp-order"
+          routes="dcomp dcomp-order"
           switches() { # <route>: the environment that gives it
             case "$1" in
               dcomp) echo "DXC_REPORT_LATENCY=1" ;;
-              dcomp-nobacking) echo "DXC_DCOMP_BACKING=0" ;;
               dcomp-order) echo "DXC_DCOMP_DRAG=order" ;;
             esac
           }
@@ -644,14 +641,13 @@ jobs:
             echo "judged dcomp (the gate): $gate_faulty faulty of $gate_judged judged frames, limit 2 %"
             test "$((gate_faulty * 50))" -le "$gate_judged" || { echo "dcomp: $gate_faulty faulty of $gate_judged judged frames in the judged drags, above 2 %" >&2; status=1; }
           fi
-          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go). dcomp-nobacking and dcomp-order are comparisons, printed, not gated."
+          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go). dcomp-order is a comparison, printed, not gated."
           echo "judged drags, every mode together: route, faulty frames of judged frames"
           for route in $routes; do
             awk -v r="$route" '$1 == r { j += $2; f += $3 } END { if (j > 0) printf "judged total %s: %d faulty of %d judged (%.1f %%)\n", r, f, j, 100 * f / j }' out/judge-totals.txt 2>/dev/null || true
           done
           for route in $routes; do
             grep -h 'dcomp: drag timing' out/judge-$route-drag-topleft-1.log | head -2 | sed "s/^/  $route drag-topleft /" || true
-            grep -h 'dcomp: backing under the frame' out/judge-$route-drag-right-1.log | head -1 | sed "s/^/  $route /" || true
           done
           for route in dcomp dcomp-order; do
             echo "first judged faults, $route (run 1 of each mode):"

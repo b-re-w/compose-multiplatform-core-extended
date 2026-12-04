@@ -300,8 +300,6 @@ struct DxcWin {
     // the handle the renderer passes back with each frame. 1 once the visual is on the window
     // (dxc_open_window); a window that cannot have it does not open.
     int on_comp;
-    // DWM took DWMWA_TRANSITIONS_FORCEDISABLED for the window (dxc_disable_transitions, #319).
-    int transitions_disabled;
     dxc_dcomp *comp;
     // The size of the surface's last frame.
     int32_t comp_surface_width;
@@ -2764,48 +2762,6 @@ int32_t dxc_native_system_dark(void);
 typedef HRESULT(WINAPI *dxc_dwm_set_attribute_fn)(HWND, DWORD, LPCVOID, DWORD);
 
 /**
- * Turns DWM's transitions off for [window] (DWMWA_TRANSITIONS_FORCEDISABLED), so DWM never
- * animates its minimise, maximise or restore (#319). The animation composes a picture of its
- * own: on windows-2025 a maximise showed, for a composition about 30 ms after the maximised
- * frame was committed, the old picture in a rectangle part-way grown (edges at 638 and 478,
- * between 631/471 before and 1023/719 after; run 46310166567). That frame is DWM's, not the
- * window's, so no order of commits can remove it; without the transition every frame of a
- * maximise is one the window drew. Says on stderr whether the system animates a maximise
- * (SPI_GETANIMATION) and whether DWM took the attribute. One when it did.
- */
-static int dxc_disable_transitions(HWND window) {
-    static int looked_up;
-    static dxc_dwm_set_attribute_fn set_attribute;
-    if (!looked_up) {
-        looked_up = 1;
-        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
-        if (dwm != NULL) {
-            set_attribute = (dxc_dwm_set_attribute_fn)(void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
-        }
-    }
-    ANIMATIONINFO animation;
-    memset(&animation, 0, sizeof animation);
-    animation.cbSize = sizeof animation;
-    int animates = SystemParametersInfoW(SPI_GETANIMATION, sizeof animation, &animation, 0) ? animation.iMinAnimate : -1;
-    BOOL disabled = TRUE;
-    // DWMWA_TRANSITIONS_FORCEDISABLED
-    HRESULT taken = set_attribute == NULL ? E_NOTIMPL : set_attribute(window, 3, &disabled, sizeof disabled);
-    if (SUCCEEDED(taken)) {
-        fprintf(stderr, "compose-rust: dcomp: DWM's transitions off for the window (the system animates a maximise: %s)\n",
-                animates < 0 ? "unknown" : animates ? "yes" : "no");
-        return 1;
-    }
-    fprintf(stderr, "compose-rust: dcomp: DWM refused to turn its transitions off for the window (0x%08lx); "
-                    "a maximise may show DWM's animation frames\n", (unsigned long)taken);
-    return 0;
-}
-
-int32_t dxc_test_transitions_disabled(void *window) {
-    DxcWin *win = (DxcWin *)dxc_table_find(&dxc_table, (HWND)window);
-    return win != NULL && win->transitions_disabled ? 1 : 0;
-}
-
-/**
  * Tells DWM whether the selected window's caption is dark, from its color scheme. Looked up
  * at run time like DwmFlush. Tries DWMWA_USE_IMMERSIVE_DARK_MODE and then the number it had
  * before Windows 10 2004. 1 when DWM took it.
@@ -3552,12 +3508,6 @@ static int dxc_comp_upload_bitmap(int32_t width, int32_t height) {
     if (!ended) {
         return 0;
     }
-    // The backing behind the frame takes the colour of the frame's bottom-right pixel, where a
-    // rectangle grown ahead of its frame shows past the frame, so such a composition shows the
-    // app's own edge colour, not the desktop (Fable's drag review, 2026-11-22). Filled again
-    // only when that colour changes, after this surface's EndDraw, and committed with the frame.
-    dxc_dcomp_set_backing(dxc_comp, ((const uint32_t *)dxc_dib_bits)[(size_t)(height - 1) * (size_t)dxc_dib_width +
-                                                                      (size_t)(width - 1)]);
     dxc_comp_surface_width = width;
     dxc_comp_surface_height = height;
     dxc_resize_fitted(&dxc_sizing, width, height);
@@ -6646,8 +6596,6 @@ static int32_t dxc_open_window(
     if (window == NULL) {
         return 2;
     }
-    // Before the window is first shown, so not even its first appearance is animated.
-    dxc_w->transitions_disabled = dxc_disable_transitions(window);
 
     // The size that was asked for is in points, and the window was made in whatever
     // Windows took those numbers to be. Now that there is a window there is a monitor to

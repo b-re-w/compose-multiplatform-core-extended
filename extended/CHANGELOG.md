@@ -19,11 +19,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   route's swapchain child, are gone too. The resize probe's gates the GDI route had (the bounds
   judge, the judged drags at 2 %, every drag settling within 2 px) are now DirectComposition's.
 
-- **Fix.** A maximise on the Windows window no longer shows DWM's animation frames (#319). On
-  windows-2025 DWM composed the old picture in a part-grown rectangle about 30 ms after the
-  maximised frame was committed (run 46310166567). The window now turns DWM's transitions off
-  for itself (`DWMWA_TRANSITIONS_FORCEDISABLED`), so it has no minimise, maximise or restore
-  animation. The probe gates a maximise on its own at 5 % wrong frames.
+- **Fix.** A maximise on the Windows window no longer shows a frame it never drew (#319). On
+  windows-2025, in the composition right after the maximise's `WM_SIZE`, DWM composed the
+  window at its restored rectangle without cutting away its invisible resize borders, and the
+  one-colour backing behind the frame, which reached 32768 px right and down from the client
+  area, filled them: the old picture plus 7 px on the right and bottom (x 8-638 y 1-478), in
+  33 of 57 maximises (run 47338589144). The backing is gone, with `DXC_DCOMP_BACKING`: the
+  window's composition is the frame's visual alone, clipped to the frame. A grown rectangle
+  composed before its frame now shows the desktop beside the old picture for that composition
+  instead of one colour. The probe gates a maximise on its own at 5 % wrong frames.
 
 ### Base and coordinates
 
