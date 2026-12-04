@@ -84,7 +84,7 @@ is the synchronized commit (`SynchronizedCommit` with the window's resize token,
 at 2 % of origin-moving steps (`c/test/split-gate.sh`, self-tested by `split-gate-test.sh`):
 the measured 1.3 % passes, a doubled rate does not. The border judges that see a split need
 build 22000, so windows-2022 cannot measure it; the gate runs on windows-2025 with
-`DXC_DCOMP_SYNC=0`. With the synchronized commit (Windows 11, Server 2025) the judged drags'
+`DXC_TEST_ONLY_PLAIN_COMMIT=1`, a test instrument that makes every commit plain (below). With the synchronized commit (Windows 11, Server 2025) the judged drags'
 strict gate applies.
 
 **A maximise has no DWM transition (#319).** On windows-2025 a maximise showed frames the
@@ -142,8 +142,8 @@ by it. So the frames are committed in this order:
 
 #### A step of a drag
 
-Every step of an edge drag reaches the screen the same way (`DXC_DCOMP_DRAG=sized`, the
-default), whichever edge moves and whether it grows or shrinks:
+Every step of an edge drag reaches the screen the same way, whichever edge moves and whether
+it grows or shrinks:
 
 1. In `WM_NCCALCSIZE` the frame for the new size is drawn into the bitmap.
 2. DWM is waited for until it has taken the step before's commit
@@ -164,8 +164,7 @@ frame (the private synchronized commit, the #175 spike, on Windows 11) removes i
 px) behind the frame's visual. Where a grown rectangle is composed before its frame, DWM shows
 that colour instead of the desktop behind the window. The colour is the frame's bottom-right
 pixel, filled again only when it changes. A split on a step that moves the top left still
-slides the picture: the backing hides see-through, not the slide. `DXC_DCOMP_BACKING=0` leaves
-it out.
+slides the picture: the backing hides see-through, not the slide.
 
 Until 2026-11-22 a step that shrank with the top left where it was was committed first and
 waited for (c2b384d9). That showed the smaller picture inside the larger window for a
@@ -175,34 +174,42 @@ probe of the time judged the right edge only with a strip judge that reads a sma
 with see-through beside it as a smaller window, so it could not see that fault. #278 judges
 the right and bottom edges and every corner against the window's border.
 
-`DXC_DCOMP_DRAG=order` gives the earlier order for every step, by size alone: on a drag of the
-left or top edge what should stay still on the right moved by the step on every step that
-shrank, and a step that grew showed the larger window see-through beyond the old picture when a
-composition fell between the rectangle and the commit (run 44971407875: 86 of 198 judged
-frames faulty on the left, top, corner and fast drags).
+The earlier order for every step, by size alone, is deleted: on a drag of the left or top
+edge what should stay still on the right moved by the step on every step that shrank, and a
+step that grew showed the larger window see-through beyond the old picture when a composition
+fell between the rectangle and the commit (run 44971407875: 86 of 198 judged frames faulty on
+the left, top, corner and fast drags).
 
-This order's own numbers, with and without the backing, are in its CI run.
+### One path, no switches
 
-### Switches
+The window has one drawing path; no environment variable chooses how it draws, commits or
+waits (fix/dcomp-one-path). Each switch that once did is deleted and its default is the path:
+two surfaces taking turns; the surfaces written with a native Direct3D 11 device (D3D11On12
+only where the native one cannot be made); a shrink outside a drag committed ahead and waited
+for until DWM has taken it, a growth committed in `WM_SIZE`, a snap through the frame of the
+size both rectangles hold; every drag step as above, the composition waited for; the backing
+behind the frame; frames drawn ahead in `WM_NCCALCSIZE` inside and outside a drag; the UI
+thread above normal during a drag and a high priority command queue, the GPU thread priority
+untouched. The window logs it once it opens (`compose-rust: dcomp: one path:`), and
+`c/test/one-path-check.sh` fails CI while a deleted name is in the window's C or the workflows,
+or the window reads a variable that is not one of the instruments below.
 
-Read when a window opens. The defaults are what the probe runs below measured.
+Deleted: `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`, `DXC_DCOMP_SURFACES`,
+`DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`,
+`DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`, `DXC_RESIZE_PREDRAW` and
+`DXC_RESIZE_PRIORITY`, and before them `DXC_DCOMP`, `DXC_DCOMP_GROW`, `DXC_DCOMP_TRANSITIONS`,
+`DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`.
 
-| Variable | Values | What it does |
-|---|---|---|
-| `DXC_DCOMP_SURFACES` | `1`, `2` (default), `3` | How many surfaces take turns. |
-| `DXC_DCOMP_UPLOAD` | `on12` | Write the surfaces with the D3D11On12 device. |
-| `DXC_DCOMP_COMMIT` | `order` (default), `ahead`, `wmsize` | The commit order above, every frame in `WM_NCCALCSIZE`, or every frame in `WM_SIZE`. |
-| `DXC_DCOMP_SHRINK_WAIT` | `commit` (default), `flush`, `none`, `hold` | What a frame shown before a smaller rectangle waits for: DWM taking the commit, that and one composition, nothing, or nothing with the window held at the last frame DWM took during a drag. |
-| `DXC_DCOMP_DRAG` | `sized` (default), `order` | A drag step's way to the screen: every step the same (wait, write, rectangle, commit), or the earlier order by size. |
-| `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` | `1` | A drag step skips `WaitForCommitCompletion` before its write, for measuring one wait a step with `DXC_DCOMP_SURFACES=3`. |
-| `DXC_DCOMP_BACKING` | `0` | No backing behind the frame. |
-| `DXC_DCOMP_DRAG_RULE` | `1` | With `DXC_DCOMP_DRAG=order`: wait for a composition before each drag step, as the removed GDI route did. |
-| `DXC_DRAG_FLUSH` | `0` | Leaves out the wait for a composition before a drag step. |
-| `DXC_REPORT_LATENCY` | any | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) and, on the DirectComposition route, whether the step's frame was `committed first` (before the rectangle) or `committed in WM_SIZE`. |
+Instruments that remain. They log, measure or drive the probe, and do not change how a frame
+reaches the screen, except the one marked test-only:
 
-`DXC_DCOMP` is no longer read. `DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`,
-`DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH` named the GDI route's swapchain child and are gone
-with it.
+| Variable | What it does |
+|---|---|
+| `DXC_REPORT_LATENCY` | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) and whether the step's frame was `committed first` (before the rectangle) or `committed in WM_SIZE`. |
+| `DXC_RESIZE_TRACE`, `DXC_METRICS`, `DXC_FILE_DIALOG_TRACE` | Trace and memory lines. |
+| `DXC_REAL_DRAG`, `DXC_CAPTURE_CHECK`, `DXC_CAPTURE_PACE` | Read only by `dxc_native_debug_resize`, the probe's drag driver. |
+| `DXC_D3D12_WARP` | Lets a machine with no graphics card (a CI runner) open the window on the software adapter; never fallen back to unasked. |
+| `DXC_TEST_ONLY_PLAIN_COMMIT` | Test only: `1` makes every commit plain where the synchronized commit exists, for the Windows 10 split gate. No product sets it. |
 
 ### Measured
 

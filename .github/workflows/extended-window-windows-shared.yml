@@ -160,16 +160,8 @@ jobs:
         run: |
           cl /nologo /std:c11 /W3 /Ic /Icinterop\include /Foout\ c\test\win32_resize_probe.c /Feout\win32_resize_probe.exe /link out\dxc_win32_window.lib d3d12.lib d3d11.lib dxgi.lib dxguid.lib dcomp.lib dwmapi.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib || exit /b 1
 
-      # For comparison, not a gate: the size drawn in WM_SIZE after the window took it, as
-      # before, and resize frames on the GPU, where the frame cannot be drawn ahead.
-      - name: Resize probe, maximise, restore and snap, drawn after the window took the size (comparison)
-        shell: bash
-        run: |
-          for route in dcomp; do
-            DXC_RESIZE_PREDRAW=0 PROBE_SAVE="out\\frames-$route-states-after" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-after.log || true
-            DXC_RESIZE_PREDRAW=0 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-after-30ms" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-after-30ms.log || true
-          done
-
+      # For comparison, not a gate: resize frames on the GPU, where the frame cannot be drawn
+      # ahead. (The way that drew in WM_SIZE is deleted: one path.)
       - name: Resize probe, maximise, restore and snap, resize frames on the GPU (comparison)
         shell: bash
         run: |
@@ -246,19 +238,16 @@ jobs:
           }
           for route in dcomp; do
             for run in 1 2 3 4 5 6 7 8; do
-              DXC_DRAG_PREDRAW=0 PROBE_DRAW_MS=5 PROBE_SAVE="out\\frames-$route-drag245-after-$run" ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-after-$run.log || true
               PROBE_DRAW_MS=5 PROBE_SAVE="out\\frames-$route-drag245-ahead-$run" ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-ahead-$run.log || true
-              DXC_DRAG_FLUSH=0 PROBE_DRAW_MS=5 ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-nowait-$run.log || true
-              DXC_DRAG_FLUSH=1 PROBE_DRAW_MS=5 ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-wait-$run.log || true
             done
           done
           for log in out/probe-*-drag245-*-?.log; do
             grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; exit 1; }
           done
-          echo "issue 245, right-edge drag, 8 drags each, 5 ms frames: route, way, composed frames in the drag, faulty frames, lag lines"
+          echo "issue 245, right-edge drag, 8 drags, 5 ms frames, the one path (steps drawn ahead): composed frames in the drag, faulty frames, lag lines"
           for route in dcomp; do
             grep -h 'compose-rust: dcomp: route' out/probe-$route-drag245-ahead-1.log | head -1 || true
-            for way in after ahead nowait wait; do
+            for way in ahead; do
               read -r composed faulty <<<"$(count $route $way)"
               echo "drag245 $route $way: composed=$composed faulty=$faulty"
               grep -h 'probe: drag lag' out/probe-$route-drag245-$way-?.log | sed "s/^/  $route $way /" || true
@@ -275,13 +264,14 @@ jobs:
           done
           status=0
           for route in dcomp; do
-            read -r after_composed after_faulty <<<"$(count $route after)"
             read -r ahead_composed ahead_faulty <<<"$(count $route ahead)"
             test "$ahead_composed" -gt 0 || { echo "$route: the drags drawn ahead composed no frame" >&2; status=1; }
             grep -q 'resize-proof drag steps drawn ahead=[1-9]' out/probe-$route-drag245-ahead-1.log || { echo "$route: no step of the drag was drawn ahead" >&2; status=1; }
-            grep -q 'resize-proof drag steps drawn ahead=0 ' out/probe-$route-drag245-after-1.log || { echo "$route: DXC_DRAG_PREDRAW=0 still drew steps ahead" >&2; status=1; }
-            if [ "$ahead_faulty" -gt "$after_faulty" ] && [ $((ahead_faulty * 20)) -gt "$ahead_composed" ]; then
-              echo "$route: drawing the steps ahead showed more faulty frames ($ahead_faulty) than drawing them in WM_SIZE ($after_faulty)" >&2
+            # The way that drew a step in WM_SIZE and the ways with and
+            # without the wait are deleted (one path); what is left is gated on
+            # its own: at most 5 % of the composed frames faulty by this strip judge.
+            if [ $((ahead_faulty * 20)) -gt "$ahead_composed" ]; then
+              echo "$route: $ahead_faulty faulty frames of $ahead_composed composed, more than 5 %" >&2
               status=1
             fi
           done
@@ -390,20 +380,21 @@ jobs:
 
       # The synchronized commit (Windows 11): the composition route's device is an interop
       # compositor's, and a size change's frame is committed with the window's resize token, so DWM
-      # holds the new rectangle until the frame of its size comes (DXC_DCOMP_SYNC, on unless 0).
+      # holds the new rectangle until the frame of its size comes.
       # windows-2025 is Windows 11's code base (build 26100): there it must be on, and restore and
       # the snaps each show at most 5 % wrong frames by the bounds judge over 8 runs. Windows gives
       # a token to a drag's size-move loop only, not to a maximise, so maximise is printed and
       # followed in #319.
       # windows-2022 (build 20348) has no Windows 11 composition: there it must say it fell back,
-      # and the route is gated by the steps above. DXC_DCOMP_SYNC=0 runs beside it for comparison.
+      # and the route is gated by the steps above. Plain commits (the test-only
+      # DXC_TEST_ONLY_PLAIN_COMMIT=1) run beside it for comparison.
       - name: Resize probe, maximise, restore and snap, synchronized commit (Windows 11)
         shell: bash
         run: |
           for way in on off; do
-            flag=$([ "$way" = off ] && echo 0 || echo 1)
+            flag=$([ "$way" = off ] && echo 1 || echo 0)
             for run in 1 2 3 4 5 6 7 8; do
-              DXC_DCOMP_SYNC=$flag PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-dcomp-sync-$way-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-dcomp-sync-$way-$run.log || true
+              DXC_TEST_ONLY_PLAIN_COMMIT=$flag PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-dcomp-sync-$way-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-dcomp-sync-$way-$run.log || true
             done
           done
           for log in out/probe-dcomp-sync-*-?.log; do
@@ -534,30 +525,16 @@ jobs:
         shell: bash
         run: |
           modes="drag-left drag-top drag-topleft drag-fast drag-right drag-bottom drag-bottomright drag-topright drag-bottomleft drag-mixed drag-slow"
-          # Beside the route, two other ways of the composition route, by its switches
-          # (printed, one run a mode):
-          #   dcomp               the route's own order (DXC_DCOMP_DRAG=sized, the default): every
-          #                       step the frame written, a composition waited for, the rectangle,
-          #                       the commit in WM_SIZE; the backing behind the frame
-          #   dcomp-nobacking     the same without the backing (DXC_DCOMP_BACKING=0): what the
-          #                       backing changes, see-through against the frame's edge colour
-          #   dcomp-order         the order before: a step that shrinks committed first and waited
-          #                       for, one that grows committed after, no wait before a step
-          routes="dcomp dcomp-nobacking dcomp-order"
-          switches() { # <route>: the environment that gives it
-            case "$1" in
-              dcomp) echo "DXC_REPORT_LATENCY=1" ;;
-              dcomp-nobacking) echo "DXC_DCOMP_BACKING=0" ;;
-              dcomp-order) echo "DXC_DCOMP_DRAG=order" ;;
-            esac
-          }
+          # One path (fix/dcomp-one-path): the ways once printed beside it (no backing,
+          # and the order before) are deleted.
+          routes="dcomp"
           for route in $routes; do
             for mode in $modes; do
               runs="1 2 3"
               case $mode in drag-left|drag-top|drag-topleft|drag-fast) ;; *) runs="1 2" ;; esac
               case $route in dcomp) ;; *) runs="1" ;; esac
               for run in $runs; do
-                env $(switches $route) DXC_REPORT_LATENCY=1 PROBE_SAVE="out\\frames-judge-$route-$mode-$run" ./out/win32_resize_probe.exe $mode > out/judge-$route-$mode-$run.log 2>&1 || true
+                DXC_REPORT_LATENCY=1 PROBE_SAVE="out\\frames-judge-$route-$mode-$run" ./out/win32_resize_probe.exe $mode > out/judge-$route-$mode-$run.log 2>&1 || true
               done
             done
           done
@@ -656,7 +633,7 @@ jobs:
             echo "judged dcomp (the gate): $gate_faulty faulty of $gate_judged judged frames, limit 2 %"
             test "$((gate_faulty * 50))" -le "$gate_judged" || { echo "dcomp: $gate_faulty faulty of $gate_judged judged frames in the judged drags, above 2 %" >&2; status=1; }
           fi
-          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go). dcomp-nobacking and dcomp-order are comparisons, printed, not gated."
+          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go)."
           echo "judged drags, every mode together: route, faulty frames of judged frames"
           for route in $routes; do
             awk -v r="$route" '$1 == r { j += $2; f += $3 } END { if (j > 0) printf "judged total %s: %d faulty of %d judged (%.1f %%)\n", r, f, j, 100 * f / j }' out/judge-totals.txt 2>/dev/null || true
@@ -665,7 +642,7 @@ jobs:
             grep -h 'dcomp: drag timing' out/judge-$route-drag-topleft-1.log | head -2 | sed "s/^/  $route drag-topleft /" || true
             grep -h 'dcomp: backing under the frame' out/judge-$route-drag-right-1.log | head -1 | sed "s/^/  $route /" || true
           done
-          for route in dcomp dcomp-order; do
+          for route in dcomp; do
             echo "first judged faults, $route (run 1 of each mode):"
             for mode in $modes; do
               grep -h 'probe: calibrated at rest\|probe: calibration:\|edge: pressed at\|sides moved over\|pace moves' out/judge-$route-$mode-1.log | head -6 | sed "s/^/  $mode /" || true
@@ -684,7 +661,7 @@ jobs:
       # The splits are counted by the border judges, which need DWMWA_BORDER_COLOR (build 22000).
       # windows-2022 (Server 2022, build 20348) has no border colour, so a split cannot be seen
       # there; this step says so and checks that the judges really report "not available". The
-      # plain commits are measured where they can be: windows-2025 with DXC_DCOMP_SYNC=0, which
+      # plain commits are measured where they can be: windows-2025 with DXC_TEST_ONLY_PLAIN_COMMIT=1, which
       # is the commit Windows 10 and Server 2022 get. With the synchronized commit (the default on
       # windows-2025) the strict gate of the judged drags above applies.
       - name: Resize probe, plain-commit splits of origin-moving drag steps (the limit before Windows 11)
@@ -696,7 +673,7 @@ jobs:
           modes="drag-left drag-top drag-topleft"
           for mode in $modes; do
             for run in 1 2 3; do
-              DXC_DCOMP_SYNC=0 DXC_REPORT_LATENCY=1 ./out/win32_resize_probe.exe $mode > out/split-plain-$mode-$run.log 2>&1 || true
+              DXC_TEST_ONLY_PLAIN_COMMIT=1 DXC_REPORT_LATENCY=1 ./out/win32_resize_probe.exe $mode > out/split-plain-$mode-$run.log 2>&1 || true
             done
           done
           status=0
@@ -709,7 +686,7 @@ jobs:
               echo "the border judges are not available on windows-2025, where DWMWA_BORDER_COLOR exists" >&2
               exit 1
             fi
-            echo "plain-commit splits on ${{ matrix.os }}: not measurable (no DWMWA_BORDER_COLOR before build 22000); the limit is gated on windows-2025 with DXC_DCOMP_SYNC=0"
+            echo "plain-commit splits on ${{ matrix.os }}: not measurable (no DWMWA_BORDER_COLOR before build 22000); the limit is gated on windows-2025 with DXC_TEST_ONLY_PLAIN_COMMIT=1"
             exit $status
           fi
           # Origin-moving steps: the window's own step lines for the left, top and top-left edges.

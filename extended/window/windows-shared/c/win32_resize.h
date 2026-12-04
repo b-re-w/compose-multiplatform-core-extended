@@ -172,7 +172,7 @@ static int dxc_resize_predraw_wanted(const struct dxc_resize *resize, int raster
  *
  * Only inside a drag, only with CPU frames, never while a frame is being drawn, never for
  * an empty client area, only for a size that differs from the one the window has, and not
- * where it was turned off ([enabled], DXC_DRAG_PREDRAW=0).
+ * where [enabled] is 0 (the window always passes 1; the tests pass 0).
  */
 static int dxc_resize_drag_predraw_wanted(const struct dxc_resize *resize, int raster, int drawing,
                                           int enabled, int32_t width, int32_t height,
@@ -186,30 +186,6 @@ static int dxc_resize_drag_predraw_wanted(const struct dxc_resize *resize, int r
 // The first build of the Windows 11 generation of the desktop compositor. Server 2022
 // (20348) and every Windows 10 are below it; Windows 11 and Server 2025 (26100) are not.
 #define DXC_WINDOWS_11_BUILD 22000
-
-/**
- * Whether a step of a drag drawn ahead waits for one composition before the window takes
- * its size, so the size change and the copy that follows it start a composition interval
- * together rather than straddle one.
- *
- * The wait costs up to one composition per step, which is the pace the GPU path has. It is
- * taken on every build. It was once taken only on the Windows 10 generation of the
- * compositor (build below DXC_WINDOWS_11_BUILD), where 15 of 24 drags showed the fault, but
- * the Windows 11 generation shows it too, in 1 of 24 drags (a shrinking step of a right-edge
- * drag on windows-2025, compose-rust#926), and a picture cut by its window is worse than a
- * slower step (owner, 2026-11-22). [asked] 0 never waits (DXC_DRAG_FLUSH=0, for comparing);
- * anything else waits. [build] is kept for the log line and no longer decides.
- *
- * That fault rate (about 1 step in 100) was the GDI route's floor: the rectangle and the
- * copy were two DWM updates, and the wait only aligned them to one interval. The GDI route is
- * gone (compose-rust #1175): DirectComposition is the only route, and there the wait is the
- * DXC_DCOMP_DRAG=sized step's composition before the commit (DXC_DRAG_FLUSH=0 leaves it
- * out) and, with DXC_DCOMP_DRAG=order and DXC_DCOMP_DRAG_RULE=1, this rule.
- */
-static int dxc_resize_drag_flush_wanted(int asked, uint32_t build) {
-    (void)build;
-    return asked != 0;
-}
 
 /**
  * A frame drawn ahead of a size change and waiting for the size to arrive, or nothing

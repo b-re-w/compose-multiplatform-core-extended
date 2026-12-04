@@ -32,6 +32,17 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   for itself (`DWMWA_TRANSITIONS_FORCEDISABLED`), so it has no minimise, maximise or restore
   animation. The probe gates a maximise on its own at 5 % wrong frames.
 
+- **Breaking.** The Windows window has one drawing path: no environment variable chooses how it
+  draws, commits or waits. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`,
+  `DXC_DCOMP_SURFACES`, `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`,
+  `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`, `DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`,
+  `DXC_RESIZE_PREDRAW` and `DXC_RESIZE_PRIORITY` are no longer read, and their non-default ways
+  (the hold of a shrinking drag step among them) are deleted; each default is the path, so a
+  window that set none of them draws as before. The window logs the path once it opens
+  (`compose-rust: dcomp: one path:`). The plain commit the Windows 10 split gate measures on
+  Windows 11 is reached only through the test-only `DXC_TEST_ONLY_PLAIN_COMMIT=1`. The remaining
+  variables only log, measure or drive the probe (README, "One path, no switches").
+
 ### Base and coordinates
 
 - **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,

@@ -329,7 +329,7 @@ struct DxcWin {
     // The Direct3D 11 device the surface is written with. Native (comp_native): a device of its
     // own on the same adapter, made with D3D11CreateDevice; the GPU frame reaches it through the
     // draw texture shared from Direct3D 12 and a shared fence (comp_fence12, comp_fence11).
-    // Otherwise (DXC_DCOMP_UPLOAD=on12, or where sharing could not be set up) the D3D11On12
+    // Otherwise (where sharing could not be set up) the D3D11On12
     // device the window already has, whose every write to a surface DWM reads has to drain the
     // Direct3D 12 queue behind it first.
     int comp_native;
@@ -632,16 +632,6 @@ static const IID dxc_iid_on12_device =
 // DXC_REPORT_LATENCY: each resize step prints how long the refit, the draw, the present
 // and the DwmFlush took together.
 static int dxc_report_latency;
-// DXC_RESIZE_PREDRAW=0: a size given outside a drag is drawn in WM_SIZE, after the window
-// has taken it, as before the frame was drawn ahead in WM_NCCALCSIZE. For comparing the two.
-static int dxc_predraw_off;
-// DXC_DRAG_PREDRAW=0: a step of a drag is drawn in WM_SIZE, after the window has taken its
-// size, as before it was drawn ahead in WM_NCCALCSIZE (issue 245). For comparing the two.
-static int dxc_drag_predraw_off;
-// DXC_DRAG_FLUSH: 0 never waits for a composition before a step of a drag takes its size;
-// unset or anything else, every step waits, on every build (dxc_resize_drag_flush_wanted).
-static int dxc_drag_flush_asked = -1;
-static int dxc_drag_flush;
 // Steps of the current drag drawn ahead, and how many of them waited for a composition.
 static int dxc_drag_predrawn_steps;
 static int dxc_drag_flushed_steps;
@@ -667,19 +657,9 @@ static void dxc_mode(const char *what, const char *from, const char *to, const c
     fprintf(stderr, "compose-rust: resize-mode: %s %s -> %s because %s\n", what, from, to, reason);
 }
 
-// Load resilience, compared with DXC_RESIZE_PRIORITY: unset, the documented-safe ones are
-// on (UI thread above normal during a drag, a high priority command queue); "0" turns
-// everything off; "1" also raises the GPU thread priority of the Direct3D 11 device,
-// which the docs warn can slow rendering if misused, so it is never on by default.
-static int dxc_priority_level = -1;
-
-static int dxc_priority(void) {
-    if (dxc_priority_level < 0) {
-        const char *asked = getenv("DXC_RESIZE_PRIORITY");
-        dxc_priority_level = asked == NULL ? 1 : (asked[0] == '0' ? 0 : (asked[0] == '1' ? 2 : 1));
-    }
-    return dxc_priority_level;
-}
+// Load resilience: the UI thread runs above normal during a drag and the command queue is high
+// priority, the documented-safe ones. The Direct3D 11 device's GPU thread priority, which the
+// docs warn can slow rendering if misused, is never raised.
 
 // The UI thread's priority before a drag raised it.
 static int dxc_thread_priority_before = THREAD_PRIORITY_ERROR_RETURN;
@@ -3397,94 +3377,47 @@ static void dxc_raster_copy(void) {
     dxc_nv_apply(dxc_w);
 }
 
-// When the frame drawn ahead of a size is committed, on the composition route
-// (DXC_DCOMP_COMMIT). order, the default: the frame of the size both rectangles hold (the
-// smaller width and the smaller height of the old and the new) is committed in WM_NCCALCSIZE
-// and waited for (DXC_DCOMP_SHRINK_WAIT) before the window takes the new rectangle, and the
-// frame of the new size, where it is another, is committed in WM_SIZE, after it. ahead: the
-// new size's frame committed in WM_NCCALCSIZE after one wait for a composition, without
-// waiting for it after. wmsize: committed in WM_SIZE. For comparing the three.
+// The one path a frame drawn ahead of a size takes to the screen, on the composition route
+// (fix/dcomp-one-path; every other way measured is deleted with its switch).
 //
-// Why order: a commit reaches the screen a composition after the rectangle about as often as
-// not, never reliably with it. A frame smaller than the window it is shown in leaves a
-// transparent margin inside the window's border for that composition; a frame larger than the
-// window is cut by it, which is the picture of another size. The frame of the size both hold
-// fits inside the old rectangle and the new one, so whichever composition shows it, it is
-// never cut. A size that only grows needs nothing first (that size is the old one, already
-// shown); one that only shrinks has its new frame first; one that grows a side and shrinks
-// the other (a snap to a half, and back) draws one more frame, of the size both hold.
-enum { DXC_COMP_COMMIT_ORDER, DXC_COMP_COMMIT_AHEAD, DXC_COMP_COMMIT_WM_SIZE };
-static const char *const dxc_comp_commit_names[] = {"order", "ahead", "wmsize"};
-static int dxc_comp_commit_mode;
-// How a frame committed ahead of a smaller rectangle is waited for (DXC_DCOMP_SHRINK_WAIT):
-// commit, the default: until DWM has taken the commit (WaitForCommitCompletion), so it is
-// composed no later than the rectangle sent after it; flush: that and one composition
-// (DwmFlush) as well, so it is on screen first; none: no wait. hold: a drag step that shrinks
-// waits for nothing; the window is held instead at the size of the last frame DWM has taken,
-// and follows it a step behind (dxc_comp_hold_step); outside a drag it is commit. For
-// comparing them.
-enum { DXC_COMP_WAIT_COMMIT, DXC_COMP_WAIT_FLUSH, DXC_COMP_WAIT_NONE, DXC_COMP_WAIT_HOLD };
-static const char *const dxc_comp_wait_names[] = {"commit", "flush", "none", "hold"};
-static int dxc_comp_wait_mode;
-// For DXC_DCOMP_SHRINK_WAIT=hold, during a drag: the size of the last frame DWM has taken (the
-// window may shrink to it), the frame committed since and not yet known to be taken, the edge
-// being dragged (WM_SIZING), and whether the size change in flight is one held here, whose
-// WM_NCCALCSIZE and WM_SIZE draw nothing (the frame for it is already committed).
-static int32_t dxc_comp_confirmed_width, dxc_comp_confirmed_height;
-static int32_t dxc_comp_held_width, dxc_comp_held_height;
-static WPARAM dxc_comp_sizing_edge;
-// The edge being dragged (WM_SIZING), on either route, for DXC_REPORT_LATENCY's step lines.
+// Outside a drag: a size that only shrinks has its new frame committed in WM_NCCALCSIZE and
+// waited for until DWM has taken it (WaitForCommitCompletion), before the window takes the
+// smaller rectangle; a size that grows (a maximise) has its frame committed in WM_SIZE, after
+// the rectangle; a size that grows one side and shrinks the other (a snap to a half, and back)
+// first commits and waits for the frame of the size both rectangles hold, then the new size's
+// frame in WM_SIZE.
+//
+// Why: a commit reaches the screen a composition after the rectangle about as often as not,
+// never reliably with it. A frame smaller than the window it is shown in leaves a transparent
+// margin inside the window's border for that composition; a frame larger than the window is
+// cut by it, which is the picture of another size. The frame of the size both hold fits inside
+// the old rectangle and the new one, so whichever composition shows it, it is never cut.
+// Committing a growth ahead cut the frame on every maximise (#320, run 45939620888).
+//
+// Inside a drag, every step the same way, whichever edge moves and whether it grows or
+// shrinks: the frame is drawn into the bitmap in WM_NCCALCSIZE; DWM is waited for until it has
+// taken the step before's commit (the surface written is then no longer on screen); the frame
+// is written into the surface; one composition is waited for (DwmFlush), last; the window takes
+// its rectangle as the message returns; and WM_SIZE commits, a millisecond later. So the
+// rectangle and the commit usually land in the same composition. That is a rate, not a
+// guarantee: one of 79 origin-moving steps in run 44985517612 split even right after the flush.
+// Where a grown rectangle is composed before its frame, the backing (win32_dcomp.cpp) shows the
+// frame's edge colour there instead of the desktop. Only a commit that carries the rectangle
+// with the frame (the synchronized commit, dxc_comp_sync_start, Windows 11) removes the split.
+// The order before (a shrinking step committed first) showed 79 faulty frames of 200 against
+// the border (run 44946565463); the hold of a shrinking step and the other waits measured no
+// better.
+
+// The edge being dragged (WM_SIZING), for DXC_REPORT_LATENCY's step lines.
 static WPARAM dxc_drag_sizing_edge;
-static int dxc_comp_hold_active;
-#define DXC_TIMER_COMP_HOLD 0x4443
 // For the current drag: steps whose frame was shown before the window took the size, and where
-// a step's time went, in ms (the upload into the surface, the wait for the commit, the
-// composition waited for after it, and the drag rule's wait before the commit).
+// a step's time went, in ms (the upload into the surface, the wait for the commit, and the
+// step's waits before the commit).
 static int dxc_comp_frame_first_steps;
 static int dxc_comp_timed_steps;
 static double dxc_comp_upload_sum, dxc_comp_upload_max;
 static double dxc_comp_wait_sum, dxc_comp_wait_max;
-static double dxc_comp_flush_sum, dxc_comp_flush_max;
 static double dxc_comp_rule_sum, dxc_comp_rule_max;
-
-// DXC_DCOMP_DRAG_RULE=1: the composition route waits for a composition before each drag step
-// where the drag rule says so (dxc_drag_flush), as the removed GDI route did. Off by default:
-// the order of the commits (dxc_comp_commit_mode) already decides which frame is
-// shown with which rectangle. Run 44659612997 measured it at 24 ms a step on windows-2022, and
-// windows-2025, which never takes it, was as clean. Kept for comparing the two.
-static int dxc_comp_drag_rule;
-
-// How a step of a drag reaches the screen on the composition route (DXC_DCOMP_DRAG).
-//
-// sized, the default: every step the same way, whichever edge moves and whether it grows or
-// shrinks. The frame is drawn into the bitmap in WM_NCCALCSIZE; DWM is waited for until it has
-// taken the step before's commit (the surface written is then no longer on screen); the frame is
-// written into the surface; one composition is waited for (DwmFlush), last; the window takes its
-// rectangle as the message returns; and WM_SIZE commits, a millisecond later. So the rectangle
-// and the commit usually land in the same composition. That is a rate, not a guarantee: the
-// rectangle (USER32) and the commit are still two changes to DWM, and one of 79 origin-moving
-// steps in run 44985517612 split even right after the flush. Where a grown rectangle is composed
-// before its frame, the backing (win32_dcomp.cpp) shows the frame's edge colour there instead of
-// the desktop; a split on a step that moves the origin still slides the picture. Only a commit
-// that carries the rectangle with the frame (the private synchronized commit, the #175 spike)
-// removes the split itself (dxc_comp_sync_start, where Windows offers it).
-//
-// order: as before. A step that shrinks was committed first and waited for, then the
-// rectangle; one that grows had the rectangle first and the commit in WM_SIZE, with no wait
-// (DXC_DCOMP_COMMIT, DXC_DCOMP_DRAG_RULE). That order looks only at the size. A drag of the
-// left or top edge also moves the window's origin, and the surface sits at that origin: a
-// frame committed first is shown at the old origin until the rectangle arrives, so what
-// should stay still on the right moved by the step on every step that shrank, and a step that
-// grew showed the larger window see-through beyond the old picture whenever a composition
-// fell between the rectangle and the commit. Judged against the window's border (run
-// 44946565463, windows-2025): 79 faulty frames of 200 in that order, 5 of 219 with every step
-// committed in WM_SIZE after a wait. Kept for comparing the two.
-enum { DXC_COMP_DRAG_SIZED, DXC_COMP_DRAG_ORDER };
-static const char *const dxc_comp_drag_names[] = {"sized", "order"};
-static int dxc_comp_drag_mode;
-// DXC_DCOMP_DRAG_NO_TAKEN_WAIT=1: a drag step skips WaitForCommitCompletion before it writes,
-// for measuring one wait a step (with DXC_DCOMP_SURFACES=3). Off by default.
-static int dxc_comp_drag_no_taken_wait;
 
 /** The edge a WM_SIZING names, for the step lines. */
 static const char *dxc_sizing_edge_name(WPARAM edge) {
@@ -3770,8 +3703,8 @@ static int dxc_comp_show(const char *what) {
  * The composition route's sink for a CPU frame, in place of the GDI copy: the frame in the
  * bitmap is written into the surface and committed, before the message that asked for it
  * returns. A frame drawn ahead in WM_NCCALCSIZE is already in the surface, and already
- * committed there unless DXC_DCOMP_COMMIT=wmsize; only what is left is done. One when it was
- * shown.
+ * committed there where the size only shrank (the one path); only what is left is done. One
+ * when it was shown.
  */
 static int dxc_comp_present_bitmap(int32_t width, int32_t height) {
     int staged = dxc_comp_staged_width == width && dxc_comp_staged_height == height &&
@@ -3791,12 +3724,8 @@ static int dxc_comp_present_bitmap(int32_t width, int32_t height) {
 
 /**
  * On the composition route, in WM_NCCALCSIZE: the frame just drawn for the size the window is
- * about to take goes into the surface, then, after the wait for a composition where the caller
- * takes one, is committed, unless DXC_DCOMP_COMMIT=wmsize leaves the commit to WM_SIZE. The
- * window's new rectangle is applied as this message returns, so the commit and the rectangle
- * reach DWM microseconds apart, at the start of a composition interval where there was a wait,
- * and land in the same composition. Committed in WM_SIZE instead, the rectangle went first and
- * a composition between the two showed the old frame in the new rectangle.
+ * about to take goes into the surface. It is committed by dxc_comp_commit_ahead where the size
+ * only shrinks, and otherwise in WM_SIZE, after the rectangle (the one path).
  */
 static int dxc_comp_stage_ahead(int32_t width, int32_t height) {
     dxc_comp_staged_width = 0;
@@ -3814,39 +3743,30 @@ static int dxc_comp_stage_ahead(int32_t width, int32_t height) {
     return 1;
 }
 
-/**
- * Waits for a frame committed ahead of a smaller rectangle, as DXC_DCOMP_SHRINK_WAIT says, and
- * accounts for it.
- */
+/** Waits until DWM has taken a frame committed ahead of a smaller rectangle, and accounts for it. */
 static void dxc_comp_wait_shown(int32_t width, int32_t height, LARGE_INTEGER started) {
-    if (dxc_comp_wait_mode != DXC_COMP_WAIT_NONE) dxc_dcomp_wait(dxc_comp);
+    dxc_dcomp_wait(dxc_comp);
     double taken_ms = dxc_elapsed_ms(started);
-    int flushed = dxc_comp_wait_mode == DXC_COMP_WAIT_FLUSH ? dxc_dwm_flush() : 0;
-    double flush_ms = dxc_elapsed_ms(started) - taken_ms;
     if (dxc_sizing.dragging) {
         dxc_comp_frame_first_steps++;
         dxc_comp_time(&dxc_comp_wait_sum, &dxc_comp_wait_max, taken_ms);
-        dxc_comp_time(&dxc_comp_flush_sum, &dxc_comp_flush_max, flush_ms);
     }
     if (dxc_report_latency) {
         fprintf(stderr,
-                "compose-rust: dcomp: frame %dx%d shown before the window took its size: commit and wait (%s) "
-                "%.2f ms, %s %.2f ms\n",
-                (int)width, (int)height, dxc_comp_wait_names[dxc_comp_wait_mode], taken_ms,
-                flushed ? "DwmFlush" : "no DwmFlush", flush_ms);
+                "compose-rust: dcomp: frame %dx%d shown before the window took its size: commit and wait %.2f ms\n",
+                (int)width, (int)height, taken_ms);
     }
 }
 
-/** Commits the frame staged ahead in WM_NCCALCSIZE, where the order says it goes first. */
+/** Commits the frame staged ahead in WM_NCCALCSIZE where the size only shrinks, and waits for it. */
 static void dxc_comp_commit_ahead(int pure_shrink) {
-    if (dxc_comp_staged_width <= 0 || dxc_comp_commit_mode == DXC_COMP_COMMIT_WM_SIZE ||
-        (dxc_comp_commit_mode == DXC_COMP_COMMIT_ORDER && !pure_shrink)) {
+    if (dxc_comp_staged_width <= 0 || !pure_shrink) {
         return;
     }
     LARGE_INTEGER started;
     QueryPerformanceCounter(&started);
     dxc_comp_staged_committed = dxc_comp_show("a CPU frame drawn ahead");
-    if (dxc_comp_commit_mode == DXC_COMP_COMMIT_ORDER && dxc_comp_staged_committed) {
+    if (dxc_comp_staged_committed) {
         dxc_comp_wait_shown(dxc_comp_staged_width, dxc_comp_staged_height, started);
     }
 }
@@ -4011,7 +3931,8 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
 //     until then, so the rectangle and the frame of its size reach the screen in one composition;
 //   - ordinal 2538, LayoutCompleted(hwnd), after it.
 // Any piece missing or refused leaves this window on plain commits, which is the route as it was
-// (#266, #308), and the log says why. DXC_DCOMP_SYNC=0 asks for that, for comparison.
+// (#266, #308), and the log says why. The test-only DXC_TEST_ONLY_PLAIN_COMMIT=1 asks for that,
+// for the Windows 10 split gate (win32_dcomp.cpp).
 #define DXC_WM_SYNC_COMMIT (WM_APP + 4)
 typedef BOOL(WINAPI *dxc_sync_enable_fn)(HWND, BOOL);
 typedef BOOL(WINAPI *dxc_sync_token_fn)(HWND, HANDLE *);
@@ -4161,150 +4082,15 @@ static uint32_t dxc_windows_build(void) {
  * rectangle, for as long as the draw takes, with the old picture in it, cut by the new
  * rectangle (compose-rust#684). So the frame is drawn here, on the CPU into the bitmap, while
  * the window still shows the old size with the old picture, and written into the composition
- * surface; it is committed here or in WM_SIZE (dxc_comp_commit_mode).
+ * surface; it is committed here or in WM_SIZE (the one path, above).
  *
  * Inside a drag each step is drawn here too (issue 245, dxc_resize_drag_predraw_wanted):
  * drawn in WM_SIZE, a step left the window with its new rectangle and the picture of the
  * step before for the length of the draw, and a composition in that time showed a smaller
- * window with the old picture cut by it. How the step is committed is dxc_comp_drag_mode's.
+ * window with the old picture cut by it. How the step is committed is the one path's, above.
  */
-/**
- * For DXC_DCOMP_SHRINK_WAIT=hold: the frame committed last is known to be taken by DWM, so the
- * window may shrink to its size. The wait is short by now: a step or a timer tick has passed
- * since that commit.
- */
-static void dxc_comp_confirm(void) {
-    if (dxc_comp_held_width <= 0) {
-        return;
-    }
-    LARGE_INTEGER started;
-    QueryPerformanceCounter(&started);
-    dxc_dcomp_wait(dxc_comp);
-    if (dxc_sizing.dragging) dxc_comp_time(&dxc_comp_wait_sum, &dxc_comp_wait_max, dxc_elapsed_ms(started));
-    dxc_comp_confirmed_width = dxc_comp_held_width;
-    dxc_comp_confirmed_height = dxc_comp_held_height;
-    dxc_comp_held_width = 0;
-    dxc_comp_held_height = 0;
-}
-
-/** Draws a CPU frame of width x height into the bitmap. One when it was drawn at that size. */
-static int dxc_comp_draw_cpu(int32_t width, int32_t height) {
-    dxc_switch_frames(1, width, height, "the edge is being dragged");
-    dxc_predrawn_set(&dxc_predrawn, 0, 0);
-    dxc_resize_target_width = width;
-    dxc_resize_target_height = height;
-    dxc_resizing = 1;
-    dxc_predrawing = 1;
-    dxc_draw_one_frame();
-    dxc_predrawing = 0;
-    dxc_resizing = 0;
-    int drawn = dxc_predrawn.width == width && dxc_predrawn.height == height;
-    dxc_predrawn_set(&dxc_predrawn, 0, 0);
-    return drawn;
-}
-
-/**
- * For DXC_DCOMP_SHRINK_WAIT=hold, in WM_WINDOWPOSCHANGING during a drag, on the composition
- * route: DSA's keep_to_frame for a step that shrinks. The frame of the size asked for is drawn
- * and committed without waiting, and the window is given the size of the last frame DWM has
- * taken instead (never smaller than asked): whichever of the two frames a composition shows,
- * it fits inside the window, so nothing is cut, and nothing waits for DWM. The window follows a
- * step behind; a timer brings it to the last frame once the pointer stops. A step that grows,
- * or grows one side, goes the usual way. One when the size was held here.
- */
-static int dxc_comp_hold_step(HWND window, WINDOWPOS *pos) {
-    if (!dxc_on_comp || dxc_comp_wait_mode != DXC_COMP_WAIT_HOLD || !dxc_sizing.dragging ||
-        (pos->flags & SWP_NOSIZE) != 0 || !dxc_raster_enabled || dxc_draw_frame == NULL || dxc_drawing ||
-        dxc_drag_predraw_off) {
-        return 0;
-    }
-    RECT outer, client;
-    if (!GetWindowRect(window, &outer) || !GetClientRect(window, &client)) {
-        return 0;
-    }
-    int32_t now_width = (int32_t)client.right;
-    int32_t now_height = (int32_t)client.bottom;
-    int32_t frame_width = (int32_t)(outer.right - outer.left) - now_width;
-    int32_t frame_height = (int32_t)(outer.bottom - outer.top) - now_height;
-    int32_t width = (int32_t)pos->cx - frame_width;
-    int32_t height = (int32_t)pos->cy - frame_height;
-    int shrinks = width < now_width || height < now_height;
-    int grows = width > now_width || height > now_height;
-    dxc_comp_confirm();
-    if (!shrinks || grows || width <= 0 || height <= 0) {
-        return 0;
-    }
-    LARGE_INTEGER started;
-    QueryPerformanceCounter(&started);
-    if (width != dxc_comp_confirmed_width || height != dxc_comp_confirmed_height) {
-        if (!dxc_comp_draw_cpu(width, height) || !dxc_comp_upload_bitmap(width, height) ||
-            !dxc_comp_show("a drag step held to its frame")) {
-            return 0;
-        }
-        dxc_comp_held_width = width;
-        dxc_comp_held_height = height;
-        dxc_presented_width = width;
-        dxc_presented_height = height;
-        dxc_drag_predrawn_steps++;
-    }
-    // Never smaller than the frame DWM may still show, never larger than the window is now.
-    int32_t keep_width = width;
-    int32_t keep_height = height;
-    if (dxc_comp_confirmed_width > keep_width) keep_width = dxc_comp_confirmed_width;
-    if (dxc_comp_confirmed_height > keep_height) keep_height = dxc_comp_confirmed_height;
-    if (keep_width > now_width) keep_width = now_width;
-    if (keep_height > now_height) keep_height = now_height;
-    int32_t keep_outer_width = keep_width + frame_width;
-    int32_t keep_outer_height = keep_height + frame_height;
-    // The edge not being dragged stays where it is.
-    if ((pos->flags & SWP_NOMOVE) == 0) {
-        if (pos->x != outer.left) pos->x += pos->cx - keep_outer_width;
-        if (pos->y != outer.top) pos->y += pos->cy - keep_outer_height;
-    }
-    pos->cx = keep_outer_width;
-    pos->cy = keep_outer_height;
-    dxc_comp_hold_active = 1;
-    if (keep_width != width || keep_height != height) {
-        SetTimer(window, DXC_TIMER_COMP_HOLD, 16, NULL);
-    }
-    if (dxc_report_latency) {
-        fprintf(stderr, "compose-rust: dcomp: drag step %dx%d held at %dx%d (%.2f ms)\n", (int)width, (int)height,
-                (int)keep_width, (int)keep_height, dxc_elapsed_ms(started));
-    }
-    return 1;
-}
-
-/** The hold timer: the window is brought to the last frame DWM has taken, once it is taken. */
-static void dxc_comp_hold_tick(HWND window) {
-    dxc_comp_confirm();
-    RECT outer, client;
-    if (!dxc_sizing.dragging || dxc_comp_confirmed_width <= 0 || !GetWindowRect(window, &outer) ||
-        !GetClientRect(window, &client)) {
-        KillTimer(window, DXC_TIMER_COMP_HOLD);
-        return;
-    }
-    int32_t now_width = (int32_t)client.right;
-    int32_t now_height = (int32_t)client.bottom;
-    if (dxc_comp_confirmed_width >= now_width && dxc_comp_confirmed_height >= now_height) {
-        KillTimer(window, DXC_TIMER_COMP_HOLD);
-        return;
-    }
-    int32_t outer_width = (int32_t)(outer.right - outer.left) - now_width + dxc_comp_confirmed_width;
-    int32_t outer_height = (int32_t)(outer.bottom - outer.top) - now_height + dxc_comp_confirmed_height;
-    WPARAM edge = dxc_comp_sizing_edge;
-    int left = edge == WMSZ_LEFT || edge == WMSZ_TOPLEFT || edge == WMSZ_BOTTOMLEFT;
-    int top = edge == WMSZ_TOP || edge == WMSZ_TOPLEFT || edge == WMSZ_TOPRIGHT;
-    int x = left ? outer.right - outer_width : outer.left;
-    int y = top ? outer.bottom - outer_height : outer.top;
-    SetWindowPos(window, NULL, x, y, outer_width, outer_height, SWP_NOZORDER | SWP_NOACTIVATE);
-}
-
 static void dxc_predraw_resize(HWND window, const RECT *client) {
-    if (dxc_predraw_off || dxc_swapchain == NULL || dxc_draw_frame == NULL || IsIconic(window)) {
-        return;
-    }
-    // A step held to its frame (dxc_comp_hold_step): that frame is already committed.
-    if (dxc_comp_hold_active) {
+    if (dxc_swapchain == NULL || dxc_draw_frame == NULL || IsIconic(window)) {
         return;
     }
     RECT now;
@@ -4315,7 +4101,7 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     int32_t height = (int32_t)(client->bottom - client->top);
     int dragging = dxc_sizing.dragging;
     if (dragging) {
-        if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, !dxc_drag_predraw_off,
+        if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, 1,
                                             width, height, (int32_t)(now.right - now.left),
                                             (int32_t)(now.bottom - now.top))) {
             return;
@@ -4335,15 +4121,10 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     // Whether the frame both rectangles hold was committed and waited for (it counts as a
     // step shown first), for DXC_REPORT_LATENCY's drag step line.
     int both_held = 0;
-    // A step of a drag in the composition route's own order (dxc_comp_drag_mode): one order for
-    // every step, whichever edge moves and whether it grows or shrinks, and nothing committed
-    // before the rectangle. Committing a shrinking step first (c2b384d9) showed the smaller
-    // picture inside the larger window for a composition on every such step, a see-through strip
-    // the width of the step (run 44985517612: 9 of its 11 faulty frames followed such a step);
-    // the issue-245 strip judge that had favoured it cannot see that fault. So no step of a drag
-    // is committed first, and the frame both rectangles hold is not used inside a drag either.
-    int drag_sized = dragging && dxc_comp_drag_mode == DXC_COMP_DRAG_SIZED;
-    if (!drag_sized && dxc_comp_commit_mode == DXC_COMP_COMMIT_ORDER && shrinks && grows) {
+    // No step of a drag is committed first, and the frame both rectangles hold is not used
+    // inside a drag either: committing a shrinking step first showed the smaller picture inside
+    // the larger window for a composition on every such step (run 44985517612).
+    if (!dragging && shrinks && grows) {
         int shown_first = dxc_comp_frame_first_steps;
         dxc_comp_show_both_hold(width, height, now_width, now_height);
         both_held = dxc_comp_frame_first_steps != shown_first;
@@ -4365,34 +4146,18 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         int step_flushed = 0;
         LARGE_INTEGER rule_started;
         QueryPerformanceCounter(&rule_started);
-        if (drag_sized) {
-            // DWM has taken the step before's commit (WaitForCommitCompletion, short by now), so
-            // the surface about to be written is off the screen; the frame is written; then one
-            // composition is waited for, LAST, so the rectangle and WM_SIZE's commit follow it
-            // within a millisecond. The write goes before that wait because writing can itself
-            // wait for a composition (BeginDraw does on WARP, about 10 ms a step), which would put
-            // the pair at a random point of an interval. (An earlier reading here, 8 of 77 frames
-            // in run 44977008783 taken for "the window grown and the earlier picture in it", cannot
-            // be told apart from the next, smaller picture in a window not yet shrunk; it is not
-            // evidence either way.) Both waits are inside the step's timer (dxc_comp_rule_*), so
-            // the drag timing line shows what a step really waits. With DXC_DCOMP_SURFACES=3 the
-            // surface written was last shown two commits ago, and DXC_DCOMP_DRAG_NO_TAKEN_WAIT=1
-            // leaves WaitForCommitCompletion out, for measuring one wait a step.
-            // DXC_DRAG_FLUSH=0 leaves the composition out, for comparing the two.
-            if (drawn && !dxc_comp_drag_no_taken_wait) dxc_dcomp_wait(dxc_comp);
-            step_staged = drawn && dxc_comp_stage_ahead(width, height);
-            step_flushed = step_staged && dxc_drag_flush_asked != 0 ? dxc_dwm_flush() : 0;
-            dxc_comp_timed_steps++;
-            dxc_comp_time(&dxc_comp_rule_sum, &dxc_comp_rule_max, dxc_elapsed_ms(rule_started));
-        } else {
-            step_staged = drawn && dxc_comp_stage_ahead(width, height);
-            QueryPerformanceCounter(&rule_started);
-            int rule_wanted = dxc_comp_drag_rule && dxc_drag_flush;
-            step_flushed = drawn && rule_wanted ? dxc_dwm_flush() : 0;
-            dxc_comp_timed_steps++;
-            dxc_comp_time(&dxc_comp_rule_sum, &dxc_comp_rule_max, dxc_elapsed_ms(rule_started));
-            if (step_staged) dxc_comp_commit_ahead(shrinks && !grows);
-        }
+        // DWM has taken the step before's commit (WaitForCommitCompletion, short by now), so
+        // the surface about to be written is off the screen; the frame is written; then one
+        // composition is waited for, LAST, so the rectangle and WM_SIZE's commit follow it
+        // within a millisecond. The write goes before that wait because writing can itself
+        // wait for a composition (BeginDraw does on WARP, about 10 ms a step), which would put
+        // the pair at a random point of an interval. Both waits are inside the step's timer
+        // (dxc_comp_rule_*), so the drag timing line shows what a step really waits.
+        if (drawn) dxc_dcomp_wait(dxc_comp);
+        step_staged = drawn && dxc_comp_stage_ahead(width, height);
+        step_flushed = step_staged ? dxc_dwm_flush() : 0;
+        dxc_comp_timed_steps++;
+        dxc_comp_time(&dxc_comp_rule_sum, &dxc_comp_rule_max, dxc_elapsed_ms(rule_started));
         if (drawn) dxc_drag_predrawn_steps++;
         if (step_flushed) dxc_drag_flushed_steps++;
         if (dxc_report_latency) {
@@ -4417,11 +4182,10 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         return;
     }
     // The frame goes into the surface now, and is committed here or in WM_SIZE by whether the
-    // size shrinks (dxc_comp_commit_mode).
+    // size only shrinks (the one path, above).
     int staged = drawn && dxc_comp_stage_ahead(width, height);
     double drawn_ms = dxc_elapsed_ms(started);
-    int flush_wanted = dxc_comp_commit_mode == DXC_COMP_COMMIT_AHEAD;
-    int flushed = drawn && flush_wanted ? dxc_dwm_flush() : 0;
+    int flushed = 0;
     if (staged) dxc_comp_commit_ahead(shrinks && !grows);
     fprintf(stderr,
             "compose-rust: resize-mode: drew %dx%d before the window took it (%s%s, draw %.2f ms, %s %.2f ms, at %.1f ms)\n",
@@ -4730,28 +4494,16 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         dxc_drag_started_ms = dxc_now_ms();
         dxc_comp_frame_first_steps = 0;
         dxc_comp_timed_steps = 0;
-        if (dxc_on_comp) {
-            RECT shown;
-            GetClientRect(window, &shown);
-            dxc_comp_confirmed_width = (int32_t)shown.right;
-            dxc_comp_confirmed_height = (int32_t)shown.bottom;
-            dxc_comp_held_width = 0;
-            dxc_comp_held_height = 0;
-            dxc_comp_hold_active = 0;
-        }
         dxc_comp_upload_sum = dxc_comp_upload_max = 0.0;
         dxc_comp_wait_sum = dxc_comp_wait_max = 0.0;
-        dxc_comp_flush_sum = dxc_comp_flush_max = 0.0;
         dxc_comp_rule_sum = dxc_comp_rule_max = 0.0;
         dxc_comp_uploads = 0;
         dxc_comp_begin_sum = dxc_comp_write_sum = dxc_comp_end_sum = 0.0;
         dxc_mode("size-move", "off", "on", "WM_ENTERSIZEMOVE");
         // Each step of the drag has to be drawn and presented before DWM shows the new
         // size, so the thread doing it should not lose the CPU to background load.
-        if (dxc_priority() >= 1) {
-            dxc_thread_priority_before = GetThreadPriority(GetCurrentThread());
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-        }
+        dxc_thread_priority_before = GetThreadPriority(GetCurrentThread());
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         return 0;
     case WM_EXITSIZEMOVE:
         // Let go. The frame loop has its turns back, so a size arriving after this is
@@ -4769,31 +4521,26 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
                     dxc_drag_flushed_steps);
         }
         if (dxc_on_comp) {
-            fprintf(stderr, "compose-rust: dcomp: drag steps shown before the window shrank=%d (DXC_DCOMP_COMMIT=%s)\n",
-                    dxc_comp_frame_first_steps, dxc_comp_commit_names[dxc_comp_commit_mode]);
+            fprintf(stderr, "compose-rust: dcomp: drag steps shown before the window shrank=%d\n",
+                    dxc_comp_frame_first_steps);
             int timed = dxc_comp_timed_steps > 0 ? dxc_comp_timed_steps : 1;
             int first = dxc_comp_frame_first_steps > 0 ? dxc_comp_frame_first_steps : 1;
             fprintf(stderr,
-                    "compose-rust: dcomp: drag timing steps=%d shown_first=%d (DXC_DCOMP_SHRINK_WAIT=%s): "
-                    "upload avg %.2f max %.2f ms, drag rule wait avg %.2f max %.2f ms, "
-                    "commit wait avg %.2f max %.2f ms, composition wait avg %.2f max %.2f ms\n",
-                    dxc_comp_timed_steps, dxc_comp_frame_first_steps, dxc_comp_wait_names[dxc_comp_wait_mode],
+                    "compose-rust: dcomp: drag timing steps=%d shown_first=%d: "
+                    "upload avg %.2f max %.2f ms, step wait avg %.2f max %.2f ms, "
+                    "commit wait avg %.2f max %.2f ms\n",
+                    dxc_comp_timed_steps, dxc_comp_frame_first_steps,
                     dxc_comp_upload_sum / timed, dxc_comp_upload_max, dxc_comp_rule_sum / timed, dxc_comp_rule_max,
-                    dxc_comp_wait_sum / first, dxc_comp_wait_max, dxc_comp_flush_sum / first, dxc_comp_flush_max);
+                    dxc_comp_wait_sum / first, dxc_comp_wait_max);
             int uploads = dxc_comp_uploads > 0 ? dxc_comp_uploads : 1;
             fprintf(stderr,
-                    "compose-rust: dcomp: drag upload parts uploads=%d device=%s drag_rule=%s: BeginDraw avg %.2f ms, "
+                    "compose-rust: dcomp: drag upload parts uploads=%d device=%s: BeginDraw avg %.2f ms, "
                     "write and Flush avg %.2f ms, EndDraw avg %.2f ms\n",
-                    dxc_comp_uploads, dxc_comp_native ? "native" : "on12", dxc_comp_drag_rule ? "on" : "off",
+                    dxc_comp_uploads, dxc_comp_native ? "native" : "on12",
                     dxc_comp_begin_sum / uploads, dxc_comp_write_sum / uploads, dxc_comp_end_sum / uploads);
         }
         // A step drawn ahead for a size the window never took is a frame nobody may show.
         dxc_predrawn_set(&dxc_predrawn, 0, 0);
-        if (dxc_on_comp) {
-            KillTimer(window, DXC_TIMER_COMP_HOLD);
-            dxc_comp_confirm();
-            dxc_comp_hold_active = 0;
-        }
         dxc_comp_staged_width = 0;
         dxc_comp_staged_height = 0;
         dxc_comp_staged_committed = 0;
@@ -4983,24 +4730,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             return answer;
         }
         break;
-    case WM_WINDOWPOSCHANGING:
-        // The hold of a shrinking drag step (DXC_DCOMP_SHRINK_WAIT=hold); otherwise the
-        // default handler alone.
-        if (dxc_on_comp && dxc_comp_wait_mode == DXC_COMP_WAIT_HOLD && dxc_sizing.dragging) {
-            LRESULT answer = DefWindowProcW(window, message, wparam, lparam);
-            dxc_comp_hold_step(window, (WINDOWPOS *)lparam);
-            return answer;
-        }
-        break;
     case WM_SIZING:
         dxc_drag_sizing_edge = wparam;
-        if (dxc_on_comp) dxc_comp_sizing_edge = wparam;
-        break;
-    case WM_TIMER:
-        if (wparam == DXC_TIMER_COMP_HOLD) {
-            dxc_comp_hold_tick(window);
-            return 0;
-        }
         break;
     case WM_WINDOWPOSCHANGED:
         // Moved or resized, by the user or by SetWindowPos. The default handler turns it into
@@ -5009,12 +4740,6 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         if (dxc_on_comp) dxc_comp_sync_on_change(window, (const WINDOWPOS *)lparam);
         dxc_w->moved_pending = 1;
         dxc_state_marks[DXC_STATE_CHANGED] = dxc_now_ms();
-        if (dxc_comp_hold_active) {
-            // A size held to its frame: its WM_SIZE draws nothing, and the next change is drawn.
-            LRESULT answer = DefWindowProcW(window, message, wparam, lparam);
-            dxc_comp_hold_active = 0;
-            return answer;
-        }
         break;
     case WM_MOVE:
         dxc_w->moved_pending = 1;
@@ -5054,11 +4779,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             dxc_resize_note(&dxc_sizing, (int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
             // Drawn here, inside the SetWindowPos that resized the window, whether or not
             // a drag is on: during one there is no other place that runs, and outside one
-            // the same ordering keeps the frame ahead of the next size. Not a size held to the
-            // frame already committed for it (dxc_comp_hold_step).
-            if (!dxc_comp_hold_active) {
-                dxc_draw_resize((int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
-            }
+            // the same ordering keeps the frame ahead of the next size.
+            dxc_draw_resize((int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
         }
         if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_WM_SIZE_RET, (int)LOWORD(lparam), (int)HIWORD(lparam));
         if (dxc_external_drag && dxc_sizing.dragging) dxc_external_drag_steps++;
@@ -6790,8 +6512,7 @@ static int32_t dxc_open_window(
     queue_description.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     queue_description.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
     // High, not global realtime: only realtime needs privileges.
-    queue_description.Priority = dxc_priority() >= 1 ? D3D12_COMMAND_QUEUE_PRIORITY_HIGH
-                                                     : D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+    queue_description.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
     ID3D12CommandQueue *queue = NULL;
     HRESULT queued = ID3D12Device_CreateCommandQueue(device, &queue_description,
                                                      &IID_ID3D12CommandQueue, (void **)&queue);
@@ -6864,25 +6585,20 @@ static int32_t dxc_open_window(
         HRESULT step = made;
         const char *failed_at = "CreateSwapChainForComposition";
         if (SUCCEEDED(step)) {
-            // The device the surface is written with: a native one unless
-            // DXC_DCOMP_UPLOAD=on12 asks for the D3D11On12 device (see DxcWin.comp_native).
-            const char *upload = getenv("DXC_DCOMP_UPLOAD");
-            int on12_asked = upload != NULL && strcmp(upload, "on12") == 0;
-            dxc_comp_native = !on12_asked && dxc_comp_make_native(adapter, device);
+            // The device the surface is written with: a native one, or the D3D11On12 device
+            // where the native one cannot be made (see DxcWin.comp_native).
+            dxc_comp_native = dxc_comp_make_native(adapter, device);
             if (!dxc_comp_native) {
                 dxc_comp_device = d3d11;
                 dxc_comp_context = d3d11_context;
             }
             fprintf(stderr, "compose-rust: dcomp: surface written with the %s device%s\n",
                     dxc_comp_native ? "native Direct3D 11" : "D3D11On12",
-                    on12_asked ? " (DXC_DCOMP_UPLOAD=on12)" : dxc_comp_native ? "" : " (the native one could not be made)");
-            // DXC_DCOMP_SURFACES: how many surfaces the visual's content takes turns between, 2
-            // unless asked (1 to DXC_DCOMP_MAX_SURFACES). With one, BeginDraw waits for DWM to let
-            // go of the surface on screen: 7 to 18 ms a drag step in run 44662848036.
-            const char *surfaces_asked = getenv("DXC_DCOMP_SURFACES");
-            int surfaces = surfaces_asked != NULL ? atoi(surfaces_asked) : 2;
-            if (surfaces < 1 || surfaces > DXC_DCOMP_MAX_SURFACES) surfaces = 2;
-            fprintf(stderr, "compose-rust: dcomp: %d surfaces taking turns (DXC_DCOMP_SURFACES)\n", surfaces);
+                    dxc_comp_native ? "" : " (the native one could not be made)");
+            // Two surfaces the visual's content takes turns between. With one, BeginDraw waits for
+            // DWM to let go of the surface on screen: 7 to 18 ms a drag step in run 44662848036.
+            int surfaces = 2;
+            fprintf(stderr, "compose-rust: dcomp: %d surfaces taking turns\n", surfaces);
             dxc_comp_surfaces = surfaces;
             failed_at = "the surface and the visual";
             step = dxc_dcomp_attach(dxc_comp, window, (IUnknown *)dxc_comp_device, (int32_t)pixel_width,
@@ -6918,29 +6634,10 @@ static int32_t dxc_open_window(
         // 45939620888); the other timings measured were no better.
         fprintf(stderr, "compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, "
                         "after the rectangle\n");
-        const char *commit_at = getenv("DXC_DCOMP_COMMIT");
-        dxc_comp_commit_mode = DXC_COMP_COMMIT_ORDER;
-        for (int named = 0; commit_at != NULL && named < 3; named++) {
-            if (strcmp(commit_at, dxc_comp_commit_names[named]) == 0) dxc_comp_commit_mode = named;
-        }
-        const char *drag_rule = getenv("DXC_DCOMP_DRAG_RULE");
-        dxc_comp_drag_rule = drag_rule != NULL && strcmp(drag_rule, "1") == 0;
-        const char *drag_way = getenv("DXC_DCOMP_DRAG");
-        dxc_comp_drag_mode = drag_way != NULL && strcmp(drag_way, "order") == 0 ? DXC_COMP_DRAG_ORDER
-                                                                               : DXC_COMP_DRAG_SIZED;
-        const char *no_taken_wait = getenv("DXC_DCOMP_DRAG_NO_TAKEN_WAIT");
-        dxc_comp_drag_no_taken_wait = no_taken_wait != NULL && strcmp(no_taken_wait, "1") == 0;
-        fprintf(stderr, "compose-rust: dcomp: drag steps reach the screen %s (DXC_DCOMP_DRAG=%s%s)\n",
-                dxc_comp_drag_mode == DXC_COMP_DRAG_SIZED
-                    ? "every step the same way: the frame written, a composition waited for, the rectangle, the commit"
-                    : "by size: a step that shrinks committed first and waited for, one that grows committed after",
-                dxc_comp_drag_names[dxc_comp_drag_mode],
-                dxc_comp_drag_no_taken_wait ? ", no WaitForCommitCompletion before the write" : "");
-        const char *wait_for = getenv("DXC_DCOMP_SHRINK_WAIT");
-        dxc_comp_wait_mode = DXC_COMP_WAIT_COMMIT;
-        for (int named = 0; wait_for != NULL && named < 4; named++) {
-            if (strcmp(wait_for, dxc_comp_wait_names[named]) == 0) dxc_comp_wait_mode = named;
-        }
+        fprintf(stderr, "compose-rust: dcomp: one path: outside a drag a shrink is committed ahead and waited "
+                        "for, a growth in WM_SIZE, a snap through the size both hold; every drag step written, "
+                        "one composition waited for, then the rectangle and the commit; two surfaces, the "
+                        "backing behind the frame, drag steps drawn ahead\n");
     }
     if (FAILED(made)) {
         ID3D11On12Device_Release(on12);
@@ -6955,26 +6652,13 @@ static int32_t dxc_open_window(
     }
     dxc_swapchain_flags = swapchain_description.Flags;
     dxc_memory_point("with the swapchain", adapter);
-    int gpu_priority_set = 0;
-    if (dxc_priority() >= 2) {
-        IDXGIDevice *dxgi_device = NULL;
-        if (SUCCEEDED(ID3D11Device_QueryInterface(d3d11, &IID_IDXGIDevice, (void **)&dxgi_device))) {
-            gpu_priority_set = SUCCEEDED(IDXGIDevice_SetGPUThreadPriority(dxgi_device, 5));
-            IDXGIDevice_Release(dxgi_device);
-        }
-    }
     fprintf(stderr,
-            "compose-rust: resize priority: drag thread above normal %s, command queue %s, "
-            "GPU thread priority %s, nothing deferred (accessibility and IME updates already run "
+            "compose-rust: resize priority: drag thread above normal on, command queue %s, "
+            "GPU thread priority off, nothing deferred (accessibility and IME updates already run "
             "outside the resize step)\n",
-            dxc_priority() >= 1 ? "on" : "off",
-            queue_description.Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH ? "high" : "normal",
-            gpu_priority_set ? "+5" : (dxc_priority() >= 2 ? "refused" : "off"));
-    fprintf(stderr,
-            "compose-rust: composition surface on a visual of the window, %ux%u; frames drawn ahead of a size "
-            "committed by DXC_DCOMP_COMMIT=%s, waited for by DXC_DCOMP_SHRINK_WAIT=%s\n",
-            pixel_width, pixel_height, dxc_comp_commit_names[dxc_comp_commit_mode],
-            dxc_comp_wait_names[dxc_comp_wait_mode]);
+            queue_description.Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH ? "high" : "normal");
+    fprintf(stderr, "compose-rust: composition surface on a visual of the window, %ux%u\n", pixel_width,
+            pixel_height);
     // DXGI answers alt-enter by putting the window into its own idea of full screen,
     // which is a mode nothing here knows how to draw in.
     IDXGIFactory4_MakeWindowAssociation(factory, window, DXGI_MWA_NO_ALT_ENTER);
@@ -6992,23 +6676,10 @@ static int32_t dxc_open_window(
     // recognised as the size the swapchain already is.
     dxc_resize_fitted(&dxc_sizing, (int32_t)pixel_width, (int32_t)pixel_height);
     dxc_report_latency = getenv("DXC_REPORT_LATENCY") != NULL;
-    {
-        const char *predraw = getenv("DXC_RESIZE_PREDRAW");
-        dxc_predraw_off = predraw != NULL && strcmp(predraw, "0") == 0;
-        const char *drag_predraw = getenv("DXC_DRAG_PREDRAW");
-        dxc_drag_predraw_off = drag_predraw != NULL && strcmp(drag_predraw, "0") == 0;
-        const char *drag_flush = getenv("DXC_DRAG_FLUSH");
-        dxc_drag_flush_asked = drag_flush == NULL ? -1 : strcmp(drag_flush, "1") == 0 ? 1
-                               : strcmp(drag_flush, "0") == 0 ? 0 : -1;
-        uint32_t build = dxc_windows_build();
-        dxc_drag_flush = dxc_resize_drag_flush_wanted(dxc_drag_flush_asked, build);
-        fprintf(stderr,
-                "compose-rust: resize-mode: drag steps drawn %s, %s (windows build %u, DXC_DRAG_FLUSH %s)\n",
-                dxc_drag_predraw_off ? "in WM_SIZE" : "ahead in WM_NCCALCSIZE",
-                dxc_drag_flush ? "each waits for one composition before the size changes"
-                               : "no wait for a composition",
-                (unsigned)build, drag_flush != NULL ? drag_flush : "unset");
-    }
+    fprintf(stderr,
+            "compose-rust: resize-mode: drag steps drawn ahead in WM_NCCALCSIZE, each waits for one composition "
+            "before the size changes (windows build %u)\n",
+            (unsigned)dxc_windows_build());
     dxc_log_monitor(window, "the window opened");
     dxc_memory_point("the window opened", adapter);
     dxc_presented_width = (int32_t)pixel_width;
