@@ -1463,13 +1463,15 @@ static int nv_above(HWND above, HWND below) {
     return 0;
 }
 
-// DirectComposition is the window's only route (compose-rust #1175). A window on it has no
-// redirection surface (WS_EX_NOREDIRECTIONBITMAP) and no swapchain child window: the GDI route had
-// both. What the window took is read from the window itself, not from the log.
+// DirectComposition is the window's only route (compose-rust #1175), with no swapchain child
+// window (the GDI route had one). The window keeps its redirection surface: size changes are
+// painted into it (#319), so it is not made with WS_EX_NOREDIRECTIONBITMAP. What the window took
+// is read from the window itself, not from the log.
 static int dcomp_window_is_on_composition(HWND hwnd) {
     LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-    if ((ex & WS_EX_NOREDIRECTIONBITMAP) == 0) {
-        printf("note: the window has a redirection surface (ex style 0x%08lx)\n", (unsigned long)ex);
+    if ((ex & WS_EX_NOREDIRECTIONBITMAP) != 0) {
+        printf("note: the window has no redirection surface to paint a size change into (ex style 0x%08lx)\n",
+               (unsigned long)ex);
         return 0;
     }
     // The GDI route's swapchain child was of this class. (The synchronized commit's hidden
