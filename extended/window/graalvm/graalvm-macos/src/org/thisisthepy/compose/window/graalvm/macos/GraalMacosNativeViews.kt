@@ -60,9 +60,10 @@ private external fun nativeViewFocusAnswer(): Int
 /**
  * The C's events that never reach a caller: the window's first responder or key state may have
  * changed, and the window asks where the focus is ([GraalMacosViewsBackend.focusAnswer]) and
- * reports what common's slot logic makes of it. Matches `DXC_EVENT_FOCUS_MAYBE_MOVED`.
+ * reports what common's slot logic makes of it. Matches `DXC_EVENT_FOCUS_MAYBE_MOVED`. Outside
+ * [org.thisisthepy.compose.window.WindowEvent]'s kinds, so it can never be taken for one.
  */
-internal const val FOCUS_MAYBE_MOVED_EVENT = 25
+internal const val FOCUS_MAYBE_MOVED_EVENT = 1000
 
 /** The C's slots, plus the question only AppKit can answer: where the keyboard focus is. */
 @InternalWindowApi

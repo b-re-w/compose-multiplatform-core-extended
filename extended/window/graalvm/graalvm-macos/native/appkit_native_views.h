@@ -19,7 +19,7 @@
 // Internal: the first responder or the window's key state may have changed. Never reaches a
 // caller: the Kotlin side asks dxc_appkit_native_view_focus_answer and reports what common's slot
 // logic makes of it (FOCUS_MAYBE_MOVED_EVENT).
-#define DXC_EVENT_FOCUS_MAYBE_MOVED 25
+#define DXC_EVENT_FOCUS_MAYBE_MOVED 1000
 // The pointer came back to the scene from a slot, and left the scene for one. The same numbers
 // as WindowEvent.POINTER_ENTER and POINTER_EXIT.
 #define DXC_EVENT_POINTER_ENTER 21
