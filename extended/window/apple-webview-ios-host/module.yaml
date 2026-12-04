@@ -1,0 +1,17 @@
+# The iOS app the WKWebView tests run in (#344). Amper runs an iOS test as a bare binary in the
+# simulator, with no UIApplication and no window, and iOS keeps WebKit's web content process
+# running only for an app in the foreground: there a first page never loaded (fork-train-24,
+# 46423553176). This app opens a key window and runs the unchanged AppleWebViewIosTest, whose
+# source it links (src/AppleWebViewIosTest.kt), then prints one result line and exits. The
+# workflow starts it with `simctl launch --console`.
+product: ios/app
+
+dependencies:
+  - ../apple-webview
+  - $kotlin.test
+
+settings:
+  kotlin:
+    optIns:
+      - kotlinx.cinterop.ExperimentalForeignApi
+      - kotlinx.cinterop.BetaInteropApi

@@ -1,4 +1,4 @@
-package org.thisisthepy.compose.window.macos.webview
+package org.thisisthepy.compose.window.apple.webview
 
 import kotlinx.cinterop.ObjCSignatureOverride
 import kotlinx.cinterop.addressOf
@@ -70,16 +70,19 @@ import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
 /**
- * The [WebViewHost] of macOS: a `WKWebView` from the system's WebKit, which nothing ships.
- * The view it makes is an `NSView`, placed with `NativeViews.attach`. Everything runs on the
- * main thread, which pumps every window on macOS.
+ * The [WebViewHost] of macOS and iOS: a `WKWebView` from the system's WebKit, which nothing
+ * ships. The view it makes is an `NSView` on macOS and a `UIView` on iOS, placed with
+ * `NativeViews.attach` (macOS) or the renderer's native view (iOS). Everything runs on the main
+ * thread, which pumps every window on both.
  */
-class MacosWebViewHost : WebViewHost {
+class AppleWebViewHost : WebViewHost {
     override val availability: WebViewAvailability = WebViewAvailability.Available
 
     override fun create(config: WebViewConfig, listener: WebViewListener): WebView =
-        MacosWebView(config, listener).also { it.start() }
+        AppleWebView(config, listener).also { it.start() }
 }
+
+private fun atLeast(version: Pair<Long, Long>): Boolean = atLeast(version.first, version.second)
 
 private fun atLeast(major: Long, minor: Long): Boolean =
     NSProcessInfo.processInfo.isOperatingSystemAtLeastVersion(
@@ -106,13 +109,14 @@ private fun WKSecurityOrigin.asUrl(): String =
     "$protocol://$host" + if (port != 0L) ":$port" else ""
 
 /**
- * The website data store of [directory]: a store of its own per directory where macOS has them
- * (14 and later), named by a UUID made from the directory, so the same directory finds the same
- * cookies next run. Before macOS 14 every named profile shares the application's default store.
+ * The website data store of [directory]: a store of its own per directory where the system has
+ * them (macOS 14, iOS 17), named by a UUID made from the directory, so the same directory finds
+ * the same cookies next run. Before those every named profile shares the application's default
+ * store.
  */
 private fun dataStoreFor(directory: String?): WKWebsiteDataStore = when {
     directory == null -> WKWebsiteDataStore.nonPersistentDataStore()
-    atLeast(14, 0) -> WKWebsiteDataStore.dataStoreForIdentifier(uuidOf(directory))
+    atLeast(SYSTEM_WITH_DATA_STORES) -> WKWebsiteDataStore.dataStoreForIdentifier(uuidOf(directory))
     else -> WKWebsiteDataStore.defaultDataStore()
 }
 
@@ -129,7 +133,7 @@ private fun uuidOf(name: String): NSUUID {
     return digest.usePinned { NSUUID(uUIDBytes = it.addressOf(0)) }
 }
 
-internal class MacosWebView(
+internal class AppleWebView(
     private val config: WebViewConfig,
     private val listener: WebViewListener,
 ) : WebView {
@@ -171,12 +175,11 @@ internal class MacosWebView(
             )
         }
 
-        val webView = WKWebView(frame = platform.Foundation.NSMakeRect(0.0, 0.0, 0.0, 0.0), configuration = configuration)
+        val webView = WKWebView(frame = platform.CoreGraphics.CGRectMake(0.0, 0.0, 0.0, 0.0), configuration = configuration)
         webView.navigationDelegate = navigation
         webView.UIDelegate = ui
-        // isInspectable came in macOS 13.3; before it, the inspector follows the developer
-        // extras default and is off.
-        if (atLeast(13, 3)) webView.inspectable = config.devTools
+        // isInspectable came in macOS 13.3 and iOS 16.4; before it, the inspector is off.
+        if (atLeast(SYSTEM_WITH_INSPECTABLE)) webView.inspectable = config.devTools
         view = webView
 
         // onReady always comes after create returns, as on Windows, where creation is
@@ -251,7 +254,7 @@ internal class MacosWebView(
 
     override fun focus(direction: WebFocusDirection) {
         val webView = view ?: return
-        webView.window?.makeFirstResponder(webView)
+        takeKeyboard(webView)
         WebViewBridge.focusScript(direction)?.let { webView.evaluateJavaScript(it, completionHandler = null) }
     }
 

@@ -21,8 +21,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 - **New.** The OS webview host (`docs/webview-host.md`, #332). `common` has `WebViewHost`,
   `WebView` and the page's bridge script (`window.darkpyonix.postMessage` and its `message`
-  event). The new module `native/macos-webview` (`native-macos-webview`) has `MacosWebViewHost`,
-  the system's WKWebView. Its view goes in a native view slot with `NativeViews.attach`. Custom
+  event). The new module `apple-webview` (`apple-webview`) has `AppleWebViewHost`,
+  the system's WKWebView, one body of Kotlin for macOS and iOS. Its view goes in a native view slot with `NativeViews.attach`. Custom
   schemes may be answered later, from any thread, and the bridge works only for the
   application's own origins.
 - **New.** `windows-webview` (`org.thisisthepy.compose.window:windows-webview`): the webview
@@ -30,6 +30,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   slot. Its C++ is linked with `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`), so no
   loader DLL ships beside the application. Tab out of a page and its title are now taken from
   any page; messages still only from the application's own.
+- **New.** iOS in the webview host: `apple-webview` (was `native/macos-webview`, not yet
+  released) builds the same `AppleWebViewHost` (was `MacosWebViewHost`) for `iosArm64` and
+  `iosSimulatorArm64`; `common` builds for both too.
 - **New.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): the webview host on
   Linux, `LinuxWebViewHost`, on WebKitGTK 4.1 in a GtkPlug that goes in a native view slot.
   GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on

@@ -20,7 +20,7 @@ import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WebView
 import org.thisisthepy.compose.window.WebViewConfig
 import org.thisisthepy.compose.window.WebViewListener
-import org.thisisthepy.compose.window.macos.webview.MacosWebViewHost
+import org.thisisthepy.compose.window.apple.webview.AppleWebViewHost
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationActivationPolicy
 import platform.AppKit.NSBitmapImageFileType
@@ -634,11 +634,11 @@ class NativeViewSlotTest {
     @Test
     fun a_web_view_is_placed_and_cut_by_a_hole_like_any_view() = withSlot { f, _ ->
         // The webview host's §9 placement probe (extended/window/docs/webview-host.md): a
-        // WKWebView from MacosWebViewHost, red, in slot 2 where slot 1 was, with a menu's hole.
+        // WKWebView from AppleWebViewHost, red, in slot 2 where slot 1 was, with a menu's hole.
         f.views.setVisible(1, false)
         var ready: WebView? = null
         var loaded = false
-        val web = MacosWebViewHost().create(
+        val web = AppleWebViewHost().create(
             WebViewConfig(html = "<!doctype html><style>html,body{margin:0;height:100%;background:#ff0000}</style>"),
             object : WebViewListener {
                 override fun onReady(view: WebView) {
