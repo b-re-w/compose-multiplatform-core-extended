@@ -17,7 +17,7 @@ ext.supportRootFolder = new File("$root")
 apply from: "$root/buildSrc-fork/repos.gradle"
 repos.addMavenRepositories(repositories)
 tasks.register("printRepositories") {
-    def lines = repositories.collect { it instanceof MavenArtifactRepository ? it.url.toString() : it.name }
+    def lines = repositories.collect { it instanceof UrlArtifactRepository ? it.url.toString() : it.name }
     doLast { lines.each { println("repo: " + it) } }
 }
 GRADLE
@@ -79,6 +79,16 @@ $two_list"
 # end the lookup before Google is asked (fork-train-23: core-proto).
 grep -qF 'excludeGroup("com.google.testing.platform")' "$root/buildSrc-fork/repos.gradle" ||
     fail "com.google.testing.platform is asked of Central"
+# Node, which Kotlin's Wasm and JS tests download, comes from nodejs.org and from nowhere else:
+# Central does not have it, and its 429 ended the lookup before nodejs.org was asked
+# (train-24 47095818150 and 47138339232: org.nodejs:node:26.12.1, through the Plugin Portal).
+node_dist="https://nodejs.org/dist"
+for list in "$unset_list" "$one_list"; do
+    [[ "$(grep -c "^$node_dist\$" <<< "$list")" -eq 1 ]] || fail "nodejs.org is not asked for Node once:
+$list"
+done
+grep -qF 'includeModule("org.nodejs", "node")' <<< "$(sed -n '/exclusiveContent/,/^        }$/p' "$root/buildSrc-fork/repos.gradle")" ||
+    fail "org.nodejs:node is not exclusive to nodejs.org, so other repositories are asked for it"
 # The plugin lookup takes the same repositories, the mirror among them, and has no list of its
 # own: one that names Central goes there directly (fork-train-23b: kotlin-serialization, 429).
 plugin_management="$root/settings-plugin-management-fork.gradle" # the fork mode's plugin lookup
