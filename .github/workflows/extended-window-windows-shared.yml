@@ -154,6 +154,33 @@ jobs:
 
       # For comparison, not a gate: the size drawn in WM_SIZE after the window took it, as
       # before, and resize frames on the GPU, where the frame cannot be drawn ahead.
+      # The handoff gate (#319): every size change is painted into the window's redirection
+      # surface and the frames at rest go to the composition visual. The switch each way must
+      # show no wrong frame: the frames DWM presented during each handoff (and the first after
+      # a handoff back to the visual) are judged by the bounds judge, over the states runs above.
+      - name: The handoff between the visual and the redirection surface shows no wrong frame (#319)
+        shell: bash
+        run: |
+          set -euo pipefail
+          logs=$(ls out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
+          read -r handoffs frames wrong <<<"$(grep -h 'probe: handoff judge:' $logs |
+            sed -nE 's/.*judge: ([0-9]+) handoffs .*, ([0-9]+) frames at them, ([0-9]+) wrong.*/\1 \2 \3/p' |
+            awk '{h += $1; f += $2; w += $3} END {print h + 0, f + 0, w + 0}')"
+          changes=$(cat $logs | grep -cE 'probe: phase (maximise|restore|left-half|back) at' || true)
+          echo "handoff gate: $handoffs handoffs in $changes size changes, $frames frames at them, $wrong wrong"
+          grep -h 'probe: HANDOFF' $logs | head -20 || true
+          status=0
+          if [ "$handoffs" -lt "$changes" ]; then
+            echo "expected a handoff for every size change ($changes), counted $handoffs" >&2; status=1
+          fi
+          if [ "$frames" -lt 1 ]; then
+            echo "no frame was presented at a handoff, so the gate judged nothing" >&2; status=1
+          fi
+          if [ "$wrong" -gt 0 ]; then
+            echo "$wrong frames at a handoff are neither the state before nor after their change" >&2; status=1
+          fi
+          exit $status
+
       - name: Resize probe, maximise, restore and snap, drawn after the window took the size (comparison)
         shell: bash
         run: |

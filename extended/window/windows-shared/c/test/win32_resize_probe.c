@@ -302,6 +302,8 @@ static int capture_save_phase = -1, capture_save_limit = 16, capture_phase_saved
 // Every composed frame's picture bounds, for the bounds judge after the run.
 struct capture_bound {
     int frame, phase, left, top, right, bottom;
+    // When DWM presented the frame, on the performance counter in ms (the window's clock too).
+    double at;
 };
 #define CAPTURE_BOUNDS_MAX 8192
 static struct capture_bound capture_bounds[CAPTURE_BOUNDS_MAX];
@@ -744,7 +746,9 @@ static DWORD WINAPI capture_thread(LPVOID unused) {
             if (!is_backdrop(column + (size_t)y * 4)) { top = y; break; }
         }
         if (capture_bounds_count < CAPTURE_BOUNDS_MAX) {
-            struct capture_bound bound = {capture_frames, (int)phase, left, top, right, bottom};
+            struct capture_bound bound = {capture_frames, (int)phase, left, top, right, bottom,
+                                          (double)info.LastPresentTime.QuadPart * 1000.0 /
+                                              (double)probe_frequency.QuadPart};
             capture_bounds[capture_bounds_count++] = bound;
         }
         if (phase == capture_save_phase && capture_save_dir != NULL && capture_phase_saved < capture_save_limit) {
@@ -1315,6 +1319,10 @@ static int bound_is(const struct capture_bound *a, const struct capture_bound *b
  * change and the state after it. Prints the frames that are neither and a summary line; the
  * count it returns does not enter the verdict.
  */
+// The bounds judge's verdict on each stored frame (1: neither before nor after), for the
+// handoff judge.
+static unsigned char capture_bound_wrong[CAPTURE_BOUNDS_MAX];
+
 static int bounds_report(void) {
     int odd = 0, judged = 0;
     int odd_by_phase[PHASE_DONE + 1] = {0};
@@ -1329,6 +1337,7 @@ static int bounds_report(void) {
                 const struct capture_bound *b = &capture_bounds[i];
                 judged++;
                 if (bound_is(b, before) || bound_is(b, after)) continue;
+                capture_bound_wrong[i] = 1;
                 odd++;
                 odd_by_phase[b->phase]++;
                 fprintf(stderr,
@@ -1349,6 +1358,46 @@ static int bounds_report(void) {
     }
     fprintf(stderr, "%s\n", capture_bounds_count >= CAPTURE_BOUNDS_MAX ? " (frame store full)" : "");
     return odd;
+}
+
+/**
+ * The handoff judge (#319): the frames DWM presented while the window handed its frames from the
+ * composition visual to the redirection surface or back, and the first one after each handoff
+ * back, judged by the bounds judge (bounds_report, which runs first). A wrong one is a frame
+ * the switch itself showed. Prints one line per wrong frame and a summary line the workflow
+ * gates on.
+ */
+#define PROBE_HANDOFFS_MAX 1024
+static void handoff_report(void) {
+    static double began[PROBE_HANDOFFS_MAX], ended[PROBE_HANDOFFS_MAX];
+    static int32_t to_redirection[PROBE_HANDOFFS_MAX];
+    int count = (int)dxc_native_route_handoffs(began, ended, to_redirection, PROBE_HANDOFFS_MAX);
+    int frames = 0, wrong = 0, wrong_to[2] = {0, 0}, handoffs_to[2] = {0, 0};
+    for (int h = 0; h < count; h++) {
+        int to = to_redirection[h] ? 1 : 0;
+        handoffs_to[to]++;
+        int after_taken = 0;
+        for (int i = 0; i < capture_bounds_count; i++) {
+            const struct capture_bound *b = &capture_bounds[i];
+            int inside = b->at >= began[h] && b->at <= ended[h];
+            // Back to the visual: the first composition after the commit was taken counts too.
+            int first_after = !to && !after_taken && b->at > ended[h];
+            if (!inside && !first_after) continue;
+            if (first_after) after_taken = 1;
+            frames++;
+            if (!capture_bound_wrong[i]) continue;
+            wrong++;
+            wrong_to[to]++;
+            fprintf(stderr,
+                    "probe: HANDOFF frame %d phase %s at %.1f ms, handoff to the %s %.1f-%.1f ms: picture x %d-%d y %d-%d\n",
+                    b->frame, probe_phase_names[b->phase], b->at, to ? "redirection surface" : "visual", began[h],
+                    ended[h], b->left, b->right, b->top, b->bottom);
+        }
+    }
+    fprintf(stderr,
+            "probe: handoff judge: %d handoffs (to the redirection surface %d, to the visual %d), %d frames at "
+            "them, %d wrong (to the redirection surface %d, to the visual %d)\n",
+            count, handoffs_to[1], handoffs_to[0], frames, wrong, wrong_to[1], wrong_to[0]);
 }
 
 int main(int argc, char **argv) {
@@ -1447,7 +1496,10 @@ int main(int argc, char **argv) {
         fprintf(stderr, "probe: drag lag moves=%d px_median=%d px_p95=%d px_max=%d longest_hold_ms=%d\n", drag_moves,
                 drag_lags[drag_moves / 2], drag_lags[drag_moves * 95 / 100], drag_lag_max, drag_hold_max_ms);
     }
-    if (strcmp(mode, "states") == 0) bounds_report();
+    if (strcmp(mode, "states") == 0) {
+        bounds_report();
+        handoff_report();
+    }
     int clean = !capture_failed && capture_frames > 0 && capture_faulty == 0;
     if (judge_mode) {
         // The judged modes' verdict is their judges': none faulty in a run that judged frames.

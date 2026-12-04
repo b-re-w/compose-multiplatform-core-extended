@@ -52,6 +52,8 @@ static int failures;
 #define CHECK(condition) \
     do { if (!(condition)) { printf("fail: %s (line %d)\n", #condition, __LINE__); failures++; } } while (0)
 
+#include "win32_route_test.h"
+
 // EXT-WIN-13: nothing under extended/window names a renderer. The toasts wake whatever the
 // application registered with dxc_notify_set_wake when an answer arrives, and no one before.
 static int ext_win_13_wakes;
@@ -2337,6 +2339,7 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
 int main(int argc, char **argv) {
     ext_win_13_toasts_wake_the_registered_callback();
     resize_decisions();
+    route_tests();
     resize_predraw_decisions();
     probe_judge_arithmetic();
     function_keys_reach_the_scene();
