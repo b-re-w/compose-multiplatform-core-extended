@@ -85,6 +85,30 @@ jobs:
           perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ linuxX64, linuxArm64 ]/m' scene/module.yaml
           grep -q '^  platforms: \[ linuxX64, linuxArm64 \]$' scene/module.yaml
 
+      # The native view slots' X requests and error trap are one C file, linux-shared/c, which
+      # native/linux compiles into its klib (cinterop/x11.def) and the GraalVM X11 window into
+      # its image. Built here on its own, with the warnings an error, and linked with -lX11
+      # -lXext as an application links it: the SHAPE calls are libXext's.
+      - name: The shared native view C (linux-shared/c)
+        working-directory: extended/window/linux-shared/c
+        run: |
+          mkdir -p ../../build
+          cc -std=c11 -c -O2 -fPIC -Wall -Wextra -Werror -o ../../build/x11_native_views.o x11_native_views.c
+          for name in x11_error_trap_install native_view_shape_version native_view_has_input_shape \
+            native_view_attach native_view_place native_view_set_visible native_view_focus \
+            native_view_focus_scene native_view_detach native_view_restack native_view_focus_owner; do
+            nm ../../build/x11_native_views.o | grep -q " T dxc_$name\$" || {
+              echo "x11_native_views.c defines no dxc_$name" >&2
+              exit 1
+            }
+          done
+          cc -std=c11 -O1 -Wall -Wextra -Werror -I. -o ../../build/x11_native_views_test \
+            test/x11_native_views_test.c x11_native_views.c -lX11 -lXext
+
+      - name: The shared native view C's error trap (under a virtual display)
+        working-directory: extended/window
+        run: xvfb-run -a -s "-screen 0 1280x800x24" ./build/x11_native_views_test
+
       - name: Build x64
         working-directory: extended/window
         run: ./kotlin build -p linuxX64

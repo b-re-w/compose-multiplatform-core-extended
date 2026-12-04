@@ -260,4 +260,31 @@ class SceneAccessibilityTest {
             SceneDeclaredElementRoles.of = previous
         }
     }
+
+    @Test
+    fun a_role_compose_names_wins_over_a_declared_one_and_without_one_a_labelled_container_reads_as_text() {
+        val roleKey = androidx.compose.ui.semantics.SemanticsPropertyKey<Int>("TestDeclaredRole")
+        val previous = SceneDeclaredElementRoles.of
+        SceneDeclaredElementRoles.of = { config -> config.getOrNull(roleKey) }
+        try {
+            val platform = FakePlatform().apply { listening = true }
+            val host = opened(platform) {
+                Column {
+                    Box(
+                        Modifier.size(80.dp, 30.dp)
+                            .semantics { contentDescription = "Trust"; this[roleKey] = ElementRole.GROUP }
+                            .clickable(role = Role.Button) {},
+                    )
+                    Box(Modifier.size(80.dp, 30.dp).semantics { contentDescription = "Trust this folder?" })
+                }
+            }
+            repeat(3) { host.turn(0) }
+            val elements = platform.last()
+            assertEquals(ElementRole.BUTTON, elements.single { it.label == "Trust" }.role)
+            assertEquals(ElementRole.TEXT, elements.single { it.label == "Trust this folder?" }.role)
+            host.close()
+        } finally {
+            SceneDeclaredElementRoles.of = previous
+        }
+    }
 }
