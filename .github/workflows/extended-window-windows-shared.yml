@@ -452,60 +452,23 @@ jobs:
           fi
           exit $status
 
-      # A maximise (#319, from #320). Windows gives a maximise no resize token, so the
-      # synchronized commit cannot hold its rectangle, and the frame and the rectangle reach DWM
-      # by separate ways. Each way of committing a growth (DXC_DCOMP_GROW) runs 8 times, with
-      # DWM's transitions on and off (DXC_DCOMP_TRANSITIONS=0, the "notrans" ways), judged twice:
-      # - the bounds judge: frames neither the window before nor after; the old frame in the
-      #   maximised rectangle is one (wmsize: 15 of 24, fork-train-16; 19 of 24 on windows-2025
-      #   in run 45939620888);
-      # - the strips: a frame without the strip at the right or bottom edge; the maximised frame
-      #   cut to the old rectangle is one (ahead: 57 of 57, fork-train-17; 24 of 24 on both
-      #   runners in run 45939620888).
-      # Measured, not gated by rate: no way is clean on windows-2025 yet, and the default stays
-      # wmsize, the commit after the rectangle, which windows-2022 shows clean. The states gate
-      # above is the rate gate. This step fails only when a way was not taken.
-      - name: Resize probe, maximise, each way of committing a growth (#319, measured)
+      # One way to commit a growth (a maximise): in WM_SIZE, after the rectangle. #320's other
+      # ways (DXC_DCOMP_GROW, DXC_DCOMP_TRANSITIONS) were alternate drawing paths and are gone:
+      # none was measurably better (run 45939620888, 24 maximises each: ahead and ahead-noflush
+      # cut the frame on every maximise on both runners, wmsize-flush 16 + 2 of 24 against
+      # wmsize's 19 on windows-2025, both clean on windows-2022). No source may read them, and
+      # the window says it commits a growth in WM_SIZE.
+      - name: One way to commit a growth, in WM_SIZE
         if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
         shell: bash
         run: |
-          ways="wmsize ahead ahead-noflush wmsize-flush wmsize-notrans ahead-notrans"
-          for way in $ways; do
-            grow=${way%-notrans}
-            transitions=$([ "$grow" = "$way" ] && echo 1 || echo 0)
-            for run in 1 2 3 4 5 6 7 8; do
-              DXC_DCOMP_GROW=$grow DXC_DCOMP_TRANSITIONS=$transitions PROBE_VERBOSE=1 ./out/win32_resize_probe.exe states > out/probe-dcomp-grow-$way-$run.log 2>&1 || true
-            done
-          done
+          set -uo pipefail
           status=0
-          for log in out/probe-dcomp-grow-*-?.log; do
-            grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; status=1; }
-          done
-          judged() { # <way> <phases regex>: wrong by the bounds judge, faulty by the strips, changes
-            local logs=(out/probe-dcomp-grow-$1-?.log) wrong faulty changes
-            wrong=$(grep -h 'probe: bounds judge:' "${logs[@]}" | sed -nE 's/.*judge: [0-9]+ of [0-9]+ frames[^;]*;(.*)/\1/p' |
-              awk -v want="^($2)$" '{for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] ~ want) w += kv[2] } } END {print w + 0}')
-            faulty=$(grep -h 'probe: phase .* composed' "${logs[@]}" | sed -nE 's/.*phase ([a-z-]+) composed [0-9]+ frames, ([0-9]+) faulty.*/\1 \2/p' |
-              awk -v want="^($2)$" '$1 ~ want {f += $2} END {print f + 0}')
-            changes=$(cat "${logs[@]}" | grep -cE "probe: phase ($2) at" || true)
-            echo "$wrong $faulty $changes"
-          }
-          for way in $ways; do
-            grep -h -e 'compose-rust: dcomp: a size change that grows' -e 'compose-rust: dcomp: the system animates' out/probe-dcomp-grow-$way-1.log | head -2 | sed "s/^/  $way: /" || true
-            read -r wrong faulty changes <<<"$(judged $way maximise)"
-            echo "maximise DXC_DCOMP_GROW=$way: $wrong wrong by bounds, $faulty faulty by strips, of $changes"
-            grep -q "(DXC_DCOMP_GROW=${way%-notrans})" out/probe-dcomp-grow-$way-1.log || {
-              echo "DXC_DCOMP_GROW=${way%-notrans} was not taken: the window did not name it" >&2; status=1
-            }
-            if [ "$way" != "${way%-notrans}" ]; then
-              grep -q "transitions for the window: off" out/probe-dcomp-grow-$way-1.log || {
-                echo "$way: DWM's transitions were not turned off for the window" >&2; status=1
-              }
-            fi
-          done
-          # The default, with nothing asked (the states step's own logs): wmsize.
-          grep -q '(DXC_DCOMP_GROW=wmsize)' out/probe-dcomp-states-1.log || {
-            echo "with DXC_DCOMP_GROW unset the window did not commit a growth in WM_SIZE" >&2; status=1
+          if grep -nE 'getenv\("DXC_DCOMP_(GROW|TRANSITIONS)"\)' c/*.c c/*.cpp c/*.h; then
+            echo "the window still reads DXC_DCOMP_GROW or DXC_DCOMP_TRANSITIONS" >&2; status=1
+          fi
+          grep -q 'compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, after the rectangle' out/probe-dcomp-states-1.log || {
+            echo "the window did not say it commits a growth in WM_SIZE" >&2; status=1
           }
           exit $status
 
