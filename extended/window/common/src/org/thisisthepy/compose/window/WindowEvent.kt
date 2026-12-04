@@ -209,6 +209,35 @@ data class WindowEvent(
          */
         const val FLAGS_CHANGED = 24
 
+        /**
+         * FR-96: the window can no longer be seen, though it is still open. `keyCode` holds the
+         * reasons as [HIDDEN_MINIMISED] and [HIDDEN_SESSION_LOCKED] bits ([hiddenReasons]).
+         *
+         * Sent when the first reason begins, and followed by [WINDOW_SHOWN] when the last one
+         * ends; a second reason beginning while the window is already hidden sends nothing. It
+         * is the window's counterpart of an application going to the background, for a
+         * platform that has no application background: a player that did not opt into
+         * background playback pauses on it as it would on macOS when the application is
+         * hidden, and resumes on [WINDOW_SHOWN].
+         *
+         * | Window | Hidden when |
+         * |---|---|
+         * | Windows, Kotlin/Native and GraalVM (one C window) | `WM_SIZE` `SIZE_MINIMIZED` (shown again on `SIZE_RESTORED` / `SIZE_MAXIMIZED`); `WM_WTSSESSION_CHANGE` `WTS_SESSION_LOCK` (shown again on `WTS_SESSION_UNLOCK`), registered with `WTSRegisterSessionNotification` |
+         * | macOS, X11 | not sent: macOS reports hiding as the application's own state |
+         *
+         * 25 to 27 are taken by the trackpad pan (PAN_START, PAN_MOVE, PAN_END, #372).
+         */
+        const val WINDOW_HIDDEN = 28
+
+        /** FR-96: the window can be seen again after [WINDOW_HIDDEN]; `keyCode` is 0. */
+        const val WINDOW_SHOWN = 29
+
+        /** A [WINDOW_HIDDEN] reason: the window is minimised. */
+        const val HIDDEN_MINIMISED = 1
+
+        /** A [WINDOW_HIDDEN] reason: the session the window is in is locked. */
+        const val HIDDEN_SESSION_LOCKED = 2
+
         @Suppress("FunctionName")
         fun NativeViewFocusIn(id: Int): WindowEvent = WindowEvent(
             kind = NATIVE_VIEW_FOCUS_IN, x = 0f, y = 0f, buttons = 0, modifiers = 0,
@@ -230,4 +259,13 @@ data class WindowEvent(
 
     /** The multiplier a [TEXT_SCALE_CHANGED] event carries. */
     val textScale: Float get() = x
+
+    /** True for [WINDOW_HIDDEN]. */
+    val isWindowHidden: Boolean get() = kind == WINDOW_HIDDEN
+
+    /** True for [WINDOW_SHOWN]. */
+    val isWindowShown: Boolean get() = kind == WINDOW_SHOWN
+
+    /** What hides the window, as [HIDDEN_MINIMISED] and [HIDDEN_SESSION_LOCKED] bits; 0 on [WINDOW_SHOWN]. */
+    val hiddenReasons: Int get() = if (kind == WINDOW_HIDDEN || kind == WINDOW_SHOWN) keyCode else 0
 }
