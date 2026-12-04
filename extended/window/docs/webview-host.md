@@ -76,10 +76,15 @@ fork  extended/window/common    NativeViews   (place, clip, holes, z-order, focu
 
 The API is in `common`, next to `NativeViews`: it names no platform, and every window module
 already has it. Each backend is a module of its own beside its window, so only an application
-that shows web content links the OS webview: `native/macos-webview`
-(`org.thisisthepy.compose.window:native-macos-webview`, `MacosWebViewHost`) is the first. The
-GraalVM windows reach the same backends through their C/Objective-C, for the same list on both
-paths.
+that shows web content links the OS webview: `native/macos-webview` (`MacosWebViewHost`),
+`windows-webview` (`WindowsWebViewHost`) and `linux-webview` (`LinuxWebViewHost`).
+
+Windows and Linux speak one C contract (`dxc_webview_*`: `win32_webview.h`, `x11_webview.h`,
+compared by the Linux workflow). Above it, common's `NativeWebViewHost` turns the C's events
+into `WebViewListener` calls and keeps the bridge script, the origins and the custom-scheme
+requests, once for both; each module adds only its cinterop adapter and how its bridge script
+posts. The GraalVM windows reach the same backends through the same C, for the same list on
+both paths.
 
 ## 4. API (common)
 
@@ -304,18 +309,33 @@ exceptions or RTTI like windows-shared's `win32_dcomp.cpp`, with its surface in
 The window modules' Linux window is an X11 window, and the slots take X window ids
 (`LinuxNativeViews`).
 
+The module `linux-webview` (`org.thisisthepy.compose.window:linux-webview`,
+`LinuxWebViewHost(parentHandle)`): `cinterop/include/x11_webview.c`, compiled into the klib
+through cinterop and by `cc` for the native image.
+
 - **Library and embedding:** WebKitGTK is a GTK widget, so it is embedded through XEmbed:
   - a `GtkPlug` holding a `WebKitWebView`, whose X window id is the slot's handle;
   - this needs **GTK 3 and `libwebkit2gtk-4.1`**, because GTK 4 (`webkitgtk-6.0`) removed
     XEmbed;
-  - the library is opened with `dlopen` at the first `create`, so the binary has no hard
-    dependency, and `availability` says when it is missing.
-- **Main loop:** GTK's main context is iterated (`g_main_context_iteration(NULL, FALSE)`) from
-  the window's pump, while a webview exists. There is no second thread.
-- **Resources:** custom schemes through `webkit_web_context_register_uri_scheme`.
-- **Bridge:** messages through `webkit_user_content_manager_register_script_message_handler`.
-- **Focus:** the XEmbed messages (`XEMBED_FOCUS_IN`, `XEMBED_FOCUS_NEXT/PREV`), which the slot
-  code handles alongside its own focus bookkeeping.
+  - GTK, WebKitGTK, JavaScriptCore, libsoup 3 and GLib are opened with `dlopen` at the first
+    `availability` or `create`, so the binary has no hard dependency, and `availability` names
+    the one that is missing.
+- **Main loop:** GTK runs on the window's thread. While a view lives, the window loop waits on
+  `pollDescriptors()` (GLib's own, from `g_main_context_query`) beside its X connection and
+  calls `pump()` each turn, which dispatches what is ready and never waits. There is no second
+  thread. `onReady` comes from the first pump after `create`.
+- **Resources:** custom schemes through `webkit_web_context_register_uri_scheme` (registered
+  secure and CORS-enabled), answered with `webkit_uri_scheme_request_finish_with_response`. An
+  answer from another thread is posted to GTK's context with `g_idle_add`, after a live-view
+  check under a lock. WebKitGTK says nothing when a page stops waiting, so the requests still
+  waiting are cancelled when the main frame starts loading and when the view is destroyed, as
+  on Windows.
+- **Bridge:** the §6.6 script as a top-frame `WebKitUserScript`, posting through
+  `window.webkit.messageHandlers.darkpyonix`. The title is WebKitGTK's own `notify::title`.
+- **Scripts:** `webkit_web_view_evaluate_javascript`, the value as `jsc_value_to_json`.
+- **Focus:** the embedder's half of XEmbed (`EMBEDDED_NOTIFY`, `WINDOW_ACTIVATE`, `FOCUS_IN`
+  with `FIRST`/`LAST`), sent by `focus()` through GDK's display, since the slot does not speak
+  it; Tab out through the §6.6 script.
 - **Wayland:** the fork's Linux window is X11 (XWayland on a Wayland desktop). A Wayland window
   module brings its own webview path, WebKitGTK as a subsurface, in the PR that adds it (§11,
   decision 2).
@@ -406,6 +426,14 @@ page from a base URL with its title and message; JSON values and a thrown error;
 suffix; the view placed where its host window is, by screen pixels; a custom scheme answered
 from another thread, once; a cancelled request; a denied navigation; destroy), and
 `WindowsWebViewHostTest` for the Kotlin layer (`.github/workflows/extended-window-windows-webview.yml`).
+
+Linux: `linux-webview/test/c/x11_webview_probe.c` against Ubuntu 24.04's WebKitGTK under Xvfb
+(the library found; a page from a base URL with its title and message; JSON values, undefined
+and a thrown error; the user agent suffix; the plug, reparented as a slot does it, showing the
+page where it is put, by pixels; a custom scheme answered from another thread, once; a
+cancelled request; a denied navigation; destroy), `LinuxWebViewHostTest`, and common's
+`NativeWebViewHostTest` for the layer both systems share
+(`.github/workflows/extended-window-linux-webview.yml`).
 
 ## 10. Consumers
 
