@@ -48,8 +48,9 @@ internal class MouseWheelProbe(
     var scope: CoroutineScope? = null
         private set
 
+    /** The delta of the last Scroll event. Later synthetic events (a Move) answer zero. */
     val lastDelta: Offset
-        get() = deltas.last()
+        get() = deltas[events.indexOfLast { it.first.type == PointerEventType.Scroll }]
 
     internal fun attach(node: MouseWheelProbeNode) {
         run = MouseWheelScrollRun(node, dispatch)

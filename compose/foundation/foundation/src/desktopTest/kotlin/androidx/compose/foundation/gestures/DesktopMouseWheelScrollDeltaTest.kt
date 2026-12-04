@@ -108,7 +108,7 @@ class DesktopMouseWheelScrollDeltaTest {
         if (waitForIdle) waitForIdle()
 
         assertThat(inner.lastDelta.y).isWithin(0.1f).of(-expectedLine)
-        assertThat(column.offset).isWithin(0.01f).of(-inner.lastDelta.y)
+        assertThat(column.offset).isWithin(0.01f).of(inner.lastDelta.y)
 
         // A probe outside the provider answers the default config.
         val (event, bounds) = outer.events.last { it.first.type == PointerEventType.Scroll }

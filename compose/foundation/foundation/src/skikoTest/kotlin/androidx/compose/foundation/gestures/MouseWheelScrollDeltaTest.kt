@@ -71,8 +71,8 @@ class MouseWheelScrollDeltaTest {
                 scrollDelta = Offset(0f, 1f),
             )
             waitForIdle()
-            // The scrollable consumes the reversed delta.
-            assertClose(-probe.lastDelta.y, column.offset)
+            // Modifier.scrollable without reverseDirection consumes the delta as it is.
+            assertClose(probe.lastDelta.y, column.offset)
             assertTrue(probe.lastDelta.y != 0f)
             result = probe.lastDelta.y
         }
