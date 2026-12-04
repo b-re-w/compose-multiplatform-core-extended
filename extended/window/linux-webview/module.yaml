@@ -1,0 +1,40 @@
+# The OS webview host on Linux: WebKitGTK 4.1 in a GtkPlug behind the common WebViewHost
+# (extended/window/docs/webview-host.md §6.3). The C (cinterop/include/x11_webview.c) opens
+# GTK, WebKitGTK and libsoup with dlopen, so neither this klib nor an application linked with
+# it needs them installed until a webview is made. The native image compiles the same C.
+#
+# A module of its own beside native/linux. The Kotlin names no Compose and no window.
+product:
+  type: lib
+  platforms: [ linuxX64, linuxArm64 ]
+
+repositories:
+  - id: mavenLocal
+    url: mavenLocal
+    publish: true
+
+dependencies:
+  - ../common
+
+test-dependencies:
+  - $kotlin.test
+
+settings:
+  publishing:
+    enabled: true
+    group: org.thisisthepy.compose.window
+    artifactId: linux-webview
+    version: 1.13.0-rc01-ext.1
+  kotlin:
+    # The klib takes its Maven coordinates as unique_name, as every window module does.
+    freeCompilerArgs:
+      - -module-name
+      - org.thisisthepy.compose.window:linux-webview
+    optIns:
+      - kotlinx.cinterop.ExperimentalForeignApi
+
+test-settings:
+  kotlin:
+    freeCompilerArgs:
+      - -module-name
+      - org.thisisthepy.compose.window:linux-webview-test
