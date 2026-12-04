@@ -38,6 +38,31 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on
   `pollDescriptors()` and calls `pump()` while a view lives. Windows and Linux share one C
   contract and one Kotlin layer above it, common's `NativeWebViewHost`.
+- **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
+  `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
+  detaches every view, in the order attached, before it destroys the window, and
+  `parentHandle` is 0 after it (#363).
+- **Fix.** Native views in the Kotlin/Native X11 window follow the common contract (#361). Each
+  view sits in a container window of the window's own, which clips it without resizing it and
+  is shaped around the holes, for drawing and for the pointer; placement waits for the frame
+  to be presented; focus is what the server says (`XGetInputFocus`), so focus moving into a
+  view no longer unfocuses the window; the pointer crossing into a view gives the scene
+  `POINTER_EXIT`, and a hole gives it `POINTER_ENTER`. An X error on a view the caller
+  destroyed no longer ends the process. The server needs SHAPE 1.1: without it `attach`
+  refuses every view and says so once on standard error. Building the module needs
+  `X11/extensions/shape.h` (libXext's development headers). `parentHandle` is 0 after `close`.
+- **Change.** The X11 native views' requests and their error trap are one C file,
+  `extended/window/linux-shared/c/x11_native_views.c`, which `native-linux` compiles into its klib
+  and the GraalVM X11 window compiles into its image (#374). An application that links
+  `native-linux` links `-lX11 -lXext`; `-lXext` is required, for the SHAPE calls. The trap is one
+  X error handler per process that chains to the one before it.
+- **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
+  backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
+  share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).
+- **Removed.** `WindowsNativeViews` and `Win32NativeViewsBackend` (windows-shared), public types
+  with no caller outside this repository. Use the `NativeViews` interface that
+  `Win32NativeWindow.nativeViews` and `Win32GraalWindow.nativeViews` return; `attached` and
+  `detachAll` are the window's own business now, done on close (#363).
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the

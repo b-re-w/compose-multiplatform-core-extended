@@ -252,7 +252,11 @@ jobs:
           # mingwX64 is last in the list: publish-local.sh publishes it after skiko for it is
           # built (.github/actions/fork-compose), and its run writes the roots again, with the
           # Windows target in them.
-          - os: macos-latest
+          # macOS compiles and publishes only, so on the x86_64 image with the Xcode setup-xcode
+          # selects (26.3): Kotlin/Native builds every Apple target and mingwX64 from there, and
+          # the arm64 runners are short (this cell ran only on the tenth attempt of the ext.1
+          # release, 47101633613; extended/compose/tests/macos_runners_test.py).
+          - os: macos-15-intel
             name: macos
             modules: "common scene native/macos apple-webview linux-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
             compose: "desktop macosArm64 iosArm64 iosSimulatorArm64 tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64 mingwX64"
@@ -286,6 +290,11 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+
+      # The image's default Xcode lacks the iOS 26 SDK the UIKit code uses.
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/setup-xcode
 
       - name: Free disk space
         if: ${{ matrix.linux || matrix.disk }}
@@ -359,13 +368,23 @@ jobs:
   design-systems:
     name: Build the design systems
     needs: [ plan, build ]
-    runs-on: macos-latest
+    # Compiles and publishes to the local repository only: on the x86_64 image, which has the
+    # Xcode setup-xcode selects (26.3). Kotlin/Native builds every Apple target from there, and the
+    # arm64 runners are short (the ext.1 release waited eleven attempts for one here, 47101633613;
+    # extended/compose/tests/macos_runners_test.py).
+    runs-on: macos-15-intel
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.plan.outputs.ref }}
-          sparse-checkout: extended/design-systems
+          sparse-checkout: |
+            extended/design-systems
+            .github/actions/setup-xcode
+
+      # The image's default Xcode lacks the iOS 26 SDK the UIKit code uses.
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
 
       - uses: actions/setup-java@v4
         with:
