@@ -269,9 +269,12 @@ jobs:
             grep -q 'resize-proof drag steps drawn ahead=[1-9]' out/probe-$route-drag245-ahead-1.log || { echo "$route: no step of the drag was drawn ahead" >&2; status=1; }
             # The way that drew a step in WM_SIZE and the ways with and
             # without the wait are deleted (one path); what is left is gated on
-            # its own: at most 5 % of the composed frames faulty by this strip judge.
-            if [ $((ahead_faulty * 20)) -gt "$ahead_composed" ]; then
-              echo "$route: $ahead_faulty faulty frames of $ahead_composed composed, more than 5 %" >&2
+            # its own at 2 %, like the other DirectComposition gates (leader, #399). Measured on
+            # the default path before this gate: windows-2025 0-1 of ~540-709 composed; windows-2022
+            # 85 of 645 (46318408658), 85 of 639 (46310166567), 73 of 608 (46267253444), about 13 %,
+            # so this gate fails on windows-2022 until that is fixed or ruled on.
+            if [ $((ahead_faulty * 50)) -gt "$ahead_composed" ]; then
+              echo "$route: $ahead_faulty faulty frames of $ahead_composed composed, more than 2 %" >&2
               status=1
             fi
           done
