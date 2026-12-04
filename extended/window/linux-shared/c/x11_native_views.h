@@ -62,7 +62,9 @@ int dxc_native_view_attach(Display *display, Window window, Window child, Window
  * Places a slot. With MOVE_CONTAINER the container goes to bounds (top-level pixels); with
  * MOVE_CHILD the child goes to child_x, child_y and child_width x child_height inside it; with
  * SET_SHAPE the container's bounding and input shapes become rects (x, y, width, height, four
- * ints each, container coordinates, rect_count of them), or are cleared when rects is NULL.
+ * ints each, container coordinates, rect_count of them). rects NULL clears the shapes, so the
+ * whole container shows; rects non-NULL with rect_count 0 empties them, so nothing shows and
+ * the container takes no pointer. A caller with an empty shape must pass a non-NULL rects.
  * One request per shape kind, so no shape in between is ever shown.
  */
 int dxc_native_view_place(

@@ -16,6 +16,7 @@
 
 package androidx.compose.foundation.gestures
 
+import androidx.compose.foundation.InternalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,8 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlinx.cinterop.ExperimentalForeignApi
 import platform.AppKit.NSEvent
 import platform.CoreGraphics.CGEventCreateScrollWheelEvent2
@@ -40,7 +43,7 @@ import platform.CoreGraphics.CGScrollEventUnit
 import platform.CoreGraphics.kCGScrollEventUnitLine
 import platform.CoreGraphics.kCGScrollEventUnitPixel
 
-@OptIn(InternalComposeUiApi::class)
+@OptIn(InternalComposeUiApi::class, InternalFoundationApi::class)
 @ExperimentalTestApi
 class MacosScrollableTest {
     private val density = Density(2f)
@@ -214,6 +217,85 @@ class MacosScrollableTest {
             sendTravel(Offset(0f, -1f))
             waitForIdle()
             assertEquals(scrollLine.toInt(), state.value)
+        }
+
+    // mouseWheelScrollDelta (#371): the probe answers what the scrollable on the same layout
+    // scrolls for the same event, on each of MacOsScrollConfig's paths.
+
+    private fun probeEqualsScroll(
+        orientation: Orientation = Orientation.Vertical,
+        send: SkikoComposeUiTest.() -> Unit,
+    ) = runSkikoComposeUiTest(density = density) {
+        val context = TestColumn()
+        val probe = MouseWheelProbe(orientation)
+        setContent {
+            Box(
+                Modifier
+                    .size(10.dp, 20.dp)
+                    .mouseWheelProbe(probe)
+                    .scrollable(orientation = orientation, state = context.controller())
+            )
+        }
+
+        send()
+
+        waitForIdle()
+        val delta = project(probe.lastDelta, orientation)
+        val value = if (orientation == Orientation.Vertical) delta.y else delta.x
+        assertTrue(value != 0f, "probe answered zero")
+        // Modifier.scrollable without reverseDirection consumes the delta as it is.
+        assertEquals(value, context.offset, 0.1F)
+    }
+
+    @Test
+    fun `wheel delta equals the scroll by precise pixels`() = probeEqualsScroll {
+        sendScrollingEvent(deltaY = 10, unit = kCGScrollEventUnitPixel)
+    }
+
+    @Test
+    fun `wheel delta equals the scroll by lines`() = probeEqualsScroll {
+        sendScrollingEvent(deltaY = 3, unit = kCGScrollEventUnitLine)
+    }
+
+    @Test
+    fun `wheel delta equals the scroll by lines horizontally`() =
+        probeEqualsScroll(Orientation.Horizontal) {
+            sendScrollingEvent(deltaX = 2, unit = kCGScrollEventUnitLine)
+        }
+
+    @Test
+    fun `wheel delta equals the scroll from a window that sends only the travel`() =
+        probeEqualsScroll { sendTravel(Offset(0f, -3f)) }
+
+    @Test
+    fun `a pixel delta below the animation threshold stops 50 ms after it was applied`() =
+        runSkikoComposeUiTest(density = density) {
+            mainClock.autoAdvance = false
+            val probe = MouseWheelProbe()
+            val state = ScrollableState { it }
+            setContent {
+                Box(
+                    Modifier
+                        .size(10.dp, 20.dp)
+                        .mouseWheelProbe(probe)
+                        .scrollable(orientation = Orientation.Vertical, state = state)
+                )
+            }
+
+            // 5 px is under the 6 dp (12 px at density 2) animation threshold, so it is applied
+            // at once (leftover < threshold) and the 50 ms wait starts right away.
+            sendScrollingEvent(deltaY = 5, unit = kCGScrollEventUnitPixel)
+            val run = probe.run!!
+            assertTrue(state.isScrollInProgress)
+            assertTrue(run.isRunning)
+
+            mainClock.advanceTimeBy(49, ignoreFrameDuration = true)
+            assertTrue(state.isScrollInProgress)
+            assertTrue(run.isRunning)
+
+            mainClock.advanceTimeBy(1, ignoreFrameDuration = true)
+            assertFalse(state.isScrollInProgress)
+            assertFalse(run.isRunning)
         }
 
     private fun SkikoComposeUiTest.sendTravel(travel: Offset) {
