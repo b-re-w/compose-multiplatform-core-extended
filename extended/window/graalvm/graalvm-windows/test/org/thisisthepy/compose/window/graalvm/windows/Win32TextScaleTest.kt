@@ -39,8 +39,8 @@ class Win32TextScaleTest {
         val shown = raw(WindowEvent.WINDOW_SHOWN, 0f)
         assertEquals(true, win32Event(shown).isWindowShown)
         // The numbers the C enum (win32_window.c) gives them.
-        assertEquals(25, WindowEvent.WINDOW_HIDDEN)
-        assertEquals(26, WindowEvent.WINDOW_SHOWN)
+        assertEquals(28, WindowEvent.WINDOW_HIDDEN)
+        assertEquals(29, WindowEvent.WINDOW_SHOWN)
         assertEquals(1, WindowEvent.HIDDEN_MINIMISED)
         assertEquals(2, WindowEvent.HIDDEN_SESSION_LOCKED)
     }

@@ -224,11 +224,13 @@ data class WindowEvent(
          * |---|---|
          * | Windows, Kotlin/Native and GraalVM (one C window) | `WM_SIZE` `SIZE_MINIMIZED` (shown again on `SIZE_RESTORED` / `SIZE_MAXIMIZED`); `WM_WTSSESSION_CHANGE` `WTS_SESSION_LOCK` (shown again on `WTS_SESSION_UNLOCK`), registered with `WTSRegisterSessionNotification` |
          * | macOS, X11 | not sent: macOS reports hiding as the application's own state |
+         *
+         * 25 to 27 are taken by the trackpad pan (PAN_START, PAN_MOVE, PAN_END, #372).
          */
-        const val WINDOW_HIDDEN = 25
+        const val WINDOW_HIDDEN = 28
 
         /** FR-96: the window can be seen again after [WINDOW_HIDDEN]; `keyCode` is 0. */
-        const val WINDOW_SHOWN = 26
+        const val WINDOW_SHOWN = 29
 
         /** A [WINDOW_HIDDEN] reason: the window is minimised. */
         const val HIDDEN_MINIMISED = 1

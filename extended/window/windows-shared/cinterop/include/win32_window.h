@@ -55,8 +55,8 @@ enum {
     // seen again. Sent when the first reason begins and when the last one ends; `key_code`
     // holds the DXC_HIDDEN_* bits still in force (0 on WINDOW_SHOWN). common's WindowEvent
     // has the same numbers.
-    DXC_EVENT_WINDOW_HIDDEN = 25,
-    DXC_EVENT_WINDOW_SHOWN = 26,
+    DXC_EVENT_WINDOW_HIDDEN = 28,
+    DXC_EVENT_WINDOW_SHOWN = 29,
 };
 
 // Why a window is hidden, the bits of a WINDOW_HIDDEN event's `key_code`.
