@@ -77,7 +77,13 @@ interface WindowPlatform {
     /** Creates and shows the window. Returns false if the operating system refused. */
     fun open(config: WindowConfig, listener: WindowListener): Boolean
 
-    /** Reads whatever the operating system has, waiting at most [timeoutMillis]. */
+    /**
+     * Reads whatever the operating system has, waiting at most [timeoutMillis].
+     *
+     * It returns as soon as there is work: an event, a [wake], and on the Kotlin/Native X11
+     * window also the default GLib main context when the process has loaded GLib (a WebKitGTK
+     * view does), whose ready sources it dispatches before it returns.
+     */
     fun pump(timeoutMillis: Long)
 
     /**
