@@ -9,11 +9,15 @@
 #include <string.h>
 #include <windows.h>
 #include <wchar.h>
+#include <io.h>
+#include <fcntl.h>
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
 #include "win32_ime_text.h"
 #include "win32_wheel.h"
+#include "win32_pan.h"
+#include "win32_direct_manipulation.h"
 #include "win32_keys.h"
 #include "win32_caption.h"
 #include "win32_multi.h"
@@ -47,6 +51,12 @@ _Static_assert(offsetof(struct dxc_element, range_value) == 144, "dxc_element ra
 _Static_assert(offsetof(struct dxc_element, value) == 148, "dxc_element value starts at 148");
 _Static_assert(offsetof(struct dxc_element, hint) == 404, "dxc_element hint starts at 404");
 _Static_assert(sizeof(struct dxc_native_window) == 5 * sizeof(void *), "five pointers");
+// #401: the header's pan kinds are win32_pan.h's, and win32_window.c asserts its own copy against
+// win32_pan.h the same way; Win32RecordsTest.kt ties the header to common's WindowEvent.
+_Static_assert(DXC_EVENT_PAN_START == DXC_PAN_START, "the header's PAN_START is win32_pan.h's");
+_Static_assert(DXC_EVENT_PAN_MOVE == DXC_PAN_MOVE, "the header's PAN_MOVE is win32_pan.h's");
+_Static_assert(DXC_EVENT_PAN_END == DXC_PAN_END, "the header's PAN_END is win32_pan.h's");
+_Static_assert(DXC_PAN_START == 25 && DXC_PAN_MOVE == 26 && DXC_PAN_END == 27, "common's WindowEvent numbers");
 
 static int failures;
 
@@ -954,6 +964,82 @@ static void pointer_events_carry_the_message_time(void) {
 // a notch away from the reader (WM_MOUSEWHEEL, positive delta) asks for what is above, a
 // negative y, and a tilt to the right (WM_MOUSEHWHEEL, positive) for what is to the right, a
 // positive x. Both in lines, the notches times the lines a notch moves in the mouse settings.
+// The lines of standard error written while [body] ran, into [into] (at most [room] bytes).
+static void capture_stderr(void (*body)(void *), void *argument, char *into, int room) {
+    const char *path = "win32_shared_test_stderr.txt";
+    fflush(stderr);
+    int saved = _dup(_fileno(stderr));
+    // Binary, so the CRT writes each line's "\n" as it is and not as "\r\n" (the file is read
+    // back with "rb" and matched against the window's exact lines).
+    int file = _open(path, _O_CREAT | _O_TRUNC | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    _dup2(file, _fileno(stderr));
+    body(argument);
+    fflush(stderr);
+    _dup2(saved, _fileno(stderr));
+    _close(saved);
+    _close(file);
+    into[0] = 0;
+    FILE *read = fopen(path, "rb");
+    if (read != NULL) {
+        size_t length = fread(into, 1, (size_t)room - 1, read);
+        into[length] = 0;
+        fclose(read);
+    }
+    remove(path);
+}
+
+static int count_of(const char *text, const char *part) {
+    int count = 0;
+    for (const char *at = strstr(text, part); at != NULL; at = strstr(at + 1, part)) count++;
+    return count;
+}
+
+// Two windows: the first with DirectManipulation made to fail at CreateViewport, through the
+// test-only seam, the second as the system gives it; each pumped, resized and scrolled.
+static void dm_failure_windows(void *argument) {
+    int *scrolled = (int *)argument;
+    struct dxc_native_window failed, fine;
+    memset(&failed, 0, sizeof failed);
+    memset(&fine, 0, sizeof fine);
+    dxc_dm_fail_next_for_test("CreateViewport", (long)0x80004005L);
+    if (!open_test_window(&failed, "dm failed")) return;
+    if (!open_test_window(&fine, "dm fine")) { dxc_native_window_destroy(failed.window); return; }
+    dxc_native_window_select(failed.window);
+    pump_all();
+    SetWindowPos((HWND)failed.window, NULL, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER);
+    pump_all();
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    POINT at = {20, 20};
+    ClientToScreen((HWND)failed.window, &at);
+    SendMessageW((HWND)failed.window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA / 4), MAKELPARAM(at.x, at.y));
+    pump_all();
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind == DXC_EVENT_SCROLL) (*scrolled)++;
+    }
+    dxc_native_window_destroy(failed.window);
+    dxc_native_window_destroy(fine.window);
+    pump_all();
+}
+
+// #401 follow-up: DirectManipulation exists on every supported Windows, so a failure to set it
+// up is an error. The window logs it once, with the call and its HRESULT, and the touchpad
+// stays SCROLL; a window where it did not fail logs nothing.
+static void direct_manipulation_failure_is_logged_once_per_window(void) {
+    if (!real_windows_ok) { printf("skip: direct_manipulation_failure_is_logged_once_per_window\n"); return; }
+    static char log[16384];
+    int scrolled = 0;
+    capture_stderr(dm_failure_windows, &scrolled, log, (int)sizeof log);
+    CHECK(count_of(log, "DirectManipulation") == 1);
+    CHECK(count_of(log,
+        "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; trackpad stays SCROLL\n") == 1);
+    CHECK(scrolled == 1);
+    if (count_of(log, "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; "
+                      "trackpad stays SCROLL\n") != 1) {
+        printf("stderr was:\n%s\n", log);
+    }
+}
+
 static void wheel_messages_reach_the_scene_with_the_documented_sign(void) {
     if (!real_windows_ok) { printf("skip: wheel_messages_reach_the_scene_with_the_documented_sign\n"); return; }
     UINT lines = 3;
@@ -2447,6 +2533,169 @@ static void fr96_minimise_and_session_lock_hide_the_window(void) {
     dxc_native_window_release(w.window);
 }
 
+// #401: what a DirectManipulation viewport's status changes and content updates become
+// (win32_pan.h), fed as the viewport reports them. A pan record is (kind, x, y).
+struct pan_record { int32_t kind; float x, y; };
+
+struct pan_run {
+    struct dxc_pan pan;
+    int32_t status;
+    struct pan_record records[32];
+    int count;
+};
+
+static void pan_status(struct pan_run *run, int32_t current) {
+    int32_t kinds[2];
+    int32_t written = dxc_pan_status(&run->pan, run->status, current, kinds);
+    for (int32_t index = 0; index < written; index++) {
+        struct pan_record record = {kinds[index], 0.0f, 0.0f};
+        run->records[run->count++] = record;
+    }
+    run->status = current;
+}
+
+static void pan_content(struct pan_run *run, float tx, float ty) {
+    float x = 0.0f, y = 0.0f;
+    int32_t kind = dxc_pan_content(&run->pan, tx, ty, &x, &y);
+    if (kind != 0) {
+        struct pan_record record = {kind, x, y};
+        run->records[run->count++] = record;
+    }
+}
+
+static void pan_begin(struct pan_run *run) {
+    memset(run, 0, sizeof *run);
+    run->status = DXC_DM_READY;
+}
+
+static int pan_is(const struct pan_run *run, const struct pan_record *expected, int count) {
+    if (run->count != count) return 0;
+    for (int index = 0; index < count; index++) {
+        if (run->records[index].kind != expected[index].kind || run->records[index].x != expected[index].x ||
+            run->records[index].y != expected[index].y) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void trackpad_pan_from_direct_manipulation(void) {
+    const struct pan_record start = {DXC_PAN_START, 0.0f, 0.0f};
+    const struct pan_record end = {DXC_PAN_END, 0.0f, 0.0f};
+    const struct pan_record move = {DXC_PAN_MOVE, 0.0f, 40.0f};
+    struct pan_run run;
+
+    CHECK(DXC_DM_BUILDING == 0 && DXC_DM_ENABLED == 1 && DXC_DM_DISABLED == 2 && DXC_DM_RUNNING == 3);
+    CHECK(DXC_DM_INERTIA == 4 && DXC_DM_READY == 5 && DXC_DM_SUSPENDED == 6);
+
+    // READY -> RUNNING, the content follows the fingers up 40 pixels three times, RUNNING -> READY.
+    // The content moving up asks for what is below: a positive y, the sign of SCROLL.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_content(&run, 0.0f, -80.0f);
+    pan_content(&run, 0.0f, -120.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, move, move, end};
+        CHECK(pan_is(&run, expected, 5));
+    }
+    // The reset to the start after READY (ZoomToRect) updates the content too: nothing.
+    pan_content(&run, 0.0f, 0.0f);
+    CHECK(run.count == 5);
+
+    // RUNNING -> INERTIA lifts; the inertia's updates and INERTIA -> READY send nothing.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_INERTIA);
+    pan_content(&run, 0.0f, -60.0f);
+    pan_content(&run, 0.0f, -70.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, end};
+        CHECK(pan_is(&run, expected, 3));
+    }
+
+    // RUNNING -> SUSPENDED, and RUNNING -> ENABLED or DISABLED, end the pan.
+    const int32_t enders[] = {DXC_DM_SUSPENDED, DXC_DM_ENABLED, DXC_DM_DISABLED};
+    for (int index = 0; index < 3; index++) {
+        pan_begin(&run);
+        pan_status(&run, DXC_DM_RUNNING);
+        pan_status(&run, enders[index]);
+        const struct pan_record expected[] = {start, end};
+        CHECK(pan_is(&run, expected, 2));
+    }
+
+    // An update that does not move sends nothing; RUNNING heard twice starts once.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, 0.0f);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_content(&run, 0.0f, -40.0f);
+    {
+        const struct pan_record expected[] = {start, move};
+        CHECK(pan_is(&run, expected, 2));
+    }
+
+    // INERTIA -> RUNNING: the fingers came back down, a new pan.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_status(&run, DXC_DM_INERTIA);
+    pan_status(&run, DXC_DM_RUNNING);
+    {
+        const struct pan_record expected[] = {start, end, start};
+        CHECK(pan_is(&run, expected, 3));
+    }
+
+    // A horizontal pan: the content moving left asks for what is to the right.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, -25.0f, 0.0f);
+    {
+        const struct pan_record expected[] = {start, {DXC_PAN_MOVE, 25.0f, 0.0f}};
+        CHECK(pan_is(&run, expected, 2));
+    }
+
+    // The four gestures of docs/trackpad-pan.md ("Parity"); common's WindowParityTest runs the
+    // same four through appKitScroll and expects these records.
+    // 1. Down, move 3 x 40, lift: above.
+    // 2. Down, rest, lift with no move.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, 0.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, end};
+        CHECK(pan_is(&run, expected, 2));
+    }
+    // 3. Down, move, lift, momentum.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_INERTIA);
+    pan_content(&run, 0.0f, -65.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, end};
+        CHECK(pan_is(&run, expected, 3));
+    }
+    // 4. Two gestures in a row, the content reset between them.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_READY);
+    pan_content(&run, 0.0f, 0.0f);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, end, start, move, end};
+        CHECK(pan_is(&run, expected, 6));
+    }
+}
+
 int main(int argc, char **argv) {
     ext_win_13_toasts_wake_the_registered_callback();
     resize_decisions();
@@ -2457,6 +2706,7 @@ int main(int argc, char **argv) {
     first_window_placement();
     open_window_scheme();
     wheel_direction();
+    trackpad_pan_from_direct_manipulation();
     utf8_conversion();
     caption_zones();
     fr19_9_app_caption_decisions();
@@ -2487,6 +2737,7 @@ int main(int argc, char **argv) {
     fr82_maximised_window_stays_maximised_across_a_dpi_change();
     pointer_events_carry_the_message_time();
     wheel_messages_reach_the_scene_with_the_documented_sign();
+    direct_manipulation_failure_is_logged_once_per_window();
     fr53_close_request_reaches_only_its_window();
     fr53_destroying_one_window_does_not_quit();
     fr53_activate_reports_focus();
