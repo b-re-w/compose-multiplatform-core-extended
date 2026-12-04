@@ -1,0 +1,10 @@
+# Kotlin/Native (mingwX64) cinterop over the WebView2 webview host.
+#
+# This reads the header only, which the toolchain finds in include/ beside this file. The
+# object that answers the calls is the one MSVC compiles from c/win32_webview.cpp. Nothing is
+# compiled here and nothing here is linked: the application that links this klib is an MSVC
+# executable, linked by MSVC with WebView2LoaderStatic.lib.
+package = org.thisisthepy.compose.window.windows.webview.c
+
+headers = dxc_webview.h
+headerFilter = dxc_webview.h

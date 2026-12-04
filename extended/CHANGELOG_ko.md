@@ -19,6 +19,32 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **추가.** OS 웹뷰 호스트 (`docs/webview-host.md`, #332). `common` 에 `WebViewHost`, `WebView`,
+  페이지 쪽 다리 스크립트(`window.darkpyonix.postMessage` 와 그 `message` 이벤트)가 있습니다. 새
+  모듈 `apple-webview` 의 `AppleWebViewHost` 는 시스템 WKWebView 이며, macOS 와 iOS 가 같은
+  Kotlin 을 씁니다. 그 뷰는 `NativeViews.attach` 로 네이티브 뷰 슬롯에 놓입니다. 사용자 스킴은 나중에, 어느
+  스레드에서든 답할 수 있고, 다리는 애플리케이션 자신의 출처에서만 동작합니다.
+- **추가.** `windows-webview` (`org.thisisthepy.compose.window:windows-webview`): Windows 의 웹뷰
+  호스트 `WindowsWebViewHost`. 네이티브 뷰 슬롯에 놓이는 자식 창 안의 WebView2 입니다. C++ 는
+  `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`) 와 링크되어 애플리케이션 옆에 로더 DLL 을
+  두지 않습니다. 페이지에서 Tab 으로 나가는 것과 제목은 이제 어느 페이지에서든 받고, 메시지는
+  여전히 애플리케이션 자신의 페이지에서만 받습니다.
+- **추가.** 웹뷰 호스트의 Android: `android-webview` (`AndroidWebViewHost`), 같은 `NativeWebViewHost`
+  아래의 android.webkit.WebView 이며 androidx.webkit 1.17.1 을 씁니다. `common` 도 Android 로
+  빌드됩니다.
+- **추가.** native image 의 웹뷰 호스트: `graalvm/graalvm-webview`
+  (`org.thisisthepy.compose.window:graalvm-webview`) 의 `GraalWebViewHost` 가 각 시스템의 웹뷰 C 를
+  이름으로 부릅니다. 세 시스템은 이제 하나의 C 계약 `dxc_webview.h` 를 함께 쓰고(모든 콜백에 뷰 태그,
+  모든 시스템에 `pump`/`poll_fds`), WKWebView 는 Kotlin/Native 에서도 공통 `NativeWebViewHost` 아래의
+  Objective-C (`apple_webview.m`) 입니다.
+- **추가.** 웹뷰 호스트의 iOS: `apple-webview` (전의 `native/macos-webview`, 아직 출시 전) 가 같은
+  `AppleWebViewHost` (전의 `MacosWebViewHost`) 를 `iosArm64` 와 `iosSimulatorArm64` 로도 빌드합니다.
+  `common` 도 두 타깃으로 빌드됩니다.
+- **추가.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): Linux 의 웹뷰 호스트
+  `LinuxWebViewHost`. 네이티브 뷰 슬롯에 놓이는 GtkPlug 안의 WebKitGTK 4.1 입니다. GTK, WebKitGTK,
+  libsoup 은 `dlopen` 으로 열고, 뷰가 있는 동안 창 루프가 `pollDescriptors()` 를 기다리고 `pump()` 를
+  부릅니다. Windows 와 Linux 는 하나의 C 계약과 그 위의 Kotlin 계층, 공통 `NativeWebViewHost` 를
+  함께 씁니다.
 - **수정.** 수정 키만 눌렀다 떼도 장면에 키로 도착하고, `LocalWindowInfo.current.keyboardModifiers` 가
   포인터 이동이나 포커스된 필드 없이도 눌린 키를 따릅니다 (#337, compose-rust #1089). 두 macOS 창은
   `flagsChanged:` 를 그 키의 누름이나 뗌으로 바꾸고(공유 `AppKitModifierKeys`), X11 창은 수정 키의

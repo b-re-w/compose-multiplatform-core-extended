@@ -342,8 +342,9 @@ preseed_amper_jdk || true
 
 launcher_script="$kotlin_cli_target_dir/bin/launcher.sh"
 
-KOTLIN_CLI_WRAPPER_PATH="$(realpath "$0")"
-/bin/sh "$launcher_script" "$@"
+# On the launcher's own line, so it reaches the launcher's environment: Amper's Xcode project
+# task (an ios/app module) reads it from there.
+KOTLIN_CLI_WRAPPER_PATH="$(realpath "$0")" /bin/sh "$launcher_script" "$@"
 rc=$?
 if [ $rc -ne 0 ]; then
   echo "== amper failure (exit $rc), build logs:" >&2
