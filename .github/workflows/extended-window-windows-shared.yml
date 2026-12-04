@@ -469,6 +469,12 @@ jobs:
           grep -q 'compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, after the rectangle' out/probe-dcomp-states-1.log || {
             echo "the window did not say it commits a growth in WM_SIZE" >&2; status=1
           }
+          # The adapter is chosen without a variable: these runners have no GPU, so WARP.
+          grep -q 'compose-rust: d3d12: adapter: warp (no hardware adapter)' out/probe-dcomp-states-1.log || {
+            echo "the window did not choose WARP on its own on a runner with no GPU:" >&2
+            grep -h 'compose-rust: d3d12: adapter' out/probe-dcomp-states-1.log >&2 || true
+            status=1
+          }
           # The window names its one path once it opens (fix/dcomp-one-path).
           grep -q 'compose-rust: dcomp: one path: ' out/probe-dcomp-states-1.log || {
             echo "the window did not log its one path" >&2; status=1

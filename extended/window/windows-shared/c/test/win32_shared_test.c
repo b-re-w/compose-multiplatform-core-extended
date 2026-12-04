@@ -12,6 +12,7 @@
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
+#include "win32_adapter.h"
 #include "win32_ime_text.h"
 #include "win32_wheel.h"
 #include "win32_keys.h"
@@ -1509,6 +1510,17 @@ static void dcomp_window_has_no_dwm_transitions(void) {
 }
 
 // With nothing asked, the window opens on DirectComposition.
+/**
+ * The adapter is chosen without being asked: a hardware one where any makes a device, WARP
+ * otherwise (a VM or a CI runner with no GPU). No environment variable decides it.
+ */
+static void adapter_choice_is_hardware_else_warp(void) {
+    CHECK(dxc_adapter_choice(0) == DXC_ADAPTER_WARP);
+    CHECK(dxc_adapter_choice(1) == DXC_ADAPTER_HARDWARE);
+    CHECK(dxc_adapter_choice(3) == DXC_ADAPTER_HARDWARE);
+    CHECK(strcmp(dxc_adapter_choice_reason(0), "no hardware adapter") == 0);
+}
+
 static void dcomp_is_the_only_route(void) {
     if (!real_windows_ok) { printf("skip: dcomp_is_the_only_route\n"); return; }
     _putenv("DXC_DCOMP=");
@@ -2379,8 +2391,8 @@ int main(int argc, char **argv) {
     nfr8_uia_expand_and_collapse_become_actions();
     nfr8_uia_runtime_ids_follow_the_scene_id();
     nfr8_uia_focus_and_hit_test();
-    // The software adapter, for a runner with no GPU.
-    _putenv("DXC_D3D12_WARP=1");
+    // No GPU on a runner: the window takes WARP on its own (dxc_adapter_choice).
+    adapter_choice_is_hardware_else_warp();
     fr19_9_app_caption_strip_is_client_area();
     fr53_two_windows_have_independent_state();
     fr53_window_position_round_trips();
