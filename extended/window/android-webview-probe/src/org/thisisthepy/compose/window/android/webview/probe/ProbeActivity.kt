@@ -23,7 +23,9 @@ import org.thisisthepy.compose.window.android.webview.AndroidWebViewHost
  * found; ready comes after create returns and the handle names a WebView; a page from a base URL
  * posts to the host and has its title; scripts answer as JSON, undefined as null and a thrown
  * error as a failure; the user agent suffix; a custom scheme answered from another thread, once;
- * a request the page gave up on is cancelled; a denied navigation does not happen; destroy.
+ * a request the page gave up on is cancelled; a denied navigation does not happen; window.open
+ * from script and a target=_blank link each ask for a new window with their URL and open none;
+ * destroy.
  *
  * Each check writes "webview probe: ..." to logcat under DxcWebViewProbe, and the last line is
  * "webview probe: ok" or "webview probe: N failed".
@@ -44,6 +46,7 @@ class ProbeActivity : Activity() {
     private var cancelled = 0
     private var slow: WebResourceReply? = null
     private var denySuffix = ""
+    private val newWindows = mutableListOf<String>()
 
     private fun log(line: String) = Log.i(TAG, "webview probe: $line")
 
@@ -67,6 +70,11 @@ class ProbeActivity : Activity() {
         override fun onLoadFinished(url: String, success: Boolean) {
             heard += "loaded $url $success"
             if (success) loads++
+        }
+
+        override fun onNewWindowRequested(url: String) {
+            heard += "new window $url"
+            newWindows += url
         }
 
         override fun onTitleChanged(title: String) {
@@ -221,9 +229,45 @@ class ProbeActivity : Activity() {
             main.postDelayed({
                 eval("location.pathname") { path ->
                     check(path.getOrNull() == "\"/\"", "after a denied navigation the page is at $path")
-                    destroy()
+                    windowOpen()
                 }
             }, 1000)
+        }
+    }
+
+    /** window.open() from script, with no gesture: the URL is asked for and no window opens. */
+    private fun windowOpen() {
+        eval("window.open('https://example.test/x'); 0") {
+            waitFor("the new window from window.open", seconds = 10.0, done = { newWindows.isNotEmpty() }) {
+                main.postDelayed({
+                    check(newWindows == listOf("https://example.test/x"), "window.open asked for $newWindows")
+                    noWindowOpened("window.open") { blankLink() }
+                }, 500)
+            }
+        }
+    }
+
+    /** A target=_blank link clicked by script: the same, and hitTestResult knows nothing of it. */
+    private fun blankLink() {
+        newWindows.clear()
+        val script = "var a = document.createElement('a'); a.href = 'https://example.test/x'; " +
+            "a.target = '_blank'; a.textContent = 'x'; document.body.appendChild(a); a.click(); 0"
+        eval(script) {
+            waitFor("the new window from a target=_blank link", seconds = 10.0, done = { newWindows.isNotEmpty() }) {
+                main.postDelayed({
+                    check(newWindows == listOf("https://example.test/x"), "the target=_blank link asked for $newWindows")
+                    noWindowOpened("the target=_blank link") { destroy() }
+                }, 500)
+            }
+        }
+    }
+
+    /** The page is still the one it was, and the frame holds only the probe's WebView. */
+    private fun noWindowOpened(what: String, next: () -> Unit) {
+        check(frame.childCount == 1, "$what left ${frame.childCount} views in the frame")
+        eval("location.host + location.pathname") { at ->
+            check(at.getOrNull() == "\"other.app.localhost/\"", "after $what the page is at $at")
+            next()
         }
     }
 

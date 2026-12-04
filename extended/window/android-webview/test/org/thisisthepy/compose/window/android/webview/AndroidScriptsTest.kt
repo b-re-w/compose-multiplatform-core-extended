@@ -59,3 +59,20 @@ class SchemeHostsTest {
         assertNull(hosts.schemeOf("https://example.com/"))
     }
 }
+
+/**
+ * A new window's URL is the first one its throwaway WebView is asked to load (window.open and a
+ * script's target=_blank leave hitTestResult empty). The WebView itself runs in the probe app.
+ */
+class PopupUrlTest {
+    @Test
+    fun the_first_real_url_is_taken_once() {
+        val first = PopupUrl()
+        assertNull(first.take(null))
+        assertNull(first.take(""))
+        assertNull(first.take("about:blank"), "the blank page a popup starts on is not its URL")
+        assertEquals("https://example.test/x", first.take("https://example.test/x"))
+        assertNull(first.take("https://example.test/x"), "onPageStarted after shouldOverrideUrlLoading")
+        assertNull(first.take("https://example.test/y"))
+    }
+}
