@@ -92,6 +92,19 @@ jobs:
       - name: The window code calls no private AppKit API
         run: ./scripts/check-no-private-api.sh
 
+      - name: The webview's Objective-C defines every function of the contract, which the native image links
+        run: |
+          set -euo pipefail
+          mkdir -p build/native
+          clang -c -O1 -fobjc-arc -Iapple-webview/cinterop/include -o build/native/apple_webview.o \
+            apple-webview/cinterop/include/apple_webview.m
+          # nm read once: grep -q stops at the first match, and nm writing into the closed pipe dies
+          # of SIGPIPE, which pipefail turned into a missing symbol (fork-train-24, macosArm64).
+          symbols="$(nm build/native/apple_webview.o)"
+          for name in $(grep -hoE 'dxc_webview_[a-z_]+\(' apple-webview/cinterop/include/dxc_webview.h | tr -d '(' | sort -u); do
+            grep -q " T _$name\$" <<< "$symbols" || { echo "apple_webview.m defines no $name" >&2; exit 1; }
+          done
+
       - name: Build
         run: |
           ./kotlin build -p macosArm64 -m scene

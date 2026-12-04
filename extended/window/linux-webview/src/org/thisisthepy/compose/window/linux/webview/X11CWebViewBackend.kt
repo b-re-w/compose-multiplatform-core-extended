@@ -74,6 +74,8 @@ internal object X11CWebViewBackend : NativeWebViewBackend {
             }
             val callbacks = alloc<dxc_webview_callbacks>().apply {
                 user = ref.asCPointer()
+                // The sink is `user`; the tag is for a caller with one `user` for every view.
+                tag = 0
                 event = staticCFunction(::onEvent)
                 navigation_starting = staticCFunction(::onNavigation)
             }
@@ -144,7 +146,7 @@ private fun onEvent(user: COpaquePointer?, event: CPointer<dxc_webview_event>?) 
     )
 }
 
-private fun onNavigation(user: COpaquePointer?, url: CPointer<ByteVar>?, mainFrame: Int, userInitiated: Int): Int {
+private fun onNavigation(user: COpaquePointer?, tag: Long, url: CPointer<ByteVar>?, mainFrame: Int, userInitiated: Int): Int {
     val sink = user?.asStableRef<NativeWebViewSink>()?.get() ?: return 1
     return if (sink.navigationStarting(url?.toKString() ?: "", mainFrame != 0, userInitiated != 0)) 1 else 0
 }

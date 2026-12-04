@@ -81,12 +81,12 @@ interface NativeWebViewBackend {
 }
 
 /**
- * A [WebViewHost] over the C contract every desktop backend speaks (`dxc_webview_*`:
- * windows-webview's `win32_webview.h`, linux-webview's `x11_webview.h`): the events it
- * reports become [WebViewListener] calls, and the bridge script, the origins and the
- * custom-scheme requests are kept here, once for every system. Each system's module gives it
- * the [backend] over its C and [post], the function its bridge script hands a string to the
- * host with.
+ * A [WebViewHost] over the C contract every backend speaks (`dxc_webview.h`: WebView2,
+ * WKWebView and WebKitGTK): the events it reports become [WebViewListener] calls, and the
+ * bridge script, the origins and the custom-scheme requests are kept here, once for every
+ * system. Each system's module gives it the [backend] over its C (through cinterop on
+ * Kotlin/Native, through graalvm-webview's calls in the native image) and [post], the function
+ * its bridge script hands a string to the host with.
  */
 open class NativeWebViewHost(
     private val parentHandle: Long,
@@ -252,13 +252,17 @@ class NativeWebView internal constructor(
     }
 
     override fun focus(direction: WebFocusDirection) {
-        native?.takeIf { ready }?.focus(
+        val view = native?.takeIf { ready } ?: return
+        view.focus(
             when (direction) {
                 WebFocusDirection.Programmatic -> 0
                 WebFocusDirection.Next -> 1
                 WebFocusDirection.Previous -> 2
             },
         )
+        // The system gives the view the keyboard; the bridge script puts it on the page's first
+        // or last element, the same way on every system.
+        WebViewBridge.focusScript(direction)?.let { view.evaluate(it, 0) }
     }
 
     override fun destroy() {

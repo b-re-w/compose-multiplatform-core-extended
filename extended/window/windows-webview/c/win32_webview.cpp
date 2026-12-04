@@ -1,5 +1,5 @@
 // The OS webview host on Windows: WebView2 in a child window of its own
-// (extended/window/docs/webview-host.md §6.2). The surface is cinterop/include/win32_webview.h.
+// (extended/window/docs/webview-host.md §6.2). The surface is cinterop/include/dxc_webview.h.
 //
 // Compiled by MSVC as C++17 without exceptions or RTTI (`cl /c /std:c++17 /GR- /EHs-c-`), like
 // windows-shared's win32_dcomp.cpp, against the WebView2 SDK's headers, and linked with its
@@ -29,7 +29,7 @@
 #include "WebView2.h"
 #include "WebView2EnvironmentOptions.h"
 
-#include "../cinterop/include/win32_webview.h"
+#include "../cinterop/include/dxc_webview.h"
 
 using Microsoft::WRL::ComPtr;
 
@@ -212,6 +212,7 @@ void release(dxc_webview *view) {
 
 void emit(dxc_webview *view, dxc_webview_event &event) {
     if (view->dead || !view->callbacks.event) return;
+    event.tag = view->callbacks.tag;
     view->callbacks.event(view->callbacks.user, &event);
 }
 
@@ -424,7 +425,7 @@ void listen(dxc_webview *view) {
                 args->get_IsUserInitiated(&user);
                 Utf8 url(uri.value);
                 int32_t allow = view->callbacks.navigation_starting
-                    ? view->callbacks.navigation_starting(view->callbacks.user, url.get(), 1, user ? 1 : 0)
+                    ? view->callbacks.navigation_starting(view->callbacks.user, view->callbacks.tag, url.get(), 1, user ? 1 : 0)
                     : 1;
                 if (!allow) {
                     args->put_Cancel(TRUE);
@@ -445,7 +446,7 @@ void listen(dxc_webview *view) {
                 args->get_IsUserInitiated(&user);
                 Utf8 url(uri.value);
                 if (view->callbacks.navigation_starting &&
-                    !view->callbacks.navigation_starting(view->callbacks.user, url.get(), 0, user ? 1 : 0)) {
+                    !view->callbacks.navigation_starting(view->callbacks.user, view->callbacks.tag, url.get(), 0, user ? 1 : 0)) {
                     args->put_Cancel(TRUE);
                 }
                 return S_OK;
@@ -953,6 +954,16 @@ void dxc_webview_fail(dxc_webview *view, int64_t id) {
     a->id = id;
     a->failed = 1;
     post_answer(view, a);
+}
+
+// The window's message loop runs WebView2: nothing of its own to pump or wait on.
+void dxc_webview_pump(void) {}
+
+int32_t dxc_webview_poll_fds(int32_t *fds, int32_t capacity, int32_t *timeout) {
+    (void)fds;
+    (void)capacity;
+    if (timeout) *timeout = -1;
+    return 0;
 }
 
 void dxc_webview_destroy(dxc_webview *view) {

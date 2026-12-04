@@ -219,7 +219,14 @@ class NativeWebViewHostTest {
         view.focus(WebFocusDirection.Previous)
         view.focus()
         view.setZoom(1.25)
-        assertEquals(listOf("focus 1", "focus 2", "focus 0", "zoom 1.25"), backend.native.calls)
+        assertEquals(
+            listOf(
+                "focus 1", "evaluate 0 ${WebViewBridge.focusScript(WebFocusDirection.Next)}",
+                "focus 2", "evaluate 0 ${WebViewBridge.focusScript(WebFocusDirection.Previous)}",
+                "focus 0", "zoom 1.25",
+            ),
+            backend.native.calls,
+        )
     }
 
     @Test
