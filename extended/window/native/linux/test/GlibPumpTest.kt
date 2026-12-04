@@ -110,8 +110,10 @@ class GlibPumpTest {
                         write(fd, byte.ptr, 1u.convert())
                     }
                 }
+                // A pump also ends early for an X event or a window wake that comes before the
+                // byte, so it is turned until the source has run; the time is what it took.
                 val started = monotonicMillis()
-                window.pump(500)
+                while (dxc_glib_test_count() == 0 && monotonicMillis() - started < 500) window.pump(500)
                 val took = monotonicMillis() - started
                 written.result
                 worker.requestTermination().result
