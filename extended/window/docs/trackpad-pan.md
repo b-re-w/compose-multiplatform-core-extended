@@ -569,7 +569,9 @@ Take **A**, for trackpad only. It makes trackpad pans behave like touch drags: t
 nested scroll and then overscroll. That is what native macOS and iOS do (rubber-band at the edge),
 and it changes no public API. The wheel keeps the upstream filter, because a wheel has no overscroll
 gesture. After A, the "Edge, pinned as the base behaves" test above flips. A `PAN_MOVE` (0, −40) at 0
-gives `onPostScroll(available = (0, −40))`.
+gives `onPostScroll(available = (0, 40))`: the scroll delta is the negated pan offset
+(`TrackpadScrollingLogic.kt:137,151`), and nested scroll sees it before a vertical scrollable
+reverses it, as it sees a touch drag.
 
 ### Tests that would prove it
 
