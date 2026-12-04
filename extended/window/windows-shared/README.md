@@ -72,6 +72,21 @@ step's frame and size together, and on Windows 11 with the window's rectangle as
 GDI as a silent fallback would have hidden a broken machine behind that fault rate, so there is
 none, and the `DXC_DCOMP` switch is gone with it.
 
+**Known limit before Windows 11.** On Windows 10 and Server 2022 (below build 22000) every
+commit is plain: the window's rectangle (USER32) and the commit of its frame are two changes to
+DWM, which usually land in the same composition and now and then do not. On a step that moves
+the window's origin (a drag of the left or top edge) such a split shows the picture slid by the
+step for one composition. Measured at 1 split in 79 origin-moving steps (run 44985517612,
+windows-2025's compositor before the synchronized commit existed, which is the commit Windows 10
+gets). It cannot be fixed on those versions: the only way to bind the rectangle to the commit
+is the synchronized commit (`SynchronizedCommit` with the window's resize token,
+`dxc_comp_sync_start`), and Windows offers it from build 22000 only. The probe gates the limit
+at 2 % of origin-moving steps (`c/test/split-gate.sh`, self-tested by `split-gate-test.sh`):
+the measured 1.3 % passes, a doubled rate does not. The border judges that see a split need
+build 22000, so windows-2022 cannot measure it; the gate runs on windows-2025 with
+`DXC_DCOMP_SYNC=0`. With the synchronized commit (Windows 11, Server 2025) the judged drags'
+strict gate applies.
+
 **When it cannot be had.** Where the composition device or its surface and visual cannot be set
 up (no `dcomp.dll`, no Direct3D 11 device, a session without DWM), `dxc_native_window_open`
 fails with 13 (`DXC_OPEN_COMP_FAILED`), leaves no window, and says why on standard error

@@ -624,6 +624,53 @@ jobs:
           done
           exit $status
 
+      # The known limit before Windows 11 (README, "DirectComposition is the only route"): with
+      # plain commits the rectangle (USER32) and the commit are two changes to DWM, and a step
+      # that moves the window's origin can split across two compositions, the picture sliding by
+      # the step. Measured at 1 split in 79 origin-moving steps (run 44985517612, windows-2025
+      # before the synchronized commit). Gated at 2 % (split_gate, c/test/split-gate.sh): the
+      # measured 1.3 % passes, and twice that rate, or one split in every 50 steps, does not.
+      #
+      # The splits are counted by the border judges, which need DWMWA_BORDER_COLOR (build 22000).
+      # windows-2022 (Server 2022, build 20348) has no border colour, so a split cannot be seen
+      # there; this step says so and checks that the judges really report "not available". The
+      # plain commits are measured where they can be: windows-2025 with DXC_DCOMP_SYNC=0, which
+      # is the commit Windows 10 and Server 2022 get. With the synchronized commit (the default on
+      # windows-2025) the strict gate of the judged drags above applies.
+      - name: Resize probe, plain-commit splits of origin-moving drag steps (the limit before Windows 11)
+        if: always() && steps.build_probe.outcome == 'success'
+        shell: bash
+        run: |
+          set -uo pipefail
+          . c/test/split-gate.sh
+          modes="drag-left drag-top drag-topleft"
+          for mode in $modes; do
+            for run in 1 2 3; do
+              DXC_DCOMP_SYNC=0 DXC_REPORT_LATENCY=1 ./out/win32_resize_probe.exe $mode > out/split-plain-$mode-$run.log 2>&1 || true
+            done
+          done
+          status=0
+          for log in out/split-plain-*.log; do
+            grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; status=1; }
+          done
+          grep -h 'compose-rust: dcomp: synchronized commit' out/split-plain-drag-left-1.log | head -1 || true
+          if grep -q 'probe: anchor .* not available' out/split-plain-*.log; then
+            if [ "${{ matrix.os }}" = windows-2025 ]; then
+              echo "the border judges are not available on windows-2025, where DWMWA_BORDER_COLOR exists" >&2
+              exit 1
+            fi
+            echo "plain-commit splits on ${{ matrix.os }}: not measurable (no DWMWA_BORDER_COLOR before build 22000); the limit is gated on windows-2025 with DXC_DCOMP_SYNC=0"
+            exit $status
+          fi
+          # Origin-moving steps: the window's own step lines for the left, top and top-left edges.
+          steps=$(cat out/split-plain-*.log | grep -cE 'resize-mode: drag step .* edge=(left|top|top-left),' || true)
+          # Splits: the frames the anchor judge found shifted.
+          splits=$(grep -h 'probe: anchor .* judged' out/split-plain-*.log |
+            sed -nE 's/.* judged [0-9]+ faulty ([0-9]+) .*/\1/p' | awk '{s += $1} END {print s + 0}')
+          split_gate "$splits" "$steps" 20 || status=1
+          grep -h 'probe: anchor .* judged' out/split-plain-*.log | sed 's/^/  /' || true
+          exit $status
+
       # Idle memory of the window, from the probe's rest point before any resize,
       # over every probe log of this job.
       - name: Window memory at rest
