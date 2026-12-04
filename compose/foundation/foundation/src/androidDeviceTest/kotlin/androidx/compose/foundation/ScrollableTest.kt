@@ -502,6 +502,133 @@ class ScrollableTest {
         rule.runOnIdle { assertThat(total).isLessThan(0.01f) }
     }
 
+    // extended: a trackpad pan at the scrollable's edge goes through nested scroll and overscroll,
+    // as a touch drag does (thisisthepy/compose-multiplatform-core-extended#372).
+    @Test
+    fun scrollable_trackpad_edgePull_dispatchesPostScroll() {
+        var postScrollAvailable = Offset.Zero
+        val postScrollSources = mutableListOf<NestedScrollSource>()
+        val connection =
+            object : NestedScrollConnection {
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    postScrollAvailable += available
+                    postScrollSources += source
+                    return Offset.Zero
+                }
+            }
+        setScrollableContent {
+            Modifier.nestedScroll(connection)
+                .scrollable(state = edgeScrollableState(), orientation = Orientation.Vertical)
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            moveTo(center)
+            pan(Offset(0f, 40f))
+        }
+
+        rule.runOnIdle {
+            // The whole pan is left over. The scroll delta is the negated pan offset.
+            assertThat(postScrollAvailable.x).isEqualTo(0f)
+            assertThat(postScrollAvailable.y).isWithin(0.01f).of(-40f)
+            assertThat(postScrollSources).isNotEmpty()
+            assertThat(postScrollSources.distinct()).containsExactly(NestedScrollSource.UserInput)
+        }
+    }
+
+    // extended: see scrollable_trackpad_edgePull_dispatchesPostScroll.
+    @Test
+    fun scrollable_trackpad_edgePull_reachesOverscrollEffect() {
+        var overscrollDelta = Offset.Zero
+        val overscroll =
+            object : OverscrollEffect {
+                override fun applyToScroll(
+                    delta: Offset,
+                    source: NestedScrollSource,
+                    performScroll: (Offset) -> Offset,
+                ): Offset {
+                    overscrollDelta += delta
+                    return performScroll(delta)
+                }
+
+                override suspend fun applyToFling(
+                    velocity: Velocity,
+                    performFling: suspend (Velocity) -> Velocity,
+                ) {
+                    performFling(velocity)
+                }
+
+                override val isInProgress
+                    get() = false
+            }
+        setScrollableContent {
+            Modifier.scrollable(
+                state = edgeScrollableState(),
+                orientation = Orientation.Vertical,
+                overscrollEffect = overscroll,
+            )
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            moveTo(center)
+            pan(Offset(0f, 40f))
+        }
+
+        rule.runOnIdle {
+            assertThat(overscrollDelta.x).isEqualTo(0f)
+            assertThat(overscrollDelta.y).isWithin(0.01f).of(-40f)
+        }
+    }
+
+    // extended: an outer scrollable still scrolls when the inner one is at its edge. After the
+    // edge-pull change the outer one gets the pan through nested scroll, not the raw pointer event.
+    @Test
+    fun scrollable_trackpad_innerAtEdge_outerStillScrolls() {
+        var outerTotal = 0f
+        val outerState =
+            ScrollableState(
+                consumeScrollDelta = {
+                    outerTotal += it
+                    it
+                }
+            )
+        setScrollableContent {
+            Modifier.scrollable(state = outerState, orientation = Orientation.Vertical)
+                .scrollable(state = edgeScrollableState(), orientation = Orientation.Vertical)
+        }
+
+        rule.onNodeWithTag(scrollableBoxTag).performTrackpadInput {
+            moveTo(center)
+            pan(Offset(0f, 40f))
+        }
+
+        rule.runOnIdle { assertThat(outerTotal).isWithin(0.01f).of(40f) }
+    }
+
+    /** A [ScrollableState] at its edge both ways: it can neither scroll nor consume. */
+    private fun edgeScrollableState() =
+        object : ScrollableState {
+            override fun dispatchRawDelta(delta: Float) = 0f
+
+            override val isScrollInProgress = false
+            override val canScrollForward = false
+            override val canScrollBackward = false
+
+            override suspend fun scroll(
+                scrollPriority: MutatePriority,
+                block: suspend ScrollScope.() -> Unit,
+            ) {
+                block(
+                    object : ScrollScope {
+                        override fun scrollBy(pixels: Float) = 0f
+                    }
+                )
+            }
+        }
+
     /*
      * Note: For keyboard scrolling to work (that is, scrolling based on the page up/down keys),
      * at least one child within the scrollable must be focusable. (This matches the behavior in

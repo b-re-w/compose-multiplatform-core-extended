@@ -272,6 +272,31 @@ class LinuxNativeViewSlotTest {
     }
 
     @Test
+    fun holes_covering_the_whole_slot_leave_the_container_empty_for_drawing_and_for_the_pointer() = withWindow { f ->
+        val child = f.child()
+        try {
+            assertTrue(f.views.attach(1, child.toLong()))
+            f.views.setFrameAndVisibleRegion(1, 10, 20, 200, 120, null, listOf(PixelRoundRect(50, 40, 40, 30)))
+            f.views.setVisible(1, true)
+            val container = f.parentOf(child)
+            fun bounding() = covered(f.shape(container, ShapeBounding), 200, 120)
+            fun input() = covered(f.shape(container, ShapeInput), 200, 120)
+            // A first, partial shape, so the empty one below is a change the server must see.
+            pumpUntil(f.window) { bounding().isNotEmpty() && bounding().size < 200 * 120 }
+
+            // A hole over the whole slot: the shape is empty, not cleared, so nothing shows.
+            f.views.setVisibleRegion(1, null, listOf(PixelRoundRect(0, 0, 220, 160)))
+            pumpUntil(f.window) { bounding().isEmpty() && input().isEmpty() }
+            assertEquals(emptyList(), f.shape(container, ShapeBounding), "nothing drawn")
+            assertEquals(emptyList(), f.shape(container, ShapeInput), "no pointer taken")
+            f.views.detach(1)
+        } finally {
+            XDestroyWindow(f.display, child)
+            XFlush(f.display)
+        }
+    }
+
+    @Test
     fun a_place_asked_for_during_a_frame_waits_for_its_present() = withWindow { f ->
         val child = f.child()
         try {
