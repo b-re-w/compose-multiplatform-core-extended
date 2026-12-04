@@ -197,7 +197,8 @@ or the window reads a variable that is not one of the instruments below.
 Deleted: `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`, `DXC_DCOMP_SURFACES`,
 `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`,
 `DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`, `DXC_RESIZE_PREDRAW` and
-`DXC_RESIZE_PRIORITY`, and before them `DXC_DCOMP`, `DXC_DCOMP_GROW`, `DXC_DCOMP_TRANSITIONS`,
+`DXC_RESIZE_PRIORITY`, and `DXC_D3D12_WARP` (the window takes a hardware adapter where one
+makes a device and WARP otherwise, and logs `compose-rust: d3d12: adapter: ...`), and before them `DXC_DCOMP`, `DXC_DCOMP_GROW`, `DXC_DCOMP_TRANSITIONS`,
 `DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`.
 
 Instruments that remain. They log, measure or drive the probe, and do not change how a frame
@@ -208,7 +209,6 @@ reaches the screen, except the one marked test-only:
 | `DXC_REPORT_LATENCY` | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) and whether the step's frame was `committed first` (before the rectangle) or `committed in WM_SIZE`. |
 | `DXC_RESIZE_TRACE`, `DXC_METRICS`, `DXC_FILE_DIALOG_TRACE` | Trace and memory lines. |
 | `DXC_REAL_DRAG`, `DXC_CAPTURE_CHECK`, `DXC_CAPTURE_PACE` | Read only by `dxc_native_debug_resize`, the probe's drag driver. |
-| `DXC_D3D12_WARP` | Lets a machine with no graphics card (a CI runner) open the window on the software adapter; never fallen back to unasked. |
 | `DXC_TEST_ONLY_PLAIN_COMMIT` | Test only: `1` makes every commit plain where the synchronized commit exists, for the Windows 10 split gate. No product sets it. |
 
 ### Measured

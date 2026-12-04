@@ -67,6 +67,7 @@
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
+#include "win32_adapter.h"
 #include "win32_wheel.h"
 #include "win32_keys.h"
 #include "win32_ime_text.h"
@@ -6461,11 +6462,11 @@ static int32_t dxc_open_window(
 
     dxc_memory_point("before the Direct3D device", NULL);
 
-    // The first adapter that is a real one and can make a device. A software adapter is
-    // skipped rather than taken: it would draw, slowly, and hide the fact that the
-    // machine has nothing to draw with.
+    // The first hardware adapter that can make a device; WARP where none can (a virtual
+    // machine or a CI runner with no GPU). Chosen without being asked (dxc_adapter_choice).
     IDXGIAdapter1 *adapter = NULL;
     ID3D12Device *device = NULL;
+    char adapter_name[128] = "";
     for (UINT index = 0;
          IDXGIFactory4_EnumAdapters1(factory, index, &adapter) != DXGI_ERROR_NOT_FOUND;
          index++) {
@@ -6475,20 +6476,17 @@ static int32_t dxc_open_window(
             SUCCEEDED(D3D12CreateDevice((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0,
                                         &IID_ID3D12Device, (void **)&device))) {
             dxc_device_luid = description.AdapterLuid;
+            WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, adapter_name, (int)sizeof adapter_name,
+                                NULL, NULL);
             break;
         }
         IDXGIAdapter1_Release(adapter);
         adapter = NULL;
     }
-    // Unless whoever started this asked for the software one by name. A machine with no
-    // graphics card at all, a virtual machine or a CI runner, has nothing else, and there
-    // drawing slowly is the point: it is how a window that draws is told from one that does
-    // not where nobody is watching. Asked for, never fallen back to, for the reason above.
-    if (device == NULL) {
-        const char *warp = getenv("DXC_D3D12_WARP");
+    int hardware_devices = device != NULL ? 1 : 0;
+    if (dxc_adapter_choice(hardware_devices) == DXC_ADAPTER_WARP) {
         IDXGIAdapter *software = NULL;
-        if (warp != NULL && warp[0] != '\0' &&
-            SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory, &IID_IDXGIAdapter1, (void **)&software))) {
+        if (SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory, &IID_IDXGIAdapter1, (void **)&software))) {
             adapter = (IDXGIAdapter1 *)software;
             DXGI_ADAPTER_DESC1 warp_description;
             if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &warp_description))) {
@@ -6499,7 +6497,13 @@ static int32_t dxc_open_window(
                 device = NULL;
             }
         }
+        fprintf(stderr, "compose-rust: d3d12: adapter: warp (%s)%s\n", dxc_adapter_choice_reason(hardware_devices),
+                device == NULL ? ", and WARP made no device" : "");
+    } else {
+        fprintf(stderr, "compose-rust: d3d12: adapter: hardware %s (%s)\n", adapter_name,
+                dxc_adapter_choice_reason(hardware_devices));
     }
+    fflush(stderr);
     if (device == NULL) {
         if (adapter != NULL) IDXGIAdapter1_Release(adapter);
         IDXGIFactory4_Release(factory);

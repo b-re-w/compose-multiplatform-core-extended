@@ -36,12 +36,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   draws, commits or waits. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`,
   `DXC_DCOMP_SURFACES`, `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`,
   `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`, `DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`,
-  `DXC_RESIZE_PREDRAW` and `DXC_RESIZE_PRIORITY` are no longer read, and their non-default ways
+  `DXC_RESIZE_PREDRAW`, `DXC_RESIZE_PRIORITY` and `DXC_D3D12_WARP` are no longer read, and their non-default ways
   (the hold of a shrinking drag step among them) are deleted; each default is the path, so a
   window that set none of them draws as before. The window logs the path once it opens
   (`compose-rust: dcomp: one path:`). The plain commit the Windows 10 split gate measures on
   Windows 11 is reached only through the test-only `DXC_TEST_ONLY_PLAIN_COMMIT=1`. The remaining
   variables only log, measure or drive the probe (README, "One path, no switches").
+  The Direct3D 12 adapter is chosen on its own: a hardware one where any makes a device, WARP
+  otherwise (a VM or a machine with no GPU, which before needed `DXC_D3D12_WARP=1` and
+  otherwise failed to open), logged as `compose-rust: d3d12: adapter: ...`.
 
 ### Base and coordinates
 
