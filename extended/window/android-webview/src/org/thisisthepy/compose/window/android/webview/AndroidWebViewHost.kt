@@ -176,6 +176,8 @@ private class AndroidView(
         webView.settings.javaScriptEnabled = true
         webView.settings.domStorageEnabled = true
         webView.settings.setSupportMultipleWindows(true)
+        // Without it a script's window.open() with no gesture never reaches onCreateWindow.
+        webView.settings.javaScriptCanOpenWindowsAutomatically = true
         webView.settings.allowFileAccess = false
         settings.userAgentSuffix?.let { webView.settings.userAgentString = "${webView.settings.userAgentString} $it" }
         WebView.setWebContentsDebuggingEnabled(settings.devTools)
@@ -284,11 +286,36 @@ private class AndroidView(
             emit(NativeWebViewEvent.TITLE_CHANGED, text = title ?: "")
         }
 
+        // No window opens. hitTestResult is empty for window.open() and a script's target=_blank,
+        // so the page's new window is a throwaway WebView whose first load names the URL; it is
+        // reported once, and the WebView stopped and destroyed, never shown.
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
-            // No window opens; the link it was for is what the page asked for.
-            val target = view.hitTestResult.extra ?: ""
-            emit(NativeWebViewEvent.NEW_WINDOW, url = hosts.fromWebView(target))
-            return false
+            if (dead) return false
+            val popup = WebView(view.context)
+            val first = PopupUrl()
+            var gone = false
+            fun caught(url: String?): Boolean {
+                val target = first.take(url) ?: return false
+                emit(NativeWebViewEvent.NEW_WINDOW, url = hosts.fromWebView(target))
+                main.post {
+                    if (gone) return@post
+                    gone = true
+                    popup.stopLoading()
+                    popup.destroy()
+                }
+                return true
+            }
+            popup.webViewClient = object : WebViewClient() {
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+                    caught(request.url.toString()) || gone
+
+                override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                    caught(url)
+                }
+            }
+            (resultMsg.obj as WebView.WebViewTransport).webView = popup
+            resultMsg.sendToTarget()
+            return true
         }
     }
 
@@ -389,6 +416,17 @@ private class AndroidView(
 
     private companion object {
         val NEXT_REQUEST = AtomicLong(0)
+    }
+}
+
+/** A new window's URL: the first real one its throwaway WebView loads, taken once. */
+internal class PopupUrl {
+    private var taken = false
+
+    fun take(url: String?): String? {
+        if (taken || url.isNullOrEmpty() || url == "about:blank") return null
+        taken = true
+        return url
     }
 }
 

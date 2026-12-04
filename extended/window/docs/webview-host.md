@@ -375,6 +375,11 @@ The module `android-webview` (`org.thisisthepy.compose.window:android-webview`,
 - **Profile:** a named profile where the WebView has `MULTI_PROFILE`; otherwise, and with no
   name, the application's one store (Android keeps no per-view store).
 - **Focus and IME:** Android's own: the WebView is an ordinary focusable view.
+- **New windows:** `setSupportMultipleWindows` and `javaScriptCanOpenWindowsAutomatically`, so
+  `window.open()` and `target=_blank` reach `onCreateWindow` with or without a gesture. There
+  `hitTestResult` is empty for a script's window, so the host hands the page a throwaway
+  `WebView` whose first URL (`shouldOverrideUrlLoading`, else `onPageStarted`) is reported once
+  as `onNewWindowRequested`; the throwaway is then stopped and destroyed, and no window shows.
 
 ### 6.5 iOS: WKWebView
 
