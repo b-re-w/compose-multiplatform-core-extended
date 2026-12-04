@@ -342,17 +342,13 @@ internal class MacosWebView(
             val message = didReceiveScriptMessage
             val frame = message.frameInfo
             if (!frame.mainFrame) return
-            val parsed = BridgeMessage.parse(message.body as? String ?: return) ?: return
-            // Any page has a title; only a page that is the application's own talks to it.
-            if (parsed is BridgeMessage.Title) {
-                listener.onTitleChanged(parsed.title)
-                return
-            }
-            if (!origins.isOwn(frame.securityOrigin.asUrl())) return
-            when (parsed) {
-                is BridgeMessage.Message -> listener.onMessage(parsed.json)
+            // Title and focus are any page's, so Tab leaves a foreign page too; a message is
+            // taken only from a page that is the application's own.
+            when (val parsed = BridgeMessage.parse(message.body as? String ?: return)) {
+                is BridgeMessage.Title -> listener.onTitleChanged(parsed.title)
                 is BridgeMessage.FocusLeaving -> listener.onFocusLeaving(parsed.direction)
-                is BridgeMessage.Title -> Unit
+                is BridgeMessage.Message -> if (origins.isOwn(frame.securityOrigin.asUrl())) listener.onMessage(parsed.json)
+                null -> Unit
             }
         }
     }

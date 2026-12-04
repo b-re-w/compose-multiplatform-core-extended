@@ -118,6 +118,7 @@ Windows 에서 Skia 는 실행 파일 옆의 `icudtl.dat` 를 찾고, 없으면 
 | `native/linux-scene` | `org.thisisthepy.compose.window:native-linux-scene` | `linuxX64`, `linuxArm64` | Kotlin/Native X11 창에서 `scene`이 그리는 GL 표면 `x11WindowSurface`. 창이 장면을 링크하지 않도록 `native/linux` 와 따로 둡니다 |
 | `graalvm/graalvm-macos` | `org.thisisthepy.compose.window:graalvm-macos` | JVM (native image) | native image 용 AppKit 창: `appkit_window.m` 과 그 Kotlin 쪽, 그리고 `scene`이 그리는 Metal 표면 `appKitWindowSurface` |
 | `graalvm/graalvm-linux` | `org.thisisthepy.compose.window:graalvm-linux` | JVM (native image) | native image 용 X11 창: `x11_window.c` 와 그 Kotlin 쪽, 그리고 `scene`이 그리는 GL 표면 `x11WindowSurface` |
+| `windows-webview` | `org.thisisthepy.compose.window:windows-webview` | `mingwX64` | `WindowsWebViewHost`: `common` 의 `WebViewHost` 뒤의 WebView2. 네이티브 뷰 슬롯에 놓이는 자식 창 안에 있습니다(docs/webview-host.md). C++ (`c/win32_webview.cpp`) 는 애플리케이션의 MSVC 링크가 `WebView2LoaderStatic.lib` 와 함께 링크하며, 그 라이브러리는 `fetch-webview2-sdk.sh` 가 받아 옵니다 |
 
 버전은 모두 포크의 한 버전 `1.13.0-rc01-ext.1` 입니다. "Extended window publish" 워크플로가 compose-rust 가 쓰는 방식대로 이를
 로컬 Maven 저장소에 배포합니다. `native/linux` 는 [#111](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/111) 에서 여기에 더해집니다.
