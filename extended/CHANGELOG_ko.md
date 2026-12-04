@@ -5,6 +5,20 @@
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
+### Compose 모듈 (`org.thisisthepy.compose`)
+
+- **수정.** 툴킷이 꺼져 있으면 데스크톱에서 링크를 열 때 `java.awt.Desktop` 에 닿지 않습니다.
+  `createPlatformUriHandler()` 는 `ExtendedAwt.available` 일 때만 `DesktopUriHandler` 를, 아니면
+  `xdg-open`, `open`, `rundll32 url.dll,FileProtocolHandler` 를 실행하는 `CommandUriHandler` 를
+  돌려줍니다. `-Dcompose.awt=false` 로 만든 GraalVM native image 가 텍스트 링크를 누를 때 Linux
+  (`Desktop.isDesktopSupported` 의 `ParsingError`)나 macOS(금지된 `java.awt.Component`)에서 더 이상
+  실패하지 않습니다. (#403, DarkPyonix/compose-rust#1176)
+- **기능.** 임베더가 스크롤 가능 요소처럼 마우스 휠로 스크롤할 수 있습니다.
+  `mouseWheelScrollDelta(event, bounds)` 가 델타를, `MouseWheelScrollRun(node, dispatch)` 가 휠
+  한 번의 흐름을 끝까지 돌립니다. 둘 다 `@InternalFoundationApi` 입니다 (#371, #377).
+- **수정.** 스크롤 가능 요소의 끝에서 트랙패드로 당기면 터치 드래그처럼 중첩 스크롤(`onPostScroll`)과
+  `OverscrollEffect` 에 닿습니다. 휠은 그대로입니다 (#372, #378, DarkPyonix/compose-rust#1116).
+
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
 - **기능.** Windows 창이 보이지 않게 된 때를 알립니다. 최소화되거나 세션이 잠기면
@@ -42,6 +56,26 @@
 - **수정.** 구멍이 전부를 덮는 Kotlin/Native X11 네이티브 뷰가 더 이상 통째로 보이지 않습니다.
   GraalVM 창처럼 컨테이너의 그리기·입력 셰이프가 비어 있습니다(#379). 빈 셰이프는 이제 개수 0의
   NULL이 아닌 버퍼로 `dxc_native_view_place`에 전달되며, 헤더는 이를 셰이프를 지우는 NULL과 구분해 적습니다.
+- **기능.** GraalVM macOS 창이 Kotlin/Native 창처럼 네이티브 뷰를 놓습니다. `nativeViews` 슬롯은
+  장면 위에 있고, Metal 뷰를 담는 평범한 루트 뷰 위에 놓입니다 (#364, #380).
+- **성능.** 스크린 리더가 듣는 동안 장면은 바뀐 것만 알립니다. 시맨틱스가 바뀌면 그 소유자의 트리를,
+  레이아웃이 바뀌면 그 아래 노드만 다시 설명하고, 둘 다 없는 프레임은 아무것도 설명하지 않습니다
+  (`WindowPlatform.updateAccessibility`). `AccessibilityCache` 는 없어지고 `describeForReaders()` 는
+  쓰이지 않던 `drew` 인자를 잃습니다 (#367, #370, DarkPyonix/compose-rust#1148).
+- **수정.** macOS Kotlin/Native 창은 창마다 하나의 시계, 디스플레이의 시계로 그립니다
+  (`WindowPlatform.drawsOnDisplayClock`). 애니메이션이 더 이상 디스플레이 주사율보다 빨리 그리지
+  않습니다 (#365, #366, DarkPyonix/compose-rust#1144).
+- **없앤 것.** 아무도 부르지 않던 macOS 창 자체의 시맨틱스 순회(`NativeSemantics` 와 그 도우미).
+  `DeclaredElementRoles` 는 남습니다 (#369).
+- **수정.** macOS 세로 크기 조절 프로브가 중간에 잡힌 얇은 조각이 아닌, 전체 높이의 표시 사각형만
+  받아들입니다 (#393, #394).
+
+### 포크 빌드
+
+- **수정.** Node 는 nodejs.org 에서, Yarn 은 GitHub 릴리스에서만 받습니다. Maven Central 의
+  `429 Too Many Requests` 로 Web 빌드가 더 이상 실패하지 않습니다 (#376, #391).
+- **수정.** `extended/skiko/build-skiko-mingw.sh` 가 `maven-mirror.init.gradle` 에서 더 이상 스택
+  넘침을 일으키지 않습니다. 다시 더한 Central 을 이름이 아닌 정체로 압니다 (#352).
 
 ## 1.13.0-rc01-ext.1 (2026-12-03)
 

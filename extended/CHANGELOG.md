@@ -5,6 +5,21 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Fix.** Opening a link on the desktop no longer reaches `java.awt.Desktop` when the toolkit is
+  off. `createPlatformUriHandler()` returns `DesktopUriHandler` only when
+  `ExtendedAwt.available`; otherwise `CommandUriHandler`, which runs `xdg-open`, `open` or
+  `rundll32 url.dll,FileProtocolHandler`. A GraalVM native image built with `-Dcompose.awt=false`
+  no longer fails on Linux (`ParsingError` in `Desktop.isDesktopSupported`) or on macOS
+  (forbidden `java.awt.Component`) when a text link is clicked. (#403, DarkPyonix/compose-rust#1176)
+- **Feature.** An embedder can scroll by the mouse wheel as a scrollable does:
+  `mouseWheelScrollDelta(event, bounds)` gives the delta and `MouseWheelScrollRun(node, dispatch)`
+  runs a wheel run to its end, both `@InternalFoundationApi` (#371, #377).
+- **Fix.** A trackpad pull at a scrollable's edge reaches nested scroll (`onPostScroll`) and the
+  `OverscrollEffect`, as a touch drag does; the wheel is unchanged (#372, #378,
+  DarkPyonix/compose-rust#1116).
+
 ### Window modules (`org.thisisthepy.compose.window`)
 
 - **Feature.** The Windows window has the system media transport controls: the media keys and
@@ -105,6 +120,27 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   with no caller outside this repository. Use the `NativeViews` interface that
   `Win32NativeWindow.nativeViews` and `Win32GraalWindow.nativeViews` return; `attached` and
   `detachAll` are the window's own business now, done on close (#363).
+- **Feature.** The GraalVM macOS window places native views, as the Kotlin/Native one does:
+  `nativeViews` slots above the scene, on a plain root view that holds the Metal view (#364, #380).
+- **Performance.** While a screen reader listens, the scene tells it only what changed: a
+  semantics change describes that owner's tree again, a layout change only the nodes under it,
+  and a frame with neither describes nothing (`WindowPlatform.updateAccessibility`).
+  `AccessibilityCache` is removed, and `describeForReaders()` loses its unused `drew` argument
+  (#367, #370, DarkPyonix/compose-rust#1148).
+- **Fix.** The macOS Kotlin/Native window draws from one clock per window, the display's
+  (`WindowPlatform.drawsOnDisplayClock`), so an animation no longer draws faster than the
+  display refreshes (#365, #366, DarkPyonix/compose-rust#1144).
+- **Removed.** The macOS window's own semantics walk (`NativeSemantics` and its helpers), which
+  nothing called. `DeclaredElementRoles` stays (#369).
+- **Fix.** The macOS vertical resize probe accepts only a full-height marker square, not a sliver
+  caught mid-step (#393, #394).
+
+### Building the fork
+
+- **Fix.** Node comes from nodejs.org and Yarn from its GitHub releases, and from nowhere else, so
+  Maven Central's `429 Too Many Requests` no longer fails the Web builds (#376, #391).
+- **Fix.** `extended/skiko/build-skiko-mingw.sh` no longer overflows the stack in
+  `maven-mirror.init.gradle`: the Centrals it adds back are known by identity, not name (#352).
 
 ## 1.13.0-rc01-ext.1 (2026-12-03)
 
