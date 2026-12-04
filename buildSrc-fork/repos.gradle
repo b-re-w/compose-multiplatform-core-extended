@@ -119,6 +119,26 @@ def addMavenRepositories(RepositoryHandler handler) {
                 includeModule("org.nodejs", "node")
             }
         }
+        // Yarn, which Kotlin's Wasm and JS tests download, from its GitHub releases and from
+        // nowhere else, for the reason Node is above (train-24 47264129484, train-25 47275079774:
+        // com.yarnpkg:yarn:1.22.22). The layout is the one Kotlin's own repository uses.
+        handler.exclusiveContent {
+            forRepository {
+                handler.ivy {
+                    name = "YarnDistributions"
+                    url = "https://github.com/yarnpkg/yarn/releases/download"
+                    patternLayout {
+                        artifact("v[revision]/[artifact](-v[revision]).[ext]")
+                    }
+                    metadataSources {
+                        artifact()
+                    }
+                }
+            }
+            filter {
+                includeModule("com.yarnpkg", "yarn")
+            }
+        }
         def mavenMirror = System.getenv("COMPOSE_MAVEN_MIRROR")
         if (mavenMirror != null) {
             for (mirrorUrl in mavenMirror.split("[\\s,]+")) {
