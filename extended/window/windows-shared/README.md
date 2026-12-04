@@ -5,7 +5,8 @@ application for Windows without a JVM.
 
 - `c/win32_window.c`: Win32, Direct3D 12 frames shown through DirectComposition, IMM32
   composition, UI Automation, the clipboard, file drops and the live resize.
-  `c/win32_dcomp.cpp` (with `c/win32_dcomp.h`) is its DirectComposition half, the one C++ file. `c/win32_file_dialog.c`: the file open and save
+  `c/win32_dcomp.cpp` (with `c/win32_dcomp.h`) is its DirectComposition half, and
+  `c/win32_direct_manipulation.cpp` (with `.h`) its DirectManipulation half, the C++ files. `c/win32_file_dialog.c`: the file open and save
   dialogs. `c/win32_notifications.c`: toasts. `c/win32_media_controls.c`: the media keys and
   the Now Playing flyout (see "Media transport controls" below), with its press queue in
   `c/win32_media_queue.h`.
@@ -33,7 +34,8 @@ application for Windows without a JVM.
 ## Linking
 
 The C is compiled with MSVC (`cl /c /std:c11`) and linked by MSVC, for both consumers.
-`c/win32_dcomp.cpp`, the window's DirectComposition calls, is the one C++ file: it is
+`c/win32_dcomp.cpp`, the window's DirectComposition calls, and `c/win32_direct_manipulation.cpp`,
+its DirectManipulation calls (a precision touchpad's pan, #401), are the C++ files: each is
 compiled with `cl /c /std:c++17 /GR- /EHs-c-` and its object goes beside the others.
 
 - GraalVM native image: the objects are passed to the image's link, and the image's Kotlin
@@ -72,6 +74,21 @@ links only `runtimeobject` and `ole32`.
 
 The GraalVM image calls them through `Win32MediaControls` in graalvm-windows; Kotlin/Native
 through this module's cinterop.
+
+## A precision touchpad (#401)
+
+A two-finger scroll on a precision touchpad is a pan with a lift: `PAN_START`, `PAN_MOVE` (this
+step in client pixels, the sign of `SCROLL`) and `PAN_END`, and the scene flings on the lift.
+`DM_POINTERHITTEST` hands a `PT_TOUCHPAD` contact to the window's DirectManipulation viewport
+(`c/win32_direct_manipulation.cpp`), which is updated once a turn while the gesture is live; what
+its status changes and content updates become is `c/win32_pan.h`, tested in
+`win32_shared_test.c`. Where DirectManipulation could not be set up the window writes
+`compose-rust: dm: off because <step> 0x<hr>` and the touchpad stays `SCROLL`, from the wheel
+messages Windows synthesizes. A mouse wheel is `SCROLL` either way.
+
+Windows cannot inject touchpad input, so this is checked by hand on a precision touchpad: the
+scroll direction follows the system setting both ways, the lift flings, and nothing scrolls a
+second time after the lift. Not yet recorded.
 
 ## How frames reach the screen
 

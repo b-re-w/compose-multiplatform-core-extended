@@ -74,7 +74,18 @@ enum {
     // An entry of the text edit menu the window put up on a right click was chosen. The
     // key_code field says which, as the id the menu was described with.
     DXC_EVENT_MENU_COMMAND = 17,
+
+    // A scrollWheel: as AppKit gave it, decided on the Kotlin side (AppKitScrollGesture), which
+    // makes it a SCROLL, a trackpad pan (PAN_START, PAN_MOVE, PAN_END) or nothing, as the
+    // Kotlin/Native window does (#401). C-only, outside the shared numbers, as X11's
+    // DXC_EVENT_TEXT_PASTE is: x and y are scrollingDeltaX and scrollingDeltaY, key_code the
+    // phase, code_point the momentum phase, and buttons carries DXC_SCROLL_PRECISE.
+    DXC_EVENT_APPKIT_SCROLL = 64,
 };
+
+// Set in a DXC_EVENT_APPKIT_SCROLL's buttons when the deltas are precise (points, not lines).
+// Above every button bit. AppKitWindow.kt's SCROLL_PRECISE is the same.
+#define DXC_SCROLL_PRECISE (1 << 24)
 
 // Set in `buttons` on a press or release of a button other than the primary. The buttons
 // held down cannot say which one was let go. The same values as WindowEvent.SECONDARY_BUTTON,
@@ -789,12 +800,14 @@ void dxc_native_set_cursor(int32_t shape) {
     }
     record.modifiers = (int32_t)event.modifierFlags;
     record.time_millis = (int64_t)(event.timestamp * 1000.0);
-    if (kind == DXC_EVENT_SCROLL) {
-        // The wheel's travel rides in the same two fields the pointer uses, because a
-        // scroll has no position of its own beyond where the pointer already is.
-        CGFloat divisor = event.hasPreciseScrollingDeltas ? 10.0 : 1.0;
-        record.x = (float)(-event.scrollingDeltaX / divisor);
-        record.y = (float)(-event.scrollingDeltaY / divisor);
+    if (kind == DXC_EVENT_APPKIT_SCROLL) {
+        // AppKit's own numbers: what they become is decided once, in Kotlin. The travel rides in
+        // the two fields the pointer uses, because a scroll has no position of its own.
+        record.x = (float)event.scrollingDeltaX;
+        record.y = (float)event.scrollingDeltaY;
+        record.key_code = (int32_t)event.phase;
+        record.code_point = (int32_t)event.momentumPhase;
+        if (event.hasPreciseScrollingDeltas) record.buttons |= DXC_SCROLL_PRECISE;
     }
     // A flagsChanged: event has no characters; asking for them throws.
     if (kind == DXC_EVENT_FLAGS_CHANGED) record.key_code = (int32_t)event.keyCode;
@@ -855,7 +868,7 @@ void dxc_native_set_cursor(int32_t shape) {
     }
     return YES;
 }
-- (void)scrollWheel:(NSEvent *)event { [self dxcSend:DXC_EVENT_SCROLL event:event]; }
+- (void)scrollWheel:(NSEvent *)event { [self dxcSend:DXC_EVENT_APPKIT_SCROLL event:event]; }
 // Both, and in this order. The key itself is what arrows, Enter and backspace are read
 // as, and the input context is what turns the rest into text: it answers with
 // `insertText:` for a letter and with `setMarkedText:` while a syllable is still being
