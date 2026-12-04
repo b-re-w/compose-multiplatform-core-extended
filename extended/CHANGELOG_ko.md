@@ -21,6 +21,17 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **기능.** 트랙패드 스크롤은 손을 떼는 순간이 있는 팬입니다. macOS 창(Kotlin/Native 와 GraalVM)과 Windows 창이
+  `SCROLL` 대신 `WindowEvent.PAN_START`, `PAN_MOVE`, `PAN_END` (25, 26, 27)를 보내고, scene 은 이를 포인터 위치의
+  `PanStart`, `PanMove`, `PanEnd` 로 Compose 에 넘깁니다. 그래서 스크롤 가능한 것이 손가락을 따라 움직이고 손을 떼면
+  플링합니다. macOS 는 NSEvent 의 `phase` 를 읽고 손을 뗀 뒤의 모멘텀을 버립니다(두 번 스크롤하지 않습니다). 판단은
+  common 의 `appKitScroll` 하나로 두 창이 함께 씁니다(GraalVM 창의 큐는 원본 `scrollWheel:` 기록, kind 64 를 싣고
+  꺼낼 때 판단합니다). Windows 는 정밀 터치패드를 DirectManipulation 으로 읽습니다(`c/win32_direct_manipulation.cpp`,
+  `c/win32_pan.h`). DirectManipulation 은 지원하는 모든 Windows 에 있으므로 설정 실패는 오류입니다. 창은
+  `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` 을 한 번 기록하고
+  터치패드는 `SCROLL` 로 남습니다. 마우스 휠은 전처럼 `SCROLL` 이고 Linux X11 은 바뀌지 않습니다.
+  `dxc_win32_window.lib` 를 직접 링크하는 소비자는 `win32_direct_manipulation.obj` 를 더합니다.
+  `window/docs/trackpad-pan.md` 를 보세요. (#401, DarkPyonix/compose-rust#1116)
 - **기능.** Windows 창이 시스템 미디어 전송 컨트롤을 가집니다. 미디어 키와 Now Playing 플라이아웃
   (`c/win32_media_controls.c`, `dxc_media_controls_*`)이 Kotlin/Native cinterop 과 GraalVM 이미지
   (`Win32MediaControls`, `@InternalWindowApi`) 모두에 있습니다. 애플리케이션은 창이 보인 뒤 한 번 시작하고,
