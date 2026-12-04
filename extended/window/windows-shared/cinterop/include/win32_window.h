@@ -1,7 +1,7 @@
 #ifndef DXC_WIN32_WINDOW_H
 #define DXC_WIN32_WINDOW_H
 
-// The surface of `c/win32_window.c`, `c/win32_file_dialog.c` and `c/win32_notifications.c`: what a consumer can call
+// The surface of `c/win32_window.c`, `c/win32_file_dialog.c` and `c/win32_notifications.c` and `c/win32_media_controls.c`: what a consumer can call
 // and the records it reads back. One header for both consumers. The GraalVM path reaches
 // these by symbol name from its Kotlin `@CFunction` wrapper; the Kotlin/Native path runs
 // cinterop over this file (`../win32_window.def`) and is linked, by MSVC, against the object
@@ -376,6 +376,24 @@ void dxc_notify_post(const char *key, const char *title, const char *body, const
 void dxc_notify_withdraw(const char *key);
 void dxc_notify_withdraw_all(void);
 int32_t dxc_notify_next_event(char *key, int32_t capacity, int32_t *value);
+
+// The media transport controls, win32_media_controls.c: the media keys and the Now Playing
+// flyout, attached to the application's first visible top-level window. A press waits in a
+// queue for dxc_media_controls_next_event, and the controls call the function given to
+// dxc_media_controls_set_wake, from any thread, so the application draws the frame that takes it.
+void dxc_media_controls_set_wake(void (*wake)(void));
+// 1 once attached; 0 while there is no shown window or no controls (call again later).
+int32_t dxc_media_controls_start(void);
+// What is playing: the title (UTF-8, shown as music), playing or paused, the position and
+// length in milliseconds (a length of 0 or less: unknown, not seekable) and the rate. Turns
+// the controls on. Nothing before start.
+void dxc_media_controls_update(const char *title_utf8, int32_t playing, int64_t position_ms,
+                               int64_t duration_ms, double rate);
+// Turns the controls off and clears what the flyout shows. Nothing before start.
+void dxc_media_controls_clear(void);
+// The oldest press: 1 play, 2 pause, 3 toggle (Windows sends none), 4 seek to *value ms,
+// 5 skip by *value ms (fast forward +15000, rewind -15000). 0 when there is none.
+int32_t dxc_media_controls_next_event(int64_t *value);
 
 #ifdef __cplusplus
 }

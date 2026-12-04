@@ -6,7 +6,9 @@ application for Windows without a JVM.
 - `c/win32_window.c`: Win32, Direct3D 12 frames shown through DirectComposition, IMM32
   composition, UI Automation, the clipboard, file drops and the live resize.
   `c/win32_dcomp.cpp` (with `c/win32_dcomp.h`) is its DirectComposition half, the one C++ file. `c/win32_file_dialog.c`: the file open and save
-  dialogs. `c/win32_notifications.c`: toasts.
+  dialogs. `c/win32_notifications.c`: toasts. `c/win32_media_controls.c`: the media keys and
+  the Now Playing flyout (see "Media transport controls" below), with its press queue in
+  `c/win32_media_queue.h`.
   `c/win32_resize.h`, `c/win32_ime_text.h`, `c/win32_buttons.h`, `c/win32_wheel.h` (the wheel's scroll
   direction), `c/win32_dpi.h` (the size a window keeps across a change of DPI) and
   `c/win32_file_dialog_spec.h` (a dialog's type list) and `c/win32_native_views.h` (where a native
@@ -45,6 +47,31 @@ The application links `user32`, `gdi32`, `ole32`, `oleaut32`, `imm32`, `uiautoma
 `dcomp` are loaded at run time, so linking `dcomp.lib` is not needed. The toasts call the
 function the application gives `dxc_notify_set_wake` when an answer arrives; the window names
 no renderer symbol.
+
+## Media transport controls
+
+`c/win32_media_controls.c` gives the application's window the system media transport
+controls (`SystemMediaTransportControls`, through
+`ISystemMediaTransportControlsInterop::GetForWindow`): the media keys and the Now Playing
+flyout. Like the toasts it reaches the Windows Runtime through a few vtables of its own and
+links only `runtimeobject` and `ole32`.
+
+- `dxc_media_controls_start` attaches to the process's first visible, unowned top-level
+  window and answers 1, or 0 when there is none yet or the system has no controls; it can be
+  called again until it answers 1.
+- `dxc_media_controls_update(title, playing, position_ms, duration_ms, rate)` turns the
+  controls on and sets the title (as music), playing or paused, the timeline (start 0, end and
+  maximum seek the length, the position) and the rate. A length of 0 or less is a stream that
+  cannot be sought. `dxc_media_controls_clear` turns them off and clears the flyout. Both do
+  nothing before start. All three are UI-thread calls.
+- Presses arrive on the system's threads, go on a queue (`c/win32_media_queue.h`, 64 deep, the
+  oldest dropped when full) and call the function given to `dxc_media_controls_set_wake`.
+  `dxc_media_controls_next_event(&value)` takes them: 1 play, 2 pause, 4 seek to `value` ms,
+  5 skip by `value` ms (fast forward +15000, rewind -15000), 0 when none. 3, toggle, is never
+  sent here: Windows turns its play/pause key into Play or Pause by the status last given.
+
+The GraalVM image calls them through `Win32MediaControls` in graalvm-windows; Kotlin/Native
+through this module's cinterop.
 
 ## How frames reach the screen
 

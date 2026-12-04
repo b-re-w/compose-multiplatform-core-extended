@@ -73,8 +73,9 @@ if (Test-Path $prebuilt) {
         Invoke-Native cl @('/nologo', '/c', '/O2', '/std:c++17', '/GR-', '/EHs-c-', '/W3', "/Fo$o\win32_dcomp.obj", 'c\win32_dcomp.cpp')
         Invoke-Native cl @('/nologo', '/c', '/O2', '/std:c11', '/W3', "/Fo$o\win32_file_dialog.obj", 'c\win32_file_dialog.c')
         Invoke-Native cl @('/nologo', '/c', '/O2', '/std:c11', '/W3', "/Fo$o\win32_notifications.obj", 'c\win32_notifications.c')
+        Invoke-Native cl @('/nologo', '/c', '/O2', '/std:c11', '/W3', "/Fo$o\win32_media_controls.obj", 'c\win32_media_controls.c')
         Invoke-Native lib @('/nologo', "/OUT:$o\dxc_win32_window.lib", "$o\win32_window.obj", "$o\win32_dcomp.obj",
-            "$o\win32_file_dialog.obj", "$o\win32_notifications.obj")
+            "$o\win32_file_dialog.obj", "$o\win32_notifications.obj", "$o\win32_media_controls.obj")
         Invoke-Native cl @('/nologo', '/std:c11', '/W3', '/Ic', '/Icinterop\include', "/Fo$o\", 'c\test\win32_resize_probe.c',
             "/Fe$o\win32_resize_probe.exe", '/link', "$o\dxc_win32_window.lib", 'd3d12.lib', 'd3d11.lib', 'dxgi.lib',
             'dxguid.lib', 'dcomp.lib', 'dwmapi.lib', 'user32.lib', 'gdi32.lib', 'uiautomationcore.lib', 'oleaut32.lib',
