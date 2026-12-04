@@ -1,0 +1,100 @@
+# Builds and tests extended/window/linux-webview: the OS webview host on Linux, WebKitGTK 4.1 in a
+# GtkPlug (extended/window/docs/webview-host.md §6.3).
+#
+# The C (cinterop/include/x11_webview.c) opens GTK, WebKitGTK and libsoup with dlopen, so its
+# probe runs against the libraries Ubuntu ships, under a virtual X server. The klib needs
+# nothing of them to build: its only header is ours.
+name: Extended window linux-webview
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests.
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  c:
+    name: linux-webview C (WebKitGTK probe under Xvfb)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: extended/window
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window
+
+      - name: Every system's copy of the webview C contract is the same file
+        run: |
+          set -euo pipefail
+          cmp windows-webview/cinterop/include/dxc_webview.h linux-webview/cinterop/include/dxc_webview.h
+          cmp windows-webview/cinterop/include/dxc_webview.h apple-webview/cinterop/include/dxc_webview.h
+
+      - name: Install WebKitGTK 4.1, GTK 3, Xlib and a virtual X server
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-0 libgtk-3-0 libsoup-3.0-0 libx11-dev xvfb
+
+      - name: Build the probe
+        run: |
+          mkdir -p build
+          cc -O1 -Wall -Wextra -Wno-unused-parameter -Ilinux-webview/cinterop/include -o build/x11_webview_probe \
+            linux-webview/test/c/x11_webview_probe.c linux-webview/cinterop/include/x11_webview.c \
+            -lX11 -ldl -lpthread
+
+      - name: The object defines every function of the contract, which the native image links
+        run: |
+          set -euo pipefail
+          cc -c -O1 -fPIC -Ilinux-webview/cinterop/include -o build/x11_webview.o linux-webview/cinterop/include/x11_webview.c
+          # nm read once: grep -q stops at the first match, and nm writing into the closed pipe dies
+          # of SIGPIPE, which pipefail turned into a missing symbol (fork-train-24, macosArm64).
+          symbols="$(nm build/x11_webview.o)"
+          for name in $(grep -hoE 'dxc_webview_[a-z_]+\(' linux-webview/cinterop/include/dxc_webview.h | tr -d '(' | sort -u); do
+            grep -q " T $name\$" <<< "$symbols" || { echo "x11_webview.c defines no $name" >&2; exit 1; }
+          done
+
+      - name: The probe, against WebKitGTK
+        run: xvfb-run -a -s "-screen 0 1024x768x24" build/x11_webview_probe
+
+  kotlin:
+    name: linux-webview Kotlin/Native (linuxX64 klib build and test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: extended/window
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: The Kotlin names no toolkit and no Compose, and uses no reflection
+        run: |
+          if grep -rEn 'java\.awt|javax\.swing|androidx\.compose|kotlin\.reflect' linux-webview/src linux-webview/test; then
+            echo "linux-webview must name no toolkit and no Compose, and use no reflection" >&2
+            exit 1
+          fi
+
+      # Only common and this module: the others need this fork's Compose for Linux.
+      - name: Build and test
+        run: |
+          cp project.yaml project.yaml.all
+          printf 'modules:\n  - common\n  - linux-webview\n' > project.yaml
+          status=0
+          ./kotlin build -p linuxX64 -m linux-webview && ./kotlin test -p linuxX64 -m linux-webview || status=$?
+          cp project.yaml.all project.yaml
+          exit $status
+
+      - name: Check that every window klib has a globally unique name
+        run: ./scripts/check-klib-names.sh --built .
