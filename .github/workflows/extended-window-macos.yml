@@ -92,16 +92,127 @@ jobs:
       - name: The window code calls no private AppKit API
         run: ./scripts/check-no-private-api.sh
 
+      - name: The webview's Objective-C defines every function of the contract, which the native image links
+        run: |
+          set -euo pipefail
+          mkdir -p build/native
+          clang -c -O1 -fobjc-arc -Iapple-webview/cinterop/include -o build/native/apple_webview.o \
+            apple-webview/cinterop/include/apple_webview.m
+          # nm read once: grep -q stops at the first match, and nm writing into the closed pipe dies
+          # of SIGPIPE, which pipefail turned into a missing symbol (fork-train-24, macosArm64).
+          symbols="$(nm build/native/apple_webview.o)"
+          for name in $(grep -hoE 'dxc_webview_[a-z_]+\(' apple-webview/cinterop/include/dxc_webview.h | tr -d '(' | sort -u); do
+            grep -q " T _$name\$" <<< "$symbols" || { echo "apple_webview.m defines no $name" >&2; exit 1; }
+          done
+
+      # compose-rust #1127 NFR-2 (#384): WebKit is opened with dlopen by the first host, so the
+      # object refers to nothing of WebKit's, a binary linking it names no WebKit, and a process
+      # that makes no host has no WebKit image. The test is a process of its own, as Kotlin's
+      # test runner makes other hosts first.
+      - name: The webview loads WebKit only when a host is made
+        run: |
+          set -euo pipefail
+          undefined="$(nm -u build/native/apple_webview.o)"
+          if grep -E '_OBJC_(CLASS|METACLASS)_\$_WK|_WK[A-Z]' <<< "$undefined"; then
+            echo "::error::apple_webview.o refers to WebKit directly" >&2
+            exit 1
+          fi
+          clang -fobjc-arc -Iapple-webview/cinterop/include -o build/native/lazy_webkit_test \
+            apple-webview/cinterop/test/lazy_webkit_test.m build/native/apple_webview.o \
+            -framework Foundation -framework AppKit -framework CoreGraphics
+          linked="$(otool -L build/native/lazy_webkit_test)"
+          echo "$linked"
+          if grep -q 'WebKit' <<< "$linked"; then
+            echo "::error::a binary linking apple_webview.o links WebKit" >&2
+            exit 1
+          fi
+          build/native/lazy_webkit_test
+          grep -q 'framework WebKit' apple-webview/cinterop/applewebview.def && {
+            echo "::error::applewebview.def links -framework WebKit" >&2
+            exit 1
+          } || true
+
       - name: Build
         run: |
           ./kotlin build -p macosArm64 -m scene
           ./kotlin build -p macosArm64 -m macos
+          ./kotlin build -p macosArm64 -m apple-webview
 
       - name: Check that every window klib has a globally unique name
         run: ./scripts/check-klib-names.sh --built .
 
+      # WKWebView loads a page in a web content process of its own, which a simulator only
+      # starts once it has booted to the end, and which iOS keeps running only for an app in
+      # the foreground. Amper's iOS test is a bare binary with no app (no first page in
+      # fork-train-24, 46423553176), so the iOS WebKit test runs in the app
+      # apple-webview-ios-host, launched in this simulator. The ranking is Amper 0.13's
+      # selectBestIosDevice (the newest runtime, an iPhone, the highest number, not Pro, Max,
+      # Plus or Air), so it is the simulator Amper's own iOS tests would pick.
+      - name: The iPhone simulator, booted to the end
+        run: |
+          id="$(xcrun simctl list devices available -j | python3 -I -c '
+          import json, re, sys
+          best = None
+          for runtime, devices in json.load(sys.stdin)["devices"].items():
+              if not runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-"):
+                  continue
+              version = [int(x) for x in runtime.rsplit("iOS-", 1)[1].split("-")]
+              for d in devices:
+                  kind = d["deviceTypeIdentifier"]
+                  number = re.search(r"iPhone-([0-9]+)", kind)
+                  key = (version, "iPhone" in kind, int(number.group(1)) if number else 0,
+                         "Pro" not in kind, "Max" not in kind, "Plus" not in kind,
+                         "Air" not in kind)
+                  if best is None or key > best[0]:
+                      best = (key, d["udid"], d["name"])
+          print(best[1]); print(best[2], file=sys.stderr)')"
+          echo "booting $id"
+          xcrun simctl boot "$id" 2>/dev/null || true
+          xcrun simctl bootstatus "$id" -b
+          echo "BOOTED_SIMULATOR=$id" >> "$GITHUB_ENV"
+
       - name: Test
-        run: ./kotlin test -p macosArm64 -m macos
+        run: |
+          set -o pipefail
+          ./kotlin test -p macosArm64 -m apple-webview
+          # The Kotlin test binary links the klib and names no WebKit either (#384). Amper links
+          # it in build/tasks/_<module>_link<Platform>TestDebug/<module>_test.kexe. No binary
+          # found is a failure, never a pass.
+          kexes="$(find build/tasks -type f -name '*.kexe' -path '*/_apple-webview_linkMacosArm64Test*/*' 2>/dev/null || true)"
+          if [ -z "$kexes" ]; then
+            echo "::error::no apple-webview macOS test .kexe under build/tasks/_apple-webview_linkMacosArm64Test*"
+            find build/tasks -name '*.kexe' 2>/dev/null || true
+            exit 1
+          fi
+          while read -r kexe; do
+            echo "otool -L $kexe"
+            linked="$(otool -L "$kexe")"
+            echo "$linked"
+            if grep -q 'WebKit' <<< "$linked"; then
+              echo "::error::$kexe links WebKit"
+              exit 1
+            fi
+          done <<< "$kexes"
+          # The iOS WebKit test, in its host app. Its runner calls each @Test of the test class;
+          # a test it does not name would not run.
+          tests="$(grep -c '@Test' apple-webview/test@ios/AppleWebViewIosTest.kt)"
+          named="$(grep -c '\" to {' apple-webview-ios-host/src/Runner.kt)"
+          if [ "$tests" != "$named" ]; then
+            echo "::error::AppleWebViewIosTest has $tests tests and the host app's runner names $named"
+            exit 1
+          fi
+          ./kotlin build -p iosSimulatorArm64 -m apple-webview-ios-host
+          app="$(find build -type d -name '*.app' -path '*apple-webview-ios-host*' | head -1)"
+          [ -n "$app" ] || { echo "::error::no apple-webview-ios-host .app was built"; find build -type d -name '*.app'; exit 1; }
+          bundle="$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")"
+          echo "installing $app ($bundle) in $BOOTED_SIMULATOR"
+          xcrun simctl install "$BOOTED_SIMULATOR" "$app"
+          xcrun simctl launch --console-pty --terminate-running-process "$BOOTED_SIMULATOR" "$bundle" 2>&1 | tee ios-test.log
+          if ! grep -q '^AppleWebViewIosTest: [0-9]* passed, 0 failed' ios-test.log; then
+            echo "::error::the iOS WebKit test failed or did not finish in its host app"
+            exit 1
+          fi
+          ./kotlin test -p macosArm64 -m macos
 
       - name: What the test link was given (on failure)
         if: failure()
