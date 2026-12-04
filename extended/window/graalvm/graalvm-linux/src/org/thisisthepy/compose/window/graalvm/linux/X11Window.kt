@@ -424,6 +424,7 @@ class X11Window @OptIn(InternalWindowApi::class) internal constructor(
      * Swaps the frame just drawn onto the screen and reports it. The window size is read
      * after the swap, so a frame drawn for an older size shows up as a mismatch.
      */
+    @OptIn(InternalWindowApi::class)
     override fun present(drawnWidth: Int, drawnHeight: Int): FramePresentRecord {
         frameWanted = false
         presented = true
