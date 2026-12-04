@@ -380,6 +380,8 @@ The module `android-webview` (`org.thisisthepy.compose.window:android-webview`,
   `hitTestResult` is empty for a script's window, so the host hands the page a throwaway
   `WebView` whose first URL (`shouldOverrideUrlLoading`, else `onPageStarted`) is reported once
   as `onNewWindowRequested`; the throwaway is then stopped and destroyed, and no window shows.
+  A bare `window.open()` loads no URL: its throwaway is destroyed at its first `onPageFinished`
+  (`about:blank`) or after 1 s, and nothing is reported. Any still held go with the view.
 
 ### 6.5 iOS: WKWebView
 

@@ -170,6 +170,11 @@ private class AndroidView(
 
     private val pending = HashMap<Long, Waiting>()
     private val lock = Any()
+    /** The throwaway WebViews new windows were handed, until each is let go; main thread only. */
+    private val popups = Throwaways<WebView> {
+        it.stopLoading()
+        it.destroy()
+    }
     private val hosts = SchemeHosts(settings.schemes.map { it.lowercase() }.toSet())
 
     init {
@@ -288,31 +293,33 @@ private class AndroidView(
 
         // No window opens. hitTestResult is empty for window.open() and a script's target=_blank,
         // so the page's new window is a throwaway WebView whose first load names the URL; it is
-        // reported once, and the WebView stopped and destroyed, never shown.
+        // reported once, and the WebView stopped and destroyed, never shown. A bare window.open()
+        // loads no URL: its throwaway goes at its first onPageFinished (about:blank) or after
+        // POPUP_WAIT_MS, reporting nothing. Any still held go with the host's destroy().
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             if (dead) return false
             val popup = WebView(view.context)
             val first = PopupUrl()
-            var gone = false
+            popups.add(popup)
             fun caught(url: String?): Boolean {
                 val target = first.take(url) ?: return false
                 emit(NativeWebViewEvent.NEW_WINDOW, url = hosts.fromWebView(target))
-                main.post {
-                    if (gone) return@post
-                    gone = true
-                    popup.stopLoading()
-                    popup.destroy()
-                }
+                main.post { popups.drop(popup) }
                 return true
             }
             popup.webViewClient = object : WebViewClient() {
                 override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
-                    caught(request.url.toString()) || gone
+                    caught(request.url.toString()) || popup !in popups
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                     caught(url)
                 }
+
+                override fun onPageFinished(view: WebView, url: String?) {
+                    if (!first.taken) main.post { popups.drop(popup) }
+                }
             }
+            main.postDelayed({ if (!first.taken) popups.drop(popup) }, POPUP_WAIT_MS)
             (resultMsg.obj as WebView.WebViewTransport).webView = popup
             resultMsg.sendToTarget()
             return true
@@ -409,6 +416,7 @@ private class AndroidView(
         if (dead) return
         cancelPending()
         dead = true
+        popups.dropAll()
         backend.views.remove(handle)
         webView.stopLoading()
         webView.destroy()
@@ -416,17 +424,42 @@ private class AndroidView(
 
     private companion object {
         val NEXT_REQUEST = AtomicLong(0)
+
+        /** How long a throwaway popup waits for a URL before it is let go (a bare window.open()). */
+        const val POPUP_WAIT_MS = 1000L
     }
 }
 
 /** A new window's URL: the first real one its throwaway WebView loads, taken once. */
 internal class PopupUrl {
-    private var taken = false
+    var taken = false
+        private set
 
     fun take(url: String?): String? {
         if (taken || url.isNullOrEmpty() || url == "about:blank") return null
         taken = true
         return url
+    }
+}
+
+/** Things held until let go, each destroyed once: by [drop], or with the rest by [dropAll]. */
+internal class Throwaways<T>(private val destroy: (T) -> Unit) {
+    private val held = LinkedHashSet<T>()
+
+    fun add(item: T) {
+        held += item
+    }
+
+    operator fun contains(item: T): Boolean = item in held
+
+    fun drop(item: T) {
+        if (held.remove(item)) destroy(item)
+    }
+
+    fun dropAll() {
+        val all = held.toList()
+        held.clear()
+        all.forEach(destroy)
     }
 }
 
