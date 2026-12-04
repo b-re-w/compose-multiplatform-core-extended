@@ -19,6 +19,10 @@ import org.thisisthepy.compose.window.ElementRole
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.windows.c.dxc_element
 import org.thisisthepy.compose.window.windows.c.dxc_event
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_WINDOW_HIDDEN
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_WINDOW_SHOWN
+import org.thisisthepy.compose.window.windows.c.DXC_HIDDEN_MINIMISED
+import org.thisisthepy.compose.window.windows.c.DXC_HIDDEN_SESSION_LOCKED
 
 // Only the records: nothing here calls into the window, so the test executable needs none of
 // the C object, which is linked by MSVC into applications and never by this toolchain.
@@ -173,6 +177,27 @@ class Win32RecordsTest {
         record.kind = WindowEvent.TEXT_SCALE_CHANGED
         record.x = 150f
         assertEquals(WindowEvent.TextScaleChanged(1.5f), Win32Records.readEvent(record))
+    }
+
+    /** FR-96: minimise and session lock reach the application with what hides the window. */
+    @Test
+    fun fr96_visibility_events_keep_their_kind_and_reasons() = memScoped {
+        assertEquals(WindowEvent.WINDOW_HIDDEN, DXC_EVENT_WINDOW_HIDDEN.toInt())
+        assertEquals(WindowEvent.WINDOW_SHOWN, DXC_EVENT_WINDOW_SHOWN.toInt())
+        assertEquals(WindowEvent.HIDDEN_MINIMISED, DXC_HIDDEN_MINIMISED.toInt())
+        assertEquals(WindowEvent.HIDDEN_SESSION_LOCKED, DXC_HIDDEN_SESSION_LOCKED.toInt())
+        val record = alloc<dxc_event>()
+        record.kind = WindowEvent.WINDOW_HIDDEN
+        record.key_code = WindowEvent.HIDDEN_MINIMISED or WindowEvent.HIDDEN_SESSION_LOCKED
+        val hidden = Win32Records.readEvent(record)
+        assertTrue(hidden.isWindowHidden)
+        assertEquals(WindowEvent.HIDDEN_MINIMISED or WindowEvent.HIDDEN_SESSION_LOCKED, hidden.hiddenReasons)
+        record.kind = WindowEvent.WINDOW_SHOWN
+        record.key_code = 0
+        val shown = Win32Records.readEvent(record)
+        assertTrue(shown.isWindowShown)
+        assertFalse(shown.isWindowHidden)
+        assertEquals(0, shown.hiddenReasons)
     }
 
     @Test
