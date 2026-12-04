@@ -2453,8 +2453,8 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     dxc_native_window_release(window.window);
 }
 
-// FR-96: a window that cannot be seen says so, so a player that did not ask to keep playing in
-// the background can pause. Minimised or behind a locked session is hidden; WINDOW_HIDDEN comes
+// FR-96: a window that cannot be seen says so (it reports state only; a desktop player keeps
+// playing while hidden or minimised). Minimised or behind a locked session is hidden; WINDOW_HIDDEN comes
 // when the first of the two begins and WINDOW_SHOWN when the last ends, with what still hides
 // the window in key_code. The lock is the message WTSRegisterSessionNotification delivers, sent
 // here directly since a runner cannot lock its own session.
