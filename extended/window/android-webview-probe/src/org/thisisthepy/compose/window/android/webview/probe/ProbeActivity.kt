@@ -24,7 +24,8 @@ import org.thisisthepy.compose.window.android.webview.AndroidWebViewHost
  * posts to the host and has its title; scripts answer as JSON, undefined as null and a thrown
  * error as a failure; the user agent suffix; a custom scheme answered from another thread, once;
  * a request the page gave up on is cancelled; a denied navigation does not happen; window.open
- * from script and a target=_blank link each ask for a new window with their URL and open none;
+ * from script and a target=_blank link each ask for a new window with their URL and open none, and
+ * a bare window.open() opens none and asks for nothing;
  * destroy.
  *
  * Each check writes "webview probe: ..." to logcat under DxcWebViewProbe, and the last line is
@@ -256,9 +257,20 @@ class ProbeActivity : Activity() {
             waitFor("the new window from a target=_blank link", seconds = 10.0, done = { newWindows.isNotEmpty() }) {
                 main.postDelayed({
                     check(newWindows == listOf("https://example.test/x"), "the target=_blank link asked for $newWindows")
-                    noWindowOpened("the target=_blank link") { destroy() }
+                    noWindowOpened("the target=_blank link") { bareWindowOpen() }
                 }, 500)
             }
+        }
+    }
+
+    /** A bare window.open(), no URL: no window opens and nothing is reported. */
+    private fun bareWindowOpen() {
+        newWindows.clear()
+        eval("window.open(); 0") {
+            main.postDelayed({
+                check(newWindows.isEmpty(), "a bare window.open() asked for $newWindows")
+                noWindowOpened("a bare window.open()") { destroy() }
+            }, 2000)
         }
     }
 

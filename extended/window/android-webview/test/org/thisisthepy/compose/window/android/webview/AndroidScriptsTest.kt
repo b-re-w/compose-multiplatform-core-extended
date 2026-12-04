@@ -75,4 +75,36 @@ class PopupUrlTest {
         assertNull(first.take("https://example.test/x"), "onPageStarted after shouldOverrideUrlLoading")
         assertNull(first.take("https://example.test/y"))
     }
+
+    @Test
+    fun nothing_is_taken_until_a_real_url() {
+        val first = PopupUrl()
+        assertTrue(!first.taken)
+        first.take("about:blank")
+        assertTrue(!first.taken, "a bare window.open() never takes one")
+        first.take("https://example.test/x")
+        assertTrue(first.taken)
+    }
+}
+
+/** The host's throwaway popup WebViews: each destroyed once, by itself or with the host. */
+class ThrowawaysTest {
+    @Test
+    fun one_dropped_is_destroyed_once_and_the_rest_with_the_host() {
+        val destroyed = mutableListOf<String>()
+        val popups = Throwaways<String> { destroyed += it }
+        popups.add("a")
+        popups.add("b")
+        popups.add("c")
+        assertTrue("a" in popups)
+        popups.drop("a")
+        popups.drop("a")
+        assertEquals(listOf("a"), destroyed, "dropped twice, destroyed once")
+        assertTrue("a" !in popups)
+        popups.dropAll()
+        assertEquals(listOf("a", "b", "c"), destroyed)
+        popups.drop("b")
+        popups.dropAll()
+        assertEquals(listOf("a", "b", "c"), destroyed, "nothing is destroyed twice")
+    }
 }
