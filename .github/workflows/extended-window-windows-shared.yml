@@ -75,6 +75,14 @@ jobs:
         shell: bash
         run: bash c/test/split-gate-test.sh
 
+      # One drawing path (fix/dcomp-one-path): no environment variable chooses how the window
+      # draws, commits or waits. The deleted switches may not be named in the window's sources
+      # or the workflows, and every variable the window reads is a known instrument
+      # (c/test/one-path-check.sh).
+      - name: One drawing path, no switch chooses it
+        shell: bash
+        run: bash c/test/one-path-check.sh
+
       - name: The resize path keeps its proof lines and its one swapchain, on DirectComposition
         shell: bash
         run: |
@@ -469,6 +477,10 @@ jobs:
           fi
           grep -q 'compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, after the rectangle' out/probe-dcomp-states-1.log || {
             echo "the window did not say it commits a growth in WM_SIZE" >&2; status=1
+          }
+          # The window names its one path once it opens (fix/dcomp-one-path).
+          grep -q 'compose-rust: dcomp: one path: ' out/probe-dcomp-states-1.log || {
+            echo "the window did not log its one path" >&2; status=1
           }
           # #319: DWM's maximise animation composed the old picture in a part-grown rectangle on
           # windows-2025. The window turns DWM's transitions off for itself, and a maximise then
