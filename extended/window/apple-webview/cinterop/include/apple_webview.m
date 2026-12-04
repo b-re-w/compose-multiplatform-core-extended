@@ -5,11 +5,20 @@
 // (../applewebview.def) for macosArm64, iosArm64 and iosSimulatorArm64, and the native image's
 // build compiles it with clang -fobjc-arc for macOS. Everything runs on the main thread, which
 // pumps every window on both systems; an answer from another thread is carried there.
+//
+// WebKit is not linked (#384, compose-rust #1127 NFR-2): an application that shows no web
+// content must not load it. The first dxc_webview_create opens it with dlopen; its classes are
+// looked up by name with NSClassFromString (DXC_WK). WebKit.h is imported for its declarations
+// only: nothing here names a WebKit class or symbol the linker would have to find. The
+// protocols DxcWebView adopts are not imports either, as the compiler emits a copy of each into
+// this object, which the runtime takes for WebKit's own once WebKit is loaded. The workflow
+// extended-window-macos.yml checks the object with nm -u and a binary linking it with otool -L.
 
 #import <Foundation/Foundation.h>
 #import <WebKit/WebKit.h>
 #import <CommonCrypto/CommonDigest.h>
 #include <TargetConditionals.h>
+#include <dlfcn.h>
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
 #else
@@ -19,6 +28,33 @@
 #include "dxc_webview.h"
 
 @class DxcWebView;
+
+#define DXC_WEBKIT_PATH "/System/Library/Frameworks/WebKit.framework/WebKit"
+
+// Why WebKit could not be loaded; nil while it was not tried or it loaded.
+static NSString *dxc_webkit_error;
+
+/** Opens WebKit once, the first time a host is made; YES when its classes are there. */
+static BOOL dxc_load_webkit(void) {
+    static dispatch_once_t once;
+    static BOOL loaded;
+    dispatch_once(&once, ^{
+        void *handle = dlopen(DXC_WEBKIT_PATH, RTLD_NOW | RTLD_LOCAL);
+        if (handle == NULL) {
+            const char *why = dlerror();
+            dxc_webkit_error = [NSString stringWithFormat:@"WebKit could not be loaded from %s: %s", DXC_WEBKIT_PATH,
+                                                          why != NULL ? why : "no reason given"];
+        } else if (NSClassFromString(@"WKWebView") == nil) {
+            dxc_webkit_error = @"WebKit was loaded but has no WKWebView class";
+        } else {
+            loaded = YES;
+        }
+    });
+    return loaded;
+}
+
+// A WebKit class by name, after dxc_load_webkit: never a reference the linker resolves.
+#define DXC_WK(name) NSClassFromString(@#name)
 
 // The views alive now. Touched on the main thread only, so an answer carried there, or a script
 // that finishes after its view went, looks its view up here before touching it.
@@ -77,11 +113,11 @@ static NSUUID *dxc_uuid_of(NSString *name) {
  * cookies next run; before those every named profile shares the application's default store.
  */
 static WKWebsiteDataStore *dxc_data_store(const char *directory) {
-    if (directory == NULL) return WKWebsiteDataStore.nonPersistentDataStore;
+    if (directory == NULL) return [DXC_WK(WKWebsiteDataStore) nonPersistentDataStore];
     if (@available(macOS 14.0, iOS 17.0, *)) {
-        return [WKWebsiteDataStore dataStoreForIdentifier:dxc_uuid_of(@(directory))];
+        return [DXC_WK(WKWebsiteDataStore) dataStoreForIdentifier:dxc_uuid_of(@(directory))];
     }
-    return WKWebsiteDataStore.defaultDataStore;
+    return [DXC_WK(WKWebsiteDataStore) defaultDataStore];
 }
 
 @interface DxcWebView : NSObject <WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler, WKURLSchemeHandler>
@@ -269,20 +305,25 @@ static DxcWebView *dxc_object(dxc_webview *view) {
     return (__bridge DxcWebView *)(void *)view;
 }
 
+// Asks without loading WebKit, which only a host does: the system always has it, so this says
+// no only after a host failed to load it, with why.
 int32_t dxc_webview_available(char *text, int32_t capacity) {
-    if (text != NULL && capacity > 0) snprintf(text, (size_t)capacity, "WebKit");
-    return 1;
+    NSString *error = dxc_webkit_error;
+    if (text != NULL && capacity > 0) snprintf(text, (size_t)capacity, "%s", error != nil ? error.UTF8String : "WebKit");
+    return error != nil ? 0 : 1;
 }
 
 dxc_webview *dxc_webview_create(int64_t parent, const dxc_webview_config *config,
                                 const dxc_webview_callbacks *callbacks) {
     (void)parent;
     if (callbacks == NULL) return NULL;
+    // WebKit is loaded here, by the first host; dxc_webview_available then says why it was not.
+    if (!dxc_load_webkit()) return NULL;
     DxcWebView *object = [[DxcWebView alloc] init];
     object.callbacks = *callbacks;
     object.pending = [NSMutableDictionary dictionary];
 
-    WKWebViewConfiguration *configuration = [[WKWebViewConfiguration alloc] init];
+    WKWebViewConfiguration *configuration = [[DXC_WK(WKWebViewConfiguration) alloc] init];
     configuration.websiteDataStore = dxc_data_store(config != NULL ? config->profile_directory : NULL);
     if (config != NULL && config->user_agent_suffix != NULL) {
         configuration.applicationNameForUserAgent = @(config->user_agent_suffix);
@@ -293,12 +334,12 @@ dxc_webview *dxc_webview_create(int64_t parent, const dxc_webview_config *config
     WKUserContentController *content = configuration.userContentController;
     [content addScriptMessageHandler:object name:@"darkpyonix"];
     for (int32_t i = 0; config != NULL && i < config->script_count; i++) {
-        [content addUserScript:[[WKUserScript alloc] initWithSource:@(config->scripts[i])
+        [content addUserScript:[[DXC_WK(WKUserScript) alloc] initWithSource:@(config->scripts[i])
                                                       injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                                    forMainFrameOnly:YES]];
     }
 
-    WKWebView *webView = [[WKWebView alloc] initWithFrame:CGRectZero configuration:configuration];
+    WKWebView *webView = [[DXC_WK(WKWebView) alloc] initWithFrame:CGRectZero configuration:configuration];
     webView.navigationDelegate = object;
     webView.UIDelegate = object;
     [webView addObserver:object forKeyPath:@"title" options:NSKeyValueObservingOptionNew context:NULL];

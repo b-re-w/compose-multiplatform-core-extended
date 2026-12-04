@@ -14,18 +14,23 @@ import kotlinx.cinterop.CPointed
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationActivationPolicy
 import platform.AppKit.NSBackingStoreBuffered
+import platform.AppKit.NSView
 import platform.AppKit.NSWindow
 import platform.AppKit.NSWindowStyleMaskTitled
+import platform.Foundation.NSClassFromString
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSMakeRect
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
-import platform.WebKit.WKWebView
 import platform.darwin.DISPATCH_QUEUE_PRIORITY_DEFAULT
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_global_queue
+import platform.posix.RTLD_NOLOAD
+import platform.posix.RTLD_NOW
+import platform.posix.dlclose
+import platform.posix.dlopen
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -110,8 +115,10 @@ class AppleWebViewMacosTest {
         assertEquals(0L, view.handle, "no handle before onReady")
         assertTrue(heard.events.isEmpty(), "nothing is reported before create returns")
         pumpUntil("onReady") { heard.ready != null }
-        val webView = interpretObjCPointerOrNull<WKWebView>(view.handle.toCPointer<CPointed>()!!.rawValue)
-        assertNotNull(webView, "the handle is the WKWebView")
+        // WKWebView is named only at run time: the module links no WebKit (#384).
+        val webView = interpretObjCPointerOrNull<NSView>(view.handle.toCPointer<CPointed>()!!.rawValue)
+        assertNotNull(webView, "the handle is a view")
+        assertTrue(webView.isKindOfClass(NSClassFromString("WKWebView")), "the handle is the WKWebView")
         webView.setFrame(NSMakeRect(0.0, 0.0, 400.0, 300.0))
         window.contentView!!.addSubview(webView)
         pumpUntil("the first page") { heard.events.any { it.startsWith("loaded ") } }
@@ -127,6 +134,23 @@ class AppleWebViewMacosTest {
 
     private val page = """<!doctype html><title>First</title><button id="b">B</button>
         <script>window.darkpyonix.addEventListener('message', e => window.darkpyonix.postMessage({ echo: e.data }));</script>"""
+
+    /** Whether WebKit is among the process's images, asked without loading it. */
+    private fun webKitLoaded(): Boolean {
+        val handle = dlopen("/System/Library/Frameworks/WebKit.framework/WebKit", RTLD_NOW or RTLD_NOLOAD) ?: return false
+        dlclose(handle)
+        return true
+    }
+
+    // The process with no host at all is checked outside Kotlin's test runner, whose order puts
+    // other hosts first: cinterop/test/lazy_webkit_test.m in extended-window-macos.yml (#384).
+    @Test
+    fun webKitIsLoadedByTheFirstHostAndTheHostWorks() {
+        val (view, heard) = open(WebViewConfig(html = page, baseUrl = "app://test/"))
+        assertTrue(webKitLoaded(), "a host loaded WebKit")
+        assertTrue(heard.events.any { it.startsWith("loaded ") }, "the host loads a page")
+        assertTrue(view.handle != 0L)
+    }
 
     @Test
     fun theWebViewIsAlwaysAvailable() {
@@ -228,7 +252,7 @@ class AppleWebViewMacosTest {
     @Test
     fun aDestroyedViewHasNoHandleAndIgnoresCalls() {
         val (view, heard) = open(WebViewConfig(html = page, baseUrl = "app://test/", schemes = mapOf("app" to WebResourceHandler { _, r -> r.fail() })))
-        val webView = interpretObjCPointerOrNull<WKWebView>(view.handle.toCPointer<CPointed>()!!.rawValue)!!
+        val webView = interpretObjCPointerOrNull<NSView>(view.handle.toCPointer<CPointed>()!!.rawValue)!!
         webView.removeFromSuperview()
         view.destroy()
         assertEquals(0L, view.handle)

@@ -238,6 +238,16 @@ What the widget layer does with it:
 ### 6.1 macOS: WKWebView
 
 - **View:** system WebKit, nothing to ship. A `WKWebView` is added to the slot's container view.
+- **Loading:** WebKit is not linked (compose-rust #1127 NFR-2, #384). The first host opens
+  `/System/Library/Frameworks/WebKit.framework/WebKit` with `dlopen` (`RTLD_NOW | RTLD_LOCAL`,
+  once, under `dispatch_once`) and finds its classes with `NSClassFromString`; nothing compiled
+  names a WebKit class or symbol, and `applewebview.def` has no `-framework WebKit`. An
+  application that links `apple-webview` and makes no webview has no WebKit image. The
+  availability check does not load it. If WebKit cannot be loaded, creating the host fails
+  with an `IllegalStateException` that says why, and availability reports the same reason from
+  then on. `extended-window-macos.yml` checks the object with `nm -u`, a binary linking it with
+  `otool -L`, and runs `apple-webview/cinterop/test/lazy_webkit_test.m`, a process that looks
+  at its dyld images before and after its first host.
 - **Calls:** `apple-webview/cinterop/include/apple_webview.m`, compiled with ARC into the klib
   through cinterop and by clang for the native image; the same file serves iOS (§6.5).
 - **Resources:** custom schemes through `WKURLSchemeHandler`, registered in the
@@ -390,7 +400,8 @@ The module `android-webview` (`org.thisisthepy.compose.window:android-webview`,
 `macosArm64`, `iosArm64` and `iosSimulatorArm64`, `AppleWebViewHost` on both, over the one
 `apple_webview.m`. What differs is under `TARGET_OS_OSX` and `@available`: how the view takes the
 keyboard (its window's first responder, the first responder), and the first system versions of
-`isInspectable` (macOS 13.3, iOS 16.4) and of a data store per profile (macOS 14, iOS 17). The handle is the `WKWebView`, a `UIView`,
+`isInspectable` (macOS 13.3, iOS 16.4) and of a data store per profile (macOS 14, iOS 17).
+WebKit is loaded by the first host on iOS too (§6.1, **Loading**). The handle is the `WKWebView`, a `UIView`,
 placed by compose-rust's iOS native view.
 
 Probe: `apple-webview/test@ios/AppleWebViewIosTest.kt` on the simulator's WebKit (the handle is

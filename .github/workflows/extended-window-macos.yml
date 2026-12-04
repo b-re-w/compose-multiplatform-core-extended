@@ -105,6 +105,33 @@ jobs:
             grep -q " T _$name\$" <<< "$symbols" || { echo "apple_webview.m defines no $name" >&2; exit 1; }
           done
 
+      # compose-rust #1127 NFR-2 (#384): WebKit is opened with dlopen by the first host, so the
+      # object refers to nothing of WebKit's, a binary linking it names no WebKit, and a process
+      # that makes no host has no WebKit image. The test is a process of its own, as Kotlin's
+      # test runner makes other hosts first.
+      - name: The webview loads WebKit only when a host is made
+        run: |
+          set -euo pipefail
+          undefined="$(nm -u build/native/apple_webview.o)"
+          if grep -E '_OBJC_(CLASS|METACLASS)_\$_WK|_WK[A-Z]' <<< "$undefined"; then
+            echo "::error::apple_webview.o refers to WebKit directly" >&2
+            exit 1
+          fi
+          clang -fobjc-arc -Iapple-webview/cinterop/include -o build/native/lazy_webkit_test \
+            apple-webview/cinterop/test/lazy_webkit_test.m build/native/apple_webview.o \
+            -framework Foundation -framework AppKit -framework CoreGraphics
+          linked="$(otool -L build/native/lazy_webkit_test)"
+          echo "$linked"
+          if grep -q 'WebKit' <<< "$linked"; then
+            echo "::error::a binary linking apple_webview.o links WebKit" >&2
+            exit 1
+          fi
+          build/native/lazy_webkit_test
+          grep -q 'framework WebKit' apple-webview/cinterop/applewebview.def && {
+            echo "::error::applewebview.def links -framework WebKit" >&2
+            exit 1
+          } || true
+
       - name: Build
         run: |
           ./kotlin build -p macosArm64 -m scene
@@ -148,6 +175,24 @@ jobs:
         run: |
           set -o pipefail
           ./kotlin test -p macosArm64 -m apple-webview
+          # The Kotlin test binary links the klib and names no WebKit either (#384). Amper links
+          # it in build/tasks/_<module>_link<Platform>TestDebug/<module>_test.kexe. No binary
+          # found is a failure, never a pass.
+          kexes="$(find build/tasks -type f -name '*.kexe' -path '*/_apple-webview_linkMacosArm64Test*/*' 2>/dev/null || true)"
+          if [ -z "$kexes" ]; then
+            echo "::error::no apple-webview macOS test .kexe under build/tasks/_apple-webview_linkMacosArm64Test*"
+            find build/tasks -name '*.kexe' 2>/dev/null || true
+            exit 1
+          fi
+          while read -r kexe; do
+            echo "otool -L $kexe"
+            linked="$(otool -L "$kexe")"
+            echo "$linked"
+            if grep -q 'WebKit' <<< "$linked"; then
+              echo "::error::$kexe links WebKit"
+              exit 1
+            fi
+          done <<< "$kexes"
           # The iOS WebKit test, in its host app. Its runner calls each @Test of the test class;
           # a test it does not name would not run.
           tests="$(grep -c '@Test' apple-webview/test@ios/AppleWebViewIosTest.kt)"

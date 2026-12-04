@@ -1,8 +1,8 @@
 # The OS webview host on macOS and iOS: WKWebView behind the common WebViewHost
 # (extended/window/docs/webview-host.md §6.1, §6.5). One body of Kotlin for both systems, as
 # WebKit is the same on both; src@macos and src@ios hold the few things that differ (the view's
-# window, and the system versions of two calls). A module of its own, so only an application
-# that shows web content links WebKit.
+# window, and the system versions of two calls). WebKit is not linked: the first host opens it
+# with dlopen (#384), so an application that makes no webview never loads it.
 #
 # It names no Compose and no window: the view it makes is placed with NativeViews.attach on
 # macOS and by the renderer's native view on iOS.
