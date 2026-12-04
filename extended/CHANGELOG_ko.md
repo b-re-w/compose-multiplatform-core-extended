@@ -21,12 +21,36 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **기능.** Windows 창이 시스템 미디어 전송 컨트롤을 가집니다. 미디어 키와 Now Playing 플라이아웃
+  (`c/win32_media_controls.c`, `dxc_media_controls_*`)이 Kotlin/Native cinterop 과 GraalVM 이미지
+  (`Win32MediaControls`, `@InternalWindowApi`) 모두에 있습니다. 애플리케이션은 창이 보인 뒤 한 번 시작하고,
+  재생 중인 것을 알려 주고, `dxc_media_controls_set_wake` 로 등록한 깨우기 뒤에 UI 스레드에서 재생, 일시정지,
+  탐색, 건너뛰기 누름을 꺼냅니다. 부르지 않는 애플리케이션에는 바뀌는 것이 없습니다.
+  (DarkPyonix/compose-rust#1168)
 - **기능.** Windows 창이 보이지 않게 된 때를 알립니다. 최소화되거나 세션이 잠기면
   `WindowEvent.WINDOW_HIDDEN`, 복원·최대화되고 잠금이 풀리면 `WindowEvent.WINDOW_SHOWN` 이 오고, 이유
   (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`)는 `keyCode` 에 담깁니다. Kotlin/Native 와 GraalVM 창 모두 같은
   C 창에서 보내므로, 백그라운드 재생을 고르지 않은 플레이어는 macOS 에서 앱이 가려질 때처럼 멈출 수 있습니다.
   세션 잠금은 `wtsapi32.dll` 을 이름으로 불러 쓰는 `WTSRegisterSessionNotification` 으로 받고(새로 링크할 것
   없음), 창이 없어질 때 등록을 풉니다 (#387).
+- **수정.** Kotlin/Native X11 창의 `pump(ms)` 가 기본 GLib 메인 컨텍스트도 기다리고, 준비된 것을 같은 호출에서
+  X 읽기 뒤, 전달 전에 처리합니다. WebKitGTK 뷰의 이벤트(로드 완료, 스크립트 메시지)가 더 이상 한 턴 늦지
+  않습니다 (#358). GLib 은 `dlopen(RTLD_NOLOAD)` 로 찾고 프로세스가 이미 올렸을 때만 씁니다. 링크하지 않으며,
+  없으면 펌프는 그대로입니다. GLib 콜백 안에서의 펌프는 GLib 을 다시 돌리지 않고, 다른 스레드가 가진 컨텍스트는
+  건드리지 않습니다. `native-linux` 를 링크하는 애플리케이션은 `-ldl -lpthread` 를 링크합니다(glibc 2.34
+  이후에서는 빈 라이브러리).
+- **기능.** Kotlin/Native 와 GraalVM 두 X11 창이 `pump(timeoutMillis, extraDescriptors: IntArray)` 를
+  받습니다. 디스크립터는 X 연결과 같은 poll 에 `POLLIN` 으로 들어가고, 읽을 수 있는 것이 있으면 기다림이
+  끝나며, 펌프는 그것을 읽지 않습니다. 앱 루프가 WebView 호스트의 `pollDescriptors()` 를 기다리는 방법입니다
+  (compose-rust #1127). `pump(timeoutMillis)` 는 디스크립터 없는 같은 호출입니다. GraalVM C 라이브러리는
+  `dxc_native_pump_fds(double, int32_t *fds, int32_t count)` 를 내보내고 `dxc_native_pump` 가 이것에
+  맡깁니다. 기다림이 `select` 가 아닌 `poll` 이라 `FD_SETSIZE` 보다 큰 디스크립터도 기다립니다.
+- **기능.** GraalVM X11 창이 Kotlin/Native 창처럼 네이티브 뷰를 놓습니다. `X11Window.nativeViews` 가
+  `@CFunction` 으로 묶은 linux-shared 의 `x11_native_views.c` 위에 있습니다 (#362). `graalvm-linux` 를 쓰는
+  native image 는 그 파일을 컴파일해 넣고 `-lX11 -lGL` 옆에 `-lXext` 를 링크합니다. SHAPE 호출 때문에
+  `-lXext` 는 필수이고, Kotlin/Native 처럼 서버에 SHAPE 1.1 이 필요합니다. 포커스는 서버가 말하는 대로여서,
+  뷰가 포커스를 가져가도 창의 포커스가 풀리지 않고 `onFocusChanged` 와 `isKey` 는 최상위 창을 따릅니다.
+  `close` 는 창을 닫기 전에 붙인 순서대로 모든 뷰를 떼고, 그 뒤 `parentHandle` 은 0 입니다.
 - **추가.** OS 웹뷰 호스트 (`docs/webview-host.md`, #332). `common` 에 `WebViewHost`, `WebView`,
   페이지 쪽 다리 스크립트(`window.darkpyonix.postMessage` 와 그 `message` 이벤트)가 있습니다. 새
   모듈 `apple-webview` 의 `AppleWebViewHost` 는 시스템 WKWebView 이며, macOS 와 iOS 가 같은
@@ -48,14 +72,40 @@
 - **추가.** 웹뷰 호스트의 iOS: `apple-webview` (전의 `native/macos-webview`, 아직 출시 전) 가 같은
   `AppleWebViewHost` (전의 `MacosWebViewHost`) 를 `iosArm64` 와 `iosSimulatorArm64` 로도 빌드합니다.
   `common` 도 두 타깃으로 빌드됩니다.
+- **바뀐 것.** `apple-webview` 가 더 이상 WebKit 을 링크하지 않습니다 (#384, compose-rust #1127 NFR-2).
+  첫 호스트가 `dlopen` 으로 열고 클래스를 이름으로 찾으므로, 모듈을 링크했지만 웹뷰를 만들지 않는 macOS 나
+  iOS 애플리케이션은 WebKit 을 올리지 않습니다. WebKit 을 올릴 수 없으면 호스트를 만들 때 이유를 말하는
+  `IllegalStateException` 을 던집니다. `apple_webview.m` 을 컴파일하는 native image 도 링크에서
+  `-framework WebKit` 을 뺍니다.
 - **추가.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): Linux 의 웹뷰 호스트
   `LinuxWebViewHost`. 네이티브 뷰 슬롯에 놓이는 GtkPlug 안의 WebKitGTK 4.1 입니다. GTK, WebKitGTK,
   libsoup 은 `dlopen` 으로 열고, 뷰가 있는 동안 창 루프가 `pollDescriptors()` 를 기다리고 `pump()` 를
   부릅니다. Windows 와 Linux 는 하나의 C 계약과 그 위의 Kotlin 계층, 공통 `NativeWebViewHost` 를
   함께 씁니다.
+- **기능.** GraalVM Windows 창이 Kotlin/Native 창처럼 네이티브 뷰를 놓습니다. `Win32GraalWindow.nativeViews`
+  가 같은 `dxc_native_view_*` C 위에 있습니다. `Win32GraalWindow.close` 는 창을 없애기 전에 붙인 순서대로 모든
+  뷰를 떼고, 그 뒤 `parentHandle` 은 0 입니다 (#363).
+- **수정.** Kotlin/Native X11 창의 네이티브 뷰가 공통 계약을 따릅니다 (#361). 각 뷰는 창 자신의 컨테이너 창에
+  들어가, 크기를 바꾸지 않고 잘리며 그리기와 포인터 모두에서 구멍을 둘러 모양이 잡힙니다. 배치는 프레임이
+  표시되기를 기다립니다. 포커스는 서버가 말하는 대로(`XGetInputFocus`)여서 포커스가 뷰로 옮겨도 창의 포커스가
+  풀리지 않습니다. 포인터가 뷰로 들어가면 장면은 `POINTER_EXIT` 를, 구멍으로 들어가면 `POINTER_ENTER` 를
+  받습니다. 호출자가 없앤 뷰의 X 오류가 더 이상 프로세스를 끝내지 않습니다. 서버에 SHAPE 1.1 이 필요하며,
+  없으면 `attach` 가 모든 뷰를 거부하고 표준 오류에 한 번 알립니다. 모듈을 빌드하려면
+  `X11/extensions/shape.h`(libXext 개발 헤더)가 필요합니다. `close` 뒤 `parentHandle` 은 0 입니다.
+- **바뀐 것.** X11 네이티브 뷰의 요청과 오류 트랩이 하나의 C 파일
+  `extended/window/linux-shared/c/x11_native_views.c` 에 있고, `native-linux` 는 이를 klib 에, GraalVM X11
+  창은 이미지에 컴파일해 넣습니다 (#374). `native-linux` 를 링크하는 애플리케이션은 `-lX11 -lXext` 를
+  링크합니다. SHAPE 호출 때문에 `-lXext` 는 필수입니다. 트랩은 프로세스마다 하나인 X 오류 처리기로, 앞의
+  처리기에 이어집니다.
 - **수정.** 구멍이 전부를 덮는 Kotlin/Native X11 네이티브 뷰가 더 이상 통째로 보이지 않습니다.
   GraalVM 창처럼 컨테이너의 그리기·입력 셰이프가 비어 있습니다(#379). 빈 셰이프는 이제 개수 0의
   NULL이 아닌 버퍼로 `dxc_native_view_place`에 전달되며, 헤더는 이를 셰이프를 지우는 NULL과 구분해 적습니다.
+- **바뀐 것.** 네이티브 뷰의 슬롯 로직이 common 의 것, 작은 백엔드 위의 `NativeViewSlots` 입니다.
+  `@InternalWindowApi`(어기면 오류인 opt-in)로 표시되어, 플랫폼 층이 나누지만 약속하지 않는 것입니다.
+  `Win32NativeWindow.nativeViews` 의 타입은 `NativeViews` 입니다 (#363).
+- **없앤 것.** `WindowsNativeViews` 와 `Win32NativeViewsBackend`(windows-shared). 이 저장소 밖에 호출자가
+  없던 공개 타입입니다. `Win32NativeWindow.nativeViews` 와 `Win32GraalWindow.nativeViews` 가 돌려주는
+  `NativeViews` 인터페이스를 쓰세요. `attached` 와 `detachAll` 은 이제 창이 닫을 때 스스로 합니다 (#363).
 - **기능.** GraalVM macOS 창이 Kotlin/Native 창처럼 네이티브 뷰를 놓습니다. `nativeViews` 슬롯은
   장면 위에 있고, Metal 뷰를 담는 평범한 루트 뷰 위에 놓입니다 (#364, #380).
 - **성능.** 스크린 리더가 듣는 동안 장면은 바뀐 것만 알립니다. 시맨틱스가 바뀌면 그 소유자의 트리를,
@@ -128,6 +178,20 @@
   - `app.metainfo.xml.in`은 `{{summary}}`, `{{developer_id}}`, `{{metadata_license}}`를 받고,
     `app.desktop.in`의 `Comment=`는 `{{summary}}`입니다.
 
+### 배포
+
+- **수정.** 포크의 jar 가 라이선스를 라이브러리의 androidx 그룹 아래가 아닌, 배포되는 좌표 아래
+  (`META-INF/org/thisisthepy/compose/<library>/LICENSE.txt`)에 둡니다. androidx 로 돌려보내는 모듈
+  (그 라이선스만 담고 `androidx.compose.runtime:runtime` 에 의존하는 `runtime-desktop`)이 Google 의 jar 와 같은
+  항목을 클래스패스에 두어, ProGuard 와 uber jar 가 그것을 두 번 만났습니다. 이제
+  `extended/compose/check-local.py` 는 `META-INF/androidx/` 아래에 무엇이든 있는 포크 jar 에서 실패합니다. (#315)
+
+- **수정.** 데스크톱 애플리케이션이 skiko-awt 를 하나, 이 포크의 것만 받습니다. `desktop-jvm-<target>` 과 포크의
+  skiko-awt 가 이름을 대는 JetBrains 의 네이티브(`org.jetbrains.skiko:skiko-awt-runtime-<target>`)가 저마다
+  `org.jetbrains.skiko:skiko-awt` 에 의존해, 같은 클래스가 모든 데스크톱 클래스패스에 두 번 있었습니다. ProGuard 와
+  uber jar 는 중복에서 멈췄고, JVM 은 먼저 온 쪽을 올렸습니다. 이제 네이티브에 대한 모든 의존이 `.module` 과
+  `.pom` 에서 그것을 뺍니다(모든 모듈에는 `repoint-desktop-skiko.py`, skiko-awt 자체에는
+  `republish-skiko-awt.py`). (#317)
 ## 1.11.1-ext.6 (2026-11-23)
 
 ### 배포
