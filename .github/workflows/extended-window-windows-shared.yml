@@ -186,16 +186,26 @@ jobs:
             grep -h 'dcomp: drag upload parts' "$log" | sed "s/^/  $name /" || true
           done
 
-      # The route a window takes when nothing asks: the GDI one. DXC_DCOMP=1 alone asks for
-      # DirectComposition (its log is the drag above).
-      - name: The window opens on the GDI route unless DXC_DCOMP=1 asks otherwise
+      # DirectComposition is the window's only route (compose-rust #1175): with DXC_DCOMP
+      # unset, 0 or 1 the window opens on it, and no source of the window reads DXC_DCOMP.
+      - name: The window opens on DirectComposition, whatever DXC_DCOMP says
         shell: bash
         run: |
-          env -u DXC_DCOMP ./out/win32_resize_probe.exe drag > out/probe-default-drag.log 2>&1 || true
-          grep -h 'compose-rust: dcomp: route' out/probe-default-drag.log out/probe-dcomp-drag.log out/probe-gdi-drag.log || true
-          grep -q 'compose-rust: dcomp: route gdi because' out/probe-default-drag.log || { echo "with DXC_DCOMP unset the window did not open on the GDI route" >&2; exit 1; }
-          grep -q 'compose-rust: dcomp: route dcomp because' out/probe-dcomp-drag.log || { echo "with DXC_DCOMP=1 the window did not open on the DirectComposition route" >&2; exit 1; }
-          grep -q 'compose-rust: dcomp: route gdi because' out/probe-gdi-drag.log || { echo "with DXC_DCOMP=0 the window did not open on the GDI route" >&2; exit 1; }
+          set -euo pipefail
+          for asked in unset 0 1; do
+            if [ "$asked" = unset ]; then
+              env -u DXC_DCOMP ./out/win32_resize_probe.exe drag > out/probe-route-$asked.log 2>&1 || true
+            else
+              DXC_DCOMP=$asked ./out/win32_resize_probe.exe drag > out/probe-route-$asked.log 2>&1 || true
+            fi
+            grep -h 'compose-rust: dcomp: route' out/probe-route-$asked.log || true
+            grep -q 'compose-rust: dcomp: route dcomp' out/probe-route-$asked.log || { echo "with DXC_DCOMP $asked the window did not open on DirectComposition" >&2; exit 1; }
+            ! grep -q 'route gdi' out/probe-route-$asked.log || { echo "with DXC_DCOMP $asked the window took a GDI route" >&2; exit 1; }
+          done
+          if grep -nE 'getenv\("DXC_DCOMP"\)' c/*.c c/*.cpp c/*.h; then
+            echo "the window still reads DXC_DCOMP" >&2
+            exit 1
+          fi
 
       # Issue 245: a step of a drag drawn in WM_SIZE leaves the window with its new rectangle
       # and the picture of the step before for the length of the draw, and a composition in
