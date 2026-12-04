@@ -181,8 +181,6 @@ Read when a window opens. The defaults are what the probe runs below measured.
 | `DXC_DCOMP_SHRINK_WAIT` | `commit` (default), `flush`, `none`, `hold` | What a frame shown before a smaller rectangle waits for: DWM taking the commit, that and one composition, nothing, or nothing with the window held at the last frame DWM took during a drag. |
 | `DXC_DCOMP_DRAG` | `sized` (default), `order` | A drag step's way to the screen: every step the same (wait, write, rectangle, commit), or the earlier order by size. |
 | `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` | `1` | A drag step skips `WaitForCommitCompletion` before its write, for measuring one wait a step with `DXC_DCOMP_SURFACES=3`. |
-| `DXC_DCOMP_GROW` | `wmsize` (default), `ahead`, `ahead-noflush`, `wmsize-flush` | When a size change that only grows (a maximise) outside a drag is committed: in `WM_SIZE` after the rectangle, or before it in `WM_NCCALCSIZE`. For measuring #319. |
-| `DXC_DCOMP_TRANSITIONS` | `0` | Turns DWM's transitions off for the window (`DWMWA_TRANSITIONS_FORCEDISABLED`). For measuring #319. |
 | `DXC_DCOMP_BACKING` | `0` | No backing behind the frame. |
 | `DXC_DCOMP_DRAG_RULE` | `1` | With `DXC_DCOMP_DRAG=order`: wait for a composition before each drag step, as the removed GDI route did. |
 | `DXC_DRAG_FLUSH` | `0` | Leaves out the wait for a composition before a drag step. |

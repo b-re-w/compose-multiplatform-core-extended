@@ -19,21 +19,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   route's swapchain child, are gone too. The resize probe's gates the GDI route had (the bounds
   judge, the judged drags at 2 %, every drag settling within 2 px) are now DirectComposition's.
 
-- **Work in progress (#319).** On the Windows window's DirectComposition route, a maximise
-  still shows one wrong frame on windows-2025. The frame and the rectangle reach DWM by separate
-  ways, and Windows gives a maximise no resize token for the synchronized commit to hold the
-  rectangle with. `DXC_DCOMP_GROW` chooses when a growth outside a drag is committed, for
-  measuring (from #320):
-  - `wmsize`, the default, commits in `WM_SIZE`, after the rectangle, as before. It showed the
-    old frame in the maximised rectangle on 15 of 24 maximises (fork-train-16) and 19 of 24 on
-    windows-2025, none on windows-2022 (run 45939620888).
-  - `ahead` commits in `WM_NCCALCSIZE`, after a wait for a composition, before the rectangle. It
-    showed the maximised frame cut to the old rectangle on every maximise (fork-train-17), so it
-    is not the default.
-  - `ahead-noflush` and `wmsize-flush` move the commit within a composition interval.
-  `DXC_DCOMP_TRANSITIONS=0` turns DWM's transitions off for the window, and the window says
-  whether the system animates a maximise. The Windows workflow measures each way, with and
-  without transitions, by the bounds judge and the strips.
+- **Change.** A size change that only grows (a maximise) outside a drag has one way to the
+  screen on the DirectComposition route: its frame, drawn ahead, is committed in `WM_SIZE` after
+  the rectangle. #320 measured three more timings (run 45939620888, 24 maximises each): a commit
+  before the rectangle was cut by the old one on every maximise on both runners, and a
+  composition's wait before the commit (16 + 2 wrong of 24 on windows-2025) was no better than
+  none (19 of 24). None of them is kept, and no variable selects one. A maximise on
+  windows-2025 still shows a wrong frame now and then (#319).
 
 ### Base and coordinates
 
