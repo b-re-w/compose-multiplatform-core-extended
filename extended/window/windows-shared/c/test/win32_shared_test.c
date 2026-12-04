@@ -1513,18 +1513,18 @@ static void dcomp_switch_is_gone(void) {
 
 // The window library's test seam: while set, an open acts as if DirectComposition could not
 // be set up. Defined in win32_window.c and kept out of the public header.
-extern void dxc_native_window_fail_composition_for_test(int32_t fail);
+extern void dxc_test_fail_composition(int32_t fail);
 
 // Where DirectComposition cannot be set up, the open fails with DXC_OPEN_COMP_FAILED (13) and
 // leaves no window behind. There is no quiet GDI window instead.
 static void dcomp_failure_fails_the_open(void) {
     if (!real_windows_ok) { printf("skip: dcomp_failure_fails_the_open\n"); return; }
     int32_t before = dxc_native_window_count();
-    dxc_native_window_fail_composition_for_test(1);
+    dxc_test_fail_composition(1);
     struct dxc_native_window w;
     memset(&w, 0, sizeof w);
     int32_t result = dxc_native_window_open("dcomp failed", 320, 240, &w);
-    dxc_native_window_fail_composition_for_test(0);
+    dxc_test_fail_composition(0);
     CHECK(result == 13);
     CHECK(dxc_native_window_count() == before);
     if (result == 0) {
