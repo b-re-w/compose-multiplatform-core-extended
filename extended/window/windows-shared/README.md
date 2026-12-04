@@ -186,8 +186,9 @@ below.
 
 ## Native views
 
-`WindowsNativeViews` (common's `NativeViews`, compose-rust FR-81), over `dxc_native_view_*` in
-`c/win32_window.c`, with its arithmetic and focus rules in `c/win32_native_views.h`. The
+`Win32NativeWindow.nativeViews` (common's `NativeViews`, compose-rust FR-81) is common's slot
+logic, `NativeViewSlots`, over `dxc_native_view_*` in `c/win32_window.c`
+(`Win32CNativeViewsBackend`), with its arithmetic and focus rules in `c/win32_native_views.h`. The
 application makes an HWND against `dxc_native_view_parent` (the window) and hands it over; the
 window puts it in a container, a child window of its own with `WS_CLIPSIBLINGS`, above every
 slot attached before it. The container is the slot's frame cut to its clip; the view inside
