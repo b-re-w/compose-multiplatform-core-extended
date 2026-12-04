@@ -107,6 +107,15 @@ jobs:
             -framework Carbon -framework ApplicationServices
           build/native/appkit_window_test
 
+      - name: The window's native view slots on a real window
+        # Places, cuts, shows, focuses and detaches NSViews in the window's slot root, and checks
+        # where clicks, moves and scrolls go (#364; the twin of native/macos's NativeViewSlotTest).
+        run: |
+          cc -O0 -fobjc-arc -o build/native/appkit_native_views_test graalvm/graalvm-macos/native/appkit_native_views_test.m \
+            -framework AppKit -framework Metal -framework QuartzCore -framework CoreVideo \
+            -framework Carbon -framework ApplicationServices
+          build/native/appkit_native_views_test
+
       - name: Cache the Kotlin toolchain and Maven dependencies
         uses: actions/cache@v4
         with:

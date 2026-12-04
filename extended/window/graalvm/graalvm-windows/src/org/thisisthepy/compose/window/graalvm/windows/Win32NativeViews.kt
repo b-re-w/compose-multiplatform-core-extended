@@ -9,6 +9,12 @@ import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewRegion
 import org.thisisthepy.compose.window.NativeViewSlotsBackend
 
+/**
+ * Whether this window module places native views ([Win32GraalWindow.nativeViews]), readable
+ * before a window is open, as graalvm-macos's constant of the same name is.
+ */
+const val NATIVE_VIEWS_SUPPORTED: Boolean = true
+
 // The native view calls of the shared C (windows-shared/c/win32_window.c, dxc_native_view_*),
 // the same the Kotlin/Native window makes through cinterop. Each names its window, so none
 // needs the window selected.
