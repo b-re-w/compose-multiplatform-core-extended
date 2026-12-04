@@ -109,6 +109,18 @@ enum {
     DXC_EVENT_POINTER_EXIT = 22,
     // A reader asked a control to do something; see the header.
     DXC_EVENT_ACCESSIBILITY_ACTION = 23,
+    // FR-96: the window can no longer be seen (minimised, or the session locked), or can be
+    // seen again. Sent when the first reason begins and when the last one ends; `key_code`
+    // holds the DXC_HIDDEN_* bits still in force (0 on WINDOW_SHOWN). common's WindowEvent
+    // has the same numbers.
+    DXC_EVENT_WINDOW_HIDDEN = 25,
+    DXC_EVENT_WINDOW_SHOWN = 26,
+};
+
+// Why a window is hidden, the bits of a WINDOW_HIDDEN event's `key_code`.
+enum {
+    DXC_HIDDEN_MINIMISED = 1,
+    DXC_HIDDEN_SESSION_LOCKED = 2,
 };
 
 // Room for what an input method is composing, which is a syllable or a word and never a
@@ -438,6 +450,10 @@ struct DxcWin {
     int activation_pending;
     int moved_pending;
     int destroyed;
+    // FR-96: what hides the window (DXC_HIDDEN_* bits) as last reported, and whether it was
+    // registered for session notifications (WTSRegisterSessionNotification), to unregister.
+    int32_t hidden_reasons;
+    int session_notified;
     int counted;          // holds a place in the process-wide state until it is destroyed
     int has_position;     // the application named where the window opens
     int32_t position_x;   // screen points
@@ -916,6 +932,72 @@ static void dxc_push_event(struct dxc_event event) {
         dxc_events[dxc_event_head] = event;
         dxc_event_head = (dxc_event_head + 1) % DXC_EVENT_CAPACITY;
     }
+}
+
+// ---------------------------------------------------------------------------
+// FR-96: whether the window can be seen
+// ---------------------------------------------------------------------------
+//
+// Windows has no application background. What an application can be told instead is that its
+// window cannot be seen: minimised, or behind a locked session. WINDOW_HIDDEN is queued when
+// the first of those begins and WINDOW_SHOWN when the last ends, so a player that did not ask
+// to keep playing in the background can pause and resume on them.
+
+#ifndef WM_WTSSESSION_CHANGE
+#define WM_WTSSESSION_CHANGE 0x02B1
+#endif
+#ifndef WTS_SESSION_LOCK
+#define WTS_SESSION_LOCK 0x7
+#endif
+#ifndef WTS_SESSION_UNLOCK
+#define WTS_SESSION_UNLOCK 0x8
+#endif
+// wtsapi32.h's NOTIFY_FOR_THIS_SESSION: only the session the window is in.
+#define DXC_NOTIFY_FOR_THIS_SESSION 0
+
+static void dxc_set_hidden_reason(int32_t reason, int on) {
+    int32_t before = dxc_w->hidden_reasons;
+    int32_t after = on ? (before | reason) : (before & ~reason);
+    dxc_w->hidden_reasons = after;
+    if ((before == 0) == (after == 0)) return;
+    struct dxc_event event;
+    memset(&event, 0, sizeof event);
+    event.kind = after != 0 ? DXC_EVENT_WINDOW_HIDDEN : DXC_EVENT_WINDOW_SHOWN;
+    event.key_code = after;
+    dxc_push_event(event);
+}
+
+typedef BOOL (WINAPI *dxc_wts_register_fn)(HWND, DWORD);
+typedef BOOL (WINAPI *dxc_wts_unregister_fn)(HWND);
+static dxc_wts_register_fn dxc_wts_register;
+static dxc_wts_unregister_fn dxc_wts_unregister;
+
+// wtsapi32 is loaded by name, as dwmapi and advapi32 are: no import library to link.
+static void dxc_wts_resolve(void) {
+    static int resolved;
+    if (resolved) return;
+    resolved = 1;
+    HMODULE wts = LoadLibraryW(L"wtsapi32.dll");
+    if (wts != NULL) {
+        dxc_wts_register = (dxc_wts_register_fn)(void *)GetProcAddress(wts, "WTSRegisterSessionNotification");
+        dxc_wts_unregister = (dxc_wts_unregister_fn)(void *)GetProcAddress(wts, "WTSUnRegisterSessionNotification");
+    }
+}
+
+// Asks for WM_WTSSESSION_CHANGE. Where it cannot be had, a lock is simply not reported.
+static void dxc_session_notify_start(HWND window, DxcWin *win) {
+    dxc_wts_resolve();
+    if (dxc_wts_register != NULL && dxc_wts_register(window, DXC_NOTIFY_FOR_THIS_SESSION)) {
+        win->session_notified = 1;
+    }
+}
+
+// Taken away in WM_DESTROY, while the handle is still the window's.
+static void dxc_session_notify_stop(HWND window, DxcWin *win) {
+    if (win->session_notified && dxc_wts_unregister != NULL) {
+        dxc_wts_unregister(window);
+    }
+    win->session_notified = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -5440,6 +5522,11 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         break;
     case WM_SIZE:
         dxc_w->moved_pending = 1;
+        // FR-96: minimised hides the window; restored or maximised shows it again. Other kinds
+        // (SIZE_MAXSHOW, SIZE_MAXHIDE) are about other windows and change nothing.
+        if (wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) {
+            dxc_set_hidden_reason(DXC_HIDDEN_MINIMISED, wparam == SIZE_MINIMIZED);
+        }
         dxc_state_marks[DXC_STATE_SIZE] = dxc_now_ms();
         if (wparam != dxc_last_size_kind &&
             (wparam == SIZE_MAXIMIZED || wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED)) {
@@ -5512,6 +5599,13 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             dxc_apply_color_scheme(window);
         }
         break;
+    case WM_WTSSESSION_CHANGE:
+        // FR-96: the session this window is in was locked or unlocked. Every other change
+        // (connects, logons, remote control) says nothing about whether it can be seen.
+        if (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK) {
+            dxc_set_hidden_reason(DXC_HIDDEN_SESSION_LOCKED, wparam == WTS_SESSION_LOCK);
+        }
+        return 0;
     case WM_CLOSE:
         // The application decides when a window goes where it has asked to be told: it hears
         // the request, and closes the window itself or leaves it open. A window nobody asked
@@ -5527,6 +5621,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         return 0;
     case WM_DESTROY:
         dxc_comp_sync_stop();
+        dxc_session_notify_stop(window, dxc_w);
         // The native views are the caller's: taken out before the window's children are
         // destroyed with it, which happens after this message (every child still exists
         // while it is handled).
@@ -7105,6 +7200,8 @@ static int32_t dxc_open_window(
     if (window == NULL) {
         return 2;
     }
+    // FR-96: told when the session locks, so the window can say it cannot be seen.
+    dxc_session_notify_start(window, dxc_w);
 
     // The size that was asked for is in points, and the window was made in whatever
     // Windows took those numbers to be. Now that there is a window there is a monitor to

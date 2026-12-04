@@ -393,3 +393,16 @@ done in the window. It is written to the window's event queue as
 when the renderer drains the queue, on the same thread as a click. A new value is kept beside
 the event, because it can be longer than an event's text, and read with
 `dxc_native_take_accessibility_argument`, one per SET_VALUE event, oldest first.
+
+## Whether the window can be seen (FR-96)
+
+Windows has no application background, so the window reports what stands in for it: it cannot
+be seen. `WM_SIZE` with `SIZE_MINIMIZED` and `WM_WTSSESSION_CHANGE` with `WTS_SESSION_LOCK` each
+set a reason (`DXC_HIDDEN_MINIMISED`, `DXC_HIDDEN_SESSION_LOCKED`); `SIZE_RESTORED` or
+`SIZE_MAXIMIZED` and `WTS_SESSION_UNLOCK` clear it. `DXC_EVENT_WINDOW_HIDDEN` is queued when the
+first reason is set and `DXC_EVENT_WINDOW_SHOWN` when the last is cleared, with the reasons still
+in force in `key_code`; common's `WindowEvent.WINDOW_HIDDEN` / `WINDOW_SHOWN` carry them on. The
+window asks for session changes with `WTSRegisterSessionNotification(NOTIFY_FOR_THIS_SESSION)`
+when it is made and takes that back in `WM_DESTROY`; `wtsapi32.dll` is loaded by name, so there
+is no import library to link. Where it cannot be loaded, a lock is not reported and minimise
+still is.

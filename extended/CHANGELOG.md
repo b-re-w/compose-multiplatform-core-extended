@@ -19,6 +19,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** The Windows window says when it cannot be seen: `WindowEvent.WINDOW_HIDDEN` when it
+  is minimised or its session is locked, and `WindowEvent.WINDOW_SHOWN` when it is restored or
+  maximised and unlocked again, with the reasons (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`) in
+  `keyCode`. Both the Kotlin/Native and the GraalVM window send them, from the one C window, so a
+  player that did not opt into background playback can pause as it does when a macOS application
+  is hidden. The session lock comes from `WTSRegisterSessionNotification`, loaded from
+  `wtsapi32.dll` by name (nothing new to link) and unregistered when the window is destroyed (#387).
 - **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
   `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
   detaches every view, in the order attached, before it destroys the window, and
