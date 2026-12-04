@@ -1,0 +1,16 @@
+# The X11 pump's GLib iteration (#358, ../../../docs/x11-glib-pump.md): C of ours in
+# include/dxc_glib_pump.c, compiled into this klib below `---`.
+#
+# GLib is neither linked nor needed to build: the C finds it with
+# dlopen("libglib-2.0.so.0", RTLD_NOLOAD) and restates the few types it passes, so a process
+# without GLib runs as before. -ldl and -lpthread are for glibc before 2.34, where dlopen and
+# pthread lived in their own libraries; on later glibc those are empty stubs.
+package = glibpump
+
+headers = dxc_glib_pump.h
+headerFilter = dxc_glib_pump.h
+
+linkerOpts = -ldl -lpthread
+
+---
+#include "dxc_glib_pump.c"

@@ -19,6 +19,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** The Kotlin/Native X11 window's `pump(ms)` also waits on the default GLib main
+  context and dispatches what it has ready in the same call, after the X read and before
+  delivery, so a WebKitGTK view's events (load finished, script messages) are no longer a turn
+  late (#358). GLib is found with `dlopen(RTLD_NOLOAD)` and used only when the process has
+  loaded it; it is not linked, and without it the pump is unchanged. A pump from inside a GLib
+  callback does not iterate GLib again, and a context another thread owns is left alone. An
+  application that links `native-linux` links `-ldl -lpthread` (empty on glibc 2.34 and later).
 - **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
   `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
   detaches every view, in the order attached, before it destroys the window, and
