@@ -20,3 +20,5 @@ modules:
   - windows-shared
   - windows-webview
   - linux-webview
+  - android-webview
+  - android-webview-probe

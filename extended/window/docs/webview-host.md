@@ -347,13 +347,42 @@ through cinterop and by `cc` for the native image.
 
 ### 6.4 Android: android.webkit.WebView
 
+The module `android-webview` (`org.thisisthepy.compose.window:android-webview`,
+`AndroidWebViewHost(context)`).
+
 - **Where:** the fork's window modules have no Android window. Android's view tree already hosts
-  views (compose-rust places them with `AndroidView`). So the Android backend is the same
-  `WebView` interface over `android.webkit.WebView`, in the module's Android target, made with
-  the host's `Context`.
-- **Resources:** custom schemes through `shouldInterceptRequest`.
-- **Bridge:** `WebMessagePort` or `addJavascriptInterface`, only on the app's own origin.
+  views (compose-rust places them with `AndroidView`). A view's handle is a number;
+  `AndroidWebViewHost.viewOf(handle)` gives the `WebView` to place.
+- **No C:** the backend implements `NativeWebViewBackend` in Kotlin over the `WebView`, so
+  common's `NativeWebViewHost` (bridge script, origins, custom-scheme requests) is the same as on
+  every other system.
+- **androidx.webkit:** `addDocumentStartJavaScript` for the §6.6 script and the caller's scripts,
+  `addWebMessageListener` for the bridge (it says which origin and whether the main frame sent a
+  message, which `addJavascriptInterface` cannot), and `ProfileStore` for a named profile. A
+  WebView without the first two is reported as unavailable, with the WebView's version.
+- **Resources:** custom schemes through `shouldInterceptRequest`, which runs on a WebView worker
+  thread that waits for the answer; requests still waiting are cancelled when the main frame
+  navigates on (by the page or the application) and on destroy.
+- **Custom schemes are https hosts:** Android's WebView gives a page on `app://probe/` the bare
+  origin `app://` and refuses `fetch()` to the scheme. So, as Tauri does, a custom scheme is
+  served from an https host under `.localhost`, which the WebView never asks the network for:
+  `app://probe/x` is loaded as `https://probe.app.localhost/x`, and every URL the backend reports
+  (requests, loads, navigation, messages, the source) is turned back. Handlers and common's layer
+  see `app://` as on every system; the page sees the https form. A page reaches its own scheme
+  with relative URLs, which work the same on every system.
+- **Scripts:** `evaluateJavascript` answers a thrown error as `null`, so each script runs inside
+  a `try` whose `catch` returns a marked value, read back as the failure.
+- **Profile:** a named profile where the WebView has `MULTI_PROFILE`; otherwise, and with no
+  name, the application's one store (Android keeps no per-view store).
 - **Focus and IME:** Android's own: the WebView is an ordinary focusable view.
+- **New windows:** `setSupportMultipleWindows` and `javaScriptCanOpenWindowsAutomatically`, so
+  `window.open()` and `target=_blank` reach `onCreateWindow` with or without a gesture. There
+  `hitTestResult` is empty for a script's window, so the host hands the page a throwaway
+  `WebView` whose first URL (`shouldOverrideUrlLoading`, else `onPageStarted`) is reported once
+  as `onNewWindowRequested`; the throwaway is then stopped and destroyed, and no window shows.
+  A bare `window.open()` loads no URL: its throwaway is destroyed after 1 s with no URL (not at
+  its first `onPageFinished`, which a blank page can reach before the real URL is asked for),
+  and nothing is reported. Any still held go with the view.
 
 ### 6.5 iOS: WKWebView
 
@@ -447,6 +476,10 @@ page where it is put, by pixels; a custom scheme answered from another thread, o
 cancelled request; a denied navigation; destroy), `LinuxWebViewHostTest`, and common's
 `NativeWebViewHostTest` for the layer both systems share
 (`.github/workflows/extended-window-linux-webview.yml`).
+
+Android: `android-webview-probe`, an app that runs the same checks on an emulator's WebView
+(API 34) and writes them to logcat, which `.github/workflows/extended-window-android-webview.yml`
+reads (`run-probe.sh`), and `AndroidScriptsTest` for the script wrapping.
 
 Native image: `graalvm/graalvm-webview` (`GraalWebViewHost`) calls the same C by name. Its
 workflow compares the struct offsets it uses with `dxc_webview.h`'s static assertions (which
