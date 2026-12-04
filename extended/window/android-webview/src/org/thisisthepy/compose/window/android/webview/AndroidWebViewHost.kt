@@ -294,8 +294,8 @@ private class AndroidView(
         // No window opens. hitTestResult is empty for window.open() and a script's target=_blank,
         // so the page's new window is a throwaway WebView whose first load names the URL; it is
         // reported once, and the WebView stopped and destroyed, never shown. A bare window.open()
-        // loads no URL: its throwaway goes at its first onPageFinished (about:blank) or after
-        // POPUP_WAIT_MS, reporting nothing. Any still held go with the host's destroy().
+        // loads no URL: its throwaway goes after POPUP_WAIT_MS, reporting nothing. Not at its
+        // first onPageFinished: a blank page can finish before the real URL is asked for. Any still held go with the host's destroy().
         override fun onCreateWindow(view: WebView, isDialog: Boolean, isUserGesture: Boolean, resultMsg: Message): Boolean {
             if (dead) return false
             val popup = WebView(view.context)
@@ -313,10 +313,6 @@ private class AndroidView(
 
                 override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                     caught(url)
-                }
-
-                override fun onPageFinished(view: WebView, url: String?) {
-                    if (!first.taken) main.post { popups.drop(popup) }
                 }
             }
             main.postDelayed({ if (!first.taken) popups.drop(popup) }, POPUP_WAIT_MS)
