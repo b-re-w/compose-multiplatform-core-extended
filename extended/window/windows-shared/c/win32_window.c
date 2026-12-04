@@ -3420,8 +3420,9 @@ static int dxc_comp_drag_rule;
 // and the commit usually land in the same composition. That is a rate, not a guarantee: the
 // rectangle (USER32) and the commit are still two changes to DWM, and one of 79 origin-moving
 // steps in run 44985517612 split even right after the flush. Where a grown rectangle is composed
-// before its frame, the backing (win32_dcomp.cpp) shows the frame's edge colour there instead of
-// the desktop; a split on a step that moves the origin still slides the picture. Only a commit
+// before its frame, the desktop shows beside the old picture for that composition (nothing in the
+// composition reaches past the frame, #319); a split on a step that moves the origin slides the
+// picture. Only a commit
 // that carries the rectangle with the frame (the private synchronized commit, the #175 spike)
 // removes the split itself (dxc_comp_sync_start, where Windows offers it).
 //
