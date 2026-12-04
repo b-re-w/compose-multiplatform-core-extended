@@ -1,7 +1,8 @@
 // Finds the vertical resize probe's magenta marker square in one column of an RGBA image.
 //
-// Plain C with no AppKit, so appkit_vprobe_marker_test.c can feed it synthetic pixels.
-// VerticalResizeProbe.kt (the Kotlin/Native path) carries the same rule; keep them in step.
+// Plain C with no AppKit, so test/appkit_vprobe_marker_test.c can feed it synthetic pixels.
+// The one implementation of the rule: the GraalVM probe (appkit_vresize_probe.h) includes it,
+// and the Kotlin/Native probe (VerticalResizeProbe.kt) calls it through native/macos/cinterop/vprobe.def.
 #ifndef DXC_APPKIT_VPROBE_MARKER_H
 #define DXC_APPKIT_VPROBE_MARKER_H
 
@@ -9,7 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-static int dxc_vprobe_is(const uint8_t *p, int r, int g, int b) {
+static inline int dxc_vprobe_is(const uint8_t *p, int r, int g, int b) {
     return abs(p[0] - r) < 48 && abs(p[1] - g) < 48 && abs(p[2] - b) < 48;
 }
 
@@ -27,8 +28,8 @@ typedef struct {
  * are not the square, and the stamp read below one decodes to garbage. A taller run is
  * accepted, as before.
  */
-static dxc_vprobe_marker dxc_vprobe_find_marker(const uint8_t *rgba, size_t width, size_t height,
-                                                long column, long side) {
+static inline dxc_vprobe_marker dxc_vprobe_find_marker(const uint8_t *rgba, size_t width, size_t height,
+                                                       long column, long side) {
     dxc_vprobe_marker m = {-1, -1, 0, -1};
     if (column < 0 || column >= (long)width) return m;
     long start = -1;

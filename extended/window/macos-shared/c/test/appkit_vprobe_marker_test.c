@@ -1,7 +1,7 @@
 // The vertical resize probe's marker search, fed synthetic columns of pixels.
 //
-// Plain C with no AppKit, so it runs anywhere: cc appkit_vprobe_marker_test.c && ./a.out
-#include "appkit_vprobe_marker.h"
+// Plain C with no AppKit, so it runs anywhere: cc test/appkit_vprobe_marker_test.c && ./a.out
+#include "../appkit_vprobe_marker.h"
 
 #include <stdio.h>
 

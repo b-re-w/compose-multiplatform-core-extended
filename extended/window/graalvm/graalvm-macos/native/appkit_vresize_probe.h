@@ -32,7 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-#include "appkit_vprobe_marker.h"
+#include "../../../macos-shared/c/appkit_vprobe_marker.h"
 
 // Where the marks are, in points from the frame's top left (the cyan one from its bottom).
 #define DXC_VPROBE_MARK_X 40
