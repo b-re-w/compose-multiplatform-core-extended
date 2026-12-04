@@ -175,14 +175,24 @@ jobs:
         run: |
           set -o pipefail
           ./kotlin test -p macosArm64 -m apple-webview
-          # The Kotlin test binary links the klib and names no WebKit either (#384).
-          find build -type f -name '*.kexe' -path '*apple-webview*' | while read -r kexe; do
+          # The Kotlin test binary links the klib and names no WebKit either (#384). Amper links
+          # it in build/tasks/_<module>_link<Platform>TestDebug/<module>_test.kexe. No binary
+          # found is a failure, never a pass.
+          kexes="$(find build/tasks -type f -name '*.kexe' -path '*/_apple-webview_linkMacosArm64Test*/*' 2>/dev/null || true)"
+          if [ -z "$kexes" ]; then
+            echo "::error::no apple-webview macOS test .kexe under build/tasks/_apple-webview_linkMacosArm64Test*"
+            find build/tasks -name '*.kexe' 2>/dev/null || true
+            exit 1
+          fi
+          while read -r kexe; do
             echo "otool -L $kexe"
-            if otool -L "$kexe" | grep -q 'WebKit'; then
+            linked="$(otool -L "$kexe")"
+            echo "$linked"
+            if grep -q 'WebKit' <<< "$linked"; then
               echo "::error::$kexe links WebKit"
               exit 1
             fi
-          done
+          done <<< "$kexes"
           # The iOS WebKit test, in its host app. Its runner calls each @Test of the test class;
           # a test it does not name would not run.
           tests="$(grep -c '@Test' apple-webview/test@ios/AppleWebViewIosTest.kt)"
