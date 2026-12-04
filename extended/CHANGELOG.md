@@ -33,7 +33,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
   from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
   `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
-  this replaces, are gone. The probe gates the frames at each handoff.
+  this replaces, are gone. The synchronized commit (the interop compositor's device, the resize
+  token, `DXC_DCOMP_SYNC`) is gone too: a size change commits nothing, so it had nothing left to
+  carry. The probe gates the frames at each handoff.
 
 ### Base and coordinates
 

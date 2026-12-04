@@ -78,7 +78,9 @@ token only inside the size-move loop: every maximise, restore, first show and pl
 `SetWindowPos` logged `no resize token` (run 47338589144 and every later windows-2025 run), and
 turning the synchronized commit off changed nothing for them (run 47307919692, windows-2025:
 maximise 19 of 24 wrong frames either way). There is no supported way to put a maximise or a
-shell snap inside that loop, and nothing at all before build 22000. So a frame committed for a
+shell snap inside that loop, and nothing at all before build 22000. With every size change in
+the redirection surface nothing is committed during one, so the synchronized commit (and
+`DXC_DCOMP_SYNC`) is gone; the device is `DCompositionCreateDevice2`'s on every Windows. So a frame committed for a
 size change landed a composition apart from its rectangle, in whichever order the build gave
 (run 47352794065): on windows-2025 the commit first (the 1024x720 frame cut to the restored
 rectangle with its invisible borders, x 8-638 y 1-478; on restore the restored frame inside the
