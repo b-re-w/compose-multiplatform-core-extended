@@ -68,6 +68,7 @@
 #include "win32_buttons.h"
 #include "win32_resize.h"
 #include "win32_adapter.h"
+#include "win32_route.h"
 #include "win32_wheel.h"
 #include "win32_keys.h"
 #include "win32_ime_text.h"
@@ -293,11 +294,11 @@ struct DxcWin {
 
     HWND window;
     IDXGISwapChain1 *swapchain;
-    // DirectComposition, the only route: the window has no GDI redirection surface
-    // (WS_EX_NOREDIRECTIONBITMAP) and no child window, and shows one DirectComposition visual
+    // DirectComposition, the only route: at rest the window shows one DirectComposition visual
     // whose content is a virtual surface (win32_dcomp.h). Every frame is written into the
     // surface and committed: the frame, the surface's size and the visual's clip reach DWM
-    // with that commit as one change. The swapchain made on this route is never shown; it is
+    // with that commit as one change. During a size change the visual is taken off and the
+    // frames are painted into the window's GDI redirection surface (win32_route.h, #319). The swapchain made on this route is never shown; it is
     // the handle the renderer passes back with each frame. 1 once the visual is on the window
     // (dxc_open_window); a window that cannot have it does not open.
     int on_comp;
@@ -305,26 +306,10 @@ struct DxcWin {
     // The size of the surface's last frame.
     int32_t comp_surface_width;
     int32_t comp_surface_height;
-    // The size whose CPU frame drawn ahead is already in the surface, and whether it was also
-    // committed there (in WM_NCCALCSIZE), so WM_SIZE has nothing left to send.
-    int32_t comp_staged_width;
-    int32_t comp_staged_height;
-    int comp_staged_committed;
     // A frame has been shown, so WM_PAINT has nothing to draw: the visual keeps it.
     int comp_presented;
     int comp_commit_failed;
     int comp_first_show_logged;
-    // The synchronized commit (Windows 11; dxc_comp_sync_start): whether it is on for this window,
-    // the hidden zero-size child that makes Windows issue resize tokens, the token of the size
-    // change in progress, whether the commit of that change waits for the posted
-    // DXC_WM_SYNC_COMMIT, and counts for the closing line.
-    int comp_sync_on;
-    HWND comp_sync_child;
-    HANDLE comp_sync_token;
-    int comp_sync_pending;
-    long comp_sync_changes;
-    long comp_sync_tokens;
-    long comp_sync_commits;
     // The Direct3D 11 device the surface is written with. Native (comp_native): a device of its
     // own on the same adapter, made with D3D11CreateDevice; the GPU frame reaches it through the
     // draw texture shared from Direct3D 12 and a shared fence (comp_fence12, comp_fence11).
@@ -401,6 +386,9 @@ struct DxcWin {
     int last_validated;
     LARGE_INTEGER blit_time;
     int cpu_mode;
+    // Where frames go: the composition visual at rest, the redirection surface during a size
+    // change (win32_route.h, #319).
+    struct dxc_route route;
     HDC dib_dc;
     HBITMAP dib;
     HGDIOBJ dib_previous;
@@ -479,16 +467,9 @@ struct DxcWin {
 #define dxc_comp (dxc_w->comp)
 #define dxc_comp_surface_width (dxc_w->comp_surface_width)
 #define dxc_comp_surface_height (dxc_w->comp_surface_height)
-#define dxc_comp_staged_width (dxc_w->comp_staged_width)
-#define dxc_comp_staged_height (dxc_w->comp_staged_height)
-#define dxc_comp_staged_committed (dxc_w->comp_staged_committed)
 #define dxc_comp_presented (dxc_w->comp_presented)
 #define dxc_comp_commit_failed (dxc_w->comp_commit_failed)
 #define dxc_comp_first_show_logged (dxc_w->comp_first_show_logged)
-#define dxc_comp_sync_on (dxc_w->comp_sync_on)
-#define dxc_comp_sync_child (dxc_w->comp_sync_child)
-#define dxc_comp_sync_token (dxc_w->comp_sync_token)
-#define dxc_comp_sync_pending (dxc_w->comp_sync_pending)
 #define dxc_comp_native (dxc_w->comp_native)
 #define dxc_comp_surfaces (dxc_w->comp_surfaces)
 #define dxc_comp_device (dxc_w->comp_device)
@@ -546,6 +527,7 @@ struct DxcWin {
 #define dxc_last_validated (dxc_w->last_validated)
 #define dxc_blit_time (dxc_w->blit_time)
 #define dxc_cpu_mode (dxc_w->cpu_mode)
+#define dxc_route_state (dxc_w->route)
 #define dxc_dib_dc (dxc_w->dib_dc)
 #define dxc_dib (dxc_w->dib)
 #define dxc_dib_previous (dxc_w->dib_previous)
@@ -595,6 +577,7 @@ static void dxc_select_swapchain(void *swapchain);
 static void dxc_select_queue(void *queue);
 // The native view slots, at the end of this file.
 static void dxc_nv_apply(DxcWin *win);
+static void dxc_nv_exclude(DxcWin *win, HDC dc);
 static void dxc_nv_turn(void);
 static void dxc_nv_detach_all(DxcWin *win);
 static void dxc_nv_activated(DxcWin *win, HWND window, int active);
@@ -3322,59 +3305,38 @@ void dxc_native_raster_end(void) {
     dxc_raster_copy();
 }
 
+static int dxc_gdi_copy(int32_t width, int32_t height);
 static void dxc_comp_raster_copy(void);
 
 /**
- * The frame in the bitmap to the screen: written into the composition surface, presented and
- * committed (dxc_comp_raster_copy). There is no GDI surface to copy into.
+ * The frame in the bitmap to the screen, before the message that asked for it returns: into
+ * the redirection surface during a size change, into the composition surface at rest
+ * (win32_route.h, #319).
  */
 static void dxc_raster_copy(void) {
+    if (dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_REDIRECTION) {
+        // The native views are moved first and the copy is cut around where they now are.
+        dxc_nv_apply(dxc_w);
+        LARGE_INTEGER copy_started;
+        QueryPerformanceCounter(&copy_started);
+        dxc_last_blit = dxc_gdi_copy(dxc_raster_width, dxc_raster_height);
+        dxc_step_copy_ms = dxc_elapsed_ms(copy_started);
+        if (dxc_last_blit) {
+            dxc_presented_width = dxc_raster_width;
+            dxc_presented_height = dxc_raster_height;
+        } else {
+            fprintf(stderr, "compose-rust: resize-mode: skipped frame %dx%d because the blit failed\n",
+                    (int)dxc_raster_width, (int)dxc_raster_height);
+        }
+        return;
+    }
     dxc_comp_raster_copy();
     // The native views move with the commit of the frame they were laid out in.
     dxc_nv_apply(dxc_w);
 }
 
-// The one path a frame drawn ahead of a size takes to the screen, on the composition route
-// (fix/dcomp-one-path; every other way measured is deleted with its switch).
-//
-// Outside a drag: a size that only shrinks has its new frame committed in WM_NCCALCSIZE and
-// waited for until DWM has taken it (WaitForCommitCompletion), before the window takes the
-// smaller rectangle; a size that grows (a maximise) has its frame committed in WM_SIZE, after
-// the rectangle; a size that grows one side and shrinks the other (a snap to a half, and back)
-// first commits and waits for the frame of the size both rectangles hold, then the new size's
-// frame in WM_SIZE.
-//
-// Why: a commit reaches the screen a composition after the rectangle about as often as not,
-// never reliably with it. A frame smaller than the window it is shown in leaves a transparent
-// margin inside the window's border for that composition; a frame larger than the window is
-// cut by it, which is the picture of another size. The frame of the size both hold fits inside
-// the old rectangle and the new one, so whichever composition shows it, it is never cut.
-// Committing a growth ahead cut the frame on every maximise (#320, run 45939620888).
-//
-// Inside a drag, every step the same way, whichever edge moves and whether it grows or
-// shrinks: the frame is drawn into the bitmap in WM_NCCALCSIZE; DWM is waited for until it has
-// taken the step before's commit (the surface written is then no longer on screen); the frame
-// is written into the surface; one composition is waited for (DwmFlush), last; the window takes
-// its rectangle as the message returns; and WM_SIZE commits, a millisecond later. So the
-// rectangle and the commit usually land in the same composition. That is a rate, not a
-// guarantee: one of 79 origin-moving steps in run 44985517612 split even right after the flush.
-// Where a grown rectangle is composed before its frame, the desktop shows beside the old picture
-// for that composition (nothing in the composition reaches past the frame, #319). Only a commit that carries the rectangle
-// with the frame (the synchronized commit, dxc_comp_sync_start, Windows 11) removes the split.
-// The order before (a shrinking step committed first) showed 79 faulty frames of 200 against
-// the border (run 44946565463); the hold of a shrinking step and the other waits measured no
-// better.
-
 // The edge being dragged (WM_SIZING), for DXC_REPORT_LATENCY's step lines.
 static WPARAM dxc_drag_sizing_edge;
-// For the current drag: steps whose frame was shown before the window took the size, and where
-// a step's time went, in ms (the upload into the surface, the wait for the commit, and the
-// step's waits before the commit).
-static int dxc_comp_frame_first_steps;
-static int dxc_comp_timed_steps;
-static double dxc_comp_upload_sum, dxc_comp_upload_max;
-static double dxc_comp_wait_sum, dxc_comp_wait_max;
-static double dxc_comp_rule_sum, dxc_comp_rule_max;
 
 /** The edge a WM_SIZING names, for the step lines. */
 static const char *dxc_sizing_edge_name(WPARAM edge) {
@@ -3391,27 +3353,6 @@ static const char *dxc_sizing_edge_name(WPARAM edge) {
     }
 }
 
-static void dxc_comp_time(double *sum, double *max, double ms) {
-    *sum += ms;
-    if (ms > *max) *max = ms;
-}
-
-// Where the upload of the current drag's frames went, in ms, summed over its uploads:
-// BeginDraw, the write (UpdateSubresource or the copy, and the context's Flush), EndDraw.
-static int dxc_comp_uploads;
-static double dxc_comp_begin_sum, dxc_comp_write_sum, dxc_comp_end_sum;
-
-static void dxc_comp_part(LARGE_INTEGER *mark, double *sum) {
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    if (dxc_sizing.dragging) {
-        static LARGE_INTEGER frequency;
-        if (frequency.QuadPart == 0) QueryPerformanceFrequency(&frequency);
-        *sum += (double)(now.QuadPart - mark->QuadPart) * 1000.0 / (double)frequency.QuadPart;
-    }
-    *mark = now;
-}
-
 /**
  * On the composition route: writes the CPU frame in the bitmap into the surface at width x
  * height, which the visual's clip takes at the next commit. No commit. One when it was written.
@@ -3421,24 +3362,18 @@ static int dxc_comp_upload_bitmap(int32_t width, int32_t height) {
         height > dxc_dib_height) {
         return 0;
     }
-    LARGE_INTEGER mark;
-    QueryPerformanceCounter(&mark);
     void *texture = NULL;
     int32_t x = 0, y = 0;
     if (dxc_dcomp_begin_draw(dxc_comp, width, height, &texture, &x, &y) != 0) {
         return 0;
     }
-    dxc_comp_part(&mark, &dxc_comp_begin_sum);
     // The bitmap is BGRA, top-down, the surface's format; the box is where in the surface's
     // texture this update goes.
     D3D11_BOX drawn = {(UINT)x, (UINT)y, 0, (UINT)(x + width), (UINT)(y + height), 1};
     ID3D11DeviceContext_UpdateSubresource(dxc_comp_context, (ID3D11Resource *)texture, 0, &drawn, dxc_dib_bits,
                                           (UINT)dxc_dib_width * 4, 0);
     ID3D11DeviceContext_Flush(dxc_comp_context);
-    dxc_comp_part(&mark, &dxc_comp_write_sum);
     int ended = dxc_dcomp_end_draw(dxc_comp, texture) == 0;
-    dxc_comp_part(&mark, &dxc_comp_end_sum);
-    if (dxc_sizing.dragging) dxc_comp_uploads++;
     if (!ended) {
         return 0;
     }
@@ -3506,14 +3441,11 @@ static int dxc_comp_upload_texture(int32_t width, int32_t height) {
     if (source == NULL) {
         return 0;
     }
-    LARGE_INTEGER mark;
-    QueryPerformanceCounter(&mark);
     void *texture = NULL;
     int32_t x = 0, y = 0;
     if (dxc_dcomp_begin_draw(dxc_comp, width, height, &texture, &x, &y) != 0) {
         return 0;
     }
-    dxc_comp_part(&mark, &dxc_comp_begin_sum);
     D3D11_BOX drawn = {0, 0, 0, (UINT)width, (UINT)height, 1};
     if (dxc_comp_native) {
         UINT64 drawn_mark = ++dxc_comp_fence_value;
@@ -3532,14 +3464,87 @@ static int dxc_comp_upload_texture(int32_t width, int32_t height) {
         ID3D11On12Device_ReleaseWrappedResources(dxc_on12, &dxc_wrapped, 1);
         ID3D11DeviceContext_Flush(dxc_comp_context);
     }
-    dxc_comp_part(&mark, &dxc_comp_write_sum);
     int ended = dxc_dcomp_end_draw(dxc_comp, texture) == 0;
-    dxc_comp_part(&mark, &dxc_comp_end_sum);
     if (!ended) {
         return 0;
     }
     dxc_comp_surface_width = width;
     dxc_comp_surface_height = height;
+    return 1;
+}
+
+/**
+ * A GPU frame into the bitmap (#319): the draw texture, once the queue has drawn it, copied into
+ * a staging texture on the surface's device and read back row by row. For a size change with
+ * resize frames on the GPU; the bitmap then goes to the redirection surface (dxc_gdi_copy). One
+ * when width x height was read.
+ */
+static ID3D11Texture2D *dxc_comp_staging;
+static int32_t dxc_comp_staging_width, dxc_comp_staging_height;
+
+static int dxc_comp_read_texture(int32_t width, int32_t height) {
+    if (dxc_comp_context == NULL || width <= 0 || height <= 0 || !dxc_ensure_dib(width, height)) {
+        return 0;
+    }
+    ID3D11Resource *source = dxc_comp_native ? (ID3D11Resource *)dxc_comp_shared_texture() : dxc_wrapped;
+    if (source == NULL) {
+        return 0;
+    }
+    if (dxc_comp_staging == NULL || dxc_comp_staging_width < width || dxc_comp_staging_height < height) {
+        if (dxc_comp_staging != NULL) ID3D11Texture2D_Release(dxc_comp_staging);
+        dxc_comp_staging = NULL;
+        D3D11_TEXTURE2D_DESC described;
+        memset(&described, 0, sizeof described);
+        described.Width = (UINT)dxc_dib_width;
+        described.Height = (UINT)dxc_dib_height;
+        described.MipLevels = 1;
+        described.ArraySize = 1;
+        described.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        described.SampleDesc.Count = 1;
+        described.Usage = D3D11_USAGE_STAGING;
+        described.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        ID3D11Device *device = NULL;
+        ID3D11DeviceContext_GetDevice(dxc_comp_context, &device);
+        HRESULT made = device == NULL ? E_POINTER : ID3D11Device_CreateTexture2D(device, &described, NULL, &dxc_comp_staging);
+        if (device != NULL) ID3D11Device_Release(device);
+        if (FAILED(made)) {
+            dxc_comp_staging = NULL;
+            fprintf(stderr, "compose-rust: route: error: staging texture %dx%d failed 0x%08lx\n", (int)dxc_dib_width,
+                    (int)dxc_dib_height, (unsigned long)made);
+            return 0;
+        }
+        dxc_comp_staging_width = dxc_dib_width;
+        dxc_comp_staging_height = dxc_dib_height;
+    }
+    D3D11_BOX drawn = {0, 0, 0, (UINT)width, (UINT)height, 1};
+    if (dxc_comp_native) {
+        UINT64 drawn_mark = ++dxc_comp_fence_value;
+        ID3D12CommandQueue_Signal(dxc_queue, dxc_comp_fence12, drawn_mark);
+        ID3D11DeviceContext4_Wait(dxc_comp_context4, dxc_comp_fence11, drawn_mark);
+        ID3D11DeviceContext_CopySubresourceRegion(dxc_comp_context, (ID3D11Resource *)dxc_comp_staging, 0, 0, 0, 0,
+                                                  source, 0, &drawn);
+        UINT64 copied_mark = ++dxc_comp_fence_value;
+        ID3D11DeviceContext4_Signal(dxc_comp_context4, dxc_comp_fence11, copied_mark);
+        ID3D11DeviceContext_Flush(dxc_comp_context);
+        ID3D12CommandQueue_Wait(dxc_queue, dxc_comp_fence12, copied_mark);
+    } else {
+        ID3D11On12Device_AcquireWrappedResources(dxc_on12, &dxc_wrapped, 1);
+        ID3D11DeviceContext_CopySubresourceRegion(dxc_comp_context, (ID3D11Resource *)dxc_comp_staging, 0, 0, 0, 0,
+                                                  source, 0, &drawn);
+        ID3D11On12Device_ReleaseWrappedResources(dxc_on12, &dxc_wrapped, 1);
+        ID3D11DeviceContext_Flush(dxc_comp_context);
+    }
+    D3D11_MAPPED_SUBRESOURCE mapped;
+    if (FAILED(ID3D11DeviceContext_Map(dxc_comp_context, (ID3D11Resource *)dxc_comp_staging, 0, D3D11_MAP_READ, 0,
+                                       &mapped))) {
+        return 0;
+    }
+    GdiFlush();
+    for (int32_t y = 0; y < height; y++) {
+        memcpy((uint8_t *)dxc_dib_bits + (size_t)y * (size_t)dxc_dib_width * 4,
+               (const uint8_t *)mapped.pData + (size_t)y * mapped.RowPitch, (size_t)width * 4);
+    }
+    ID3D11DeviceContext_Unmap(dxc_comp_context, (ID3D11Resource *)dxc_comp_staging, 0);
     return 1;
 }
 
@@ -3620,13 +3625,6 @@ static int dxc_comp_show(const char *what) {
         return 0;
     }
     dxc_presents_in_change++;
-    if (dxc_comp_sync_pending) {
-        // A size change with a resize token: DWM holds the window's new rectangle until the
-        // commit that carries the token, which DXC_WM_SYNC_COMMIT makes once WM_WINDOWPOSCHANGED
-        // has returned. What was written goes with it.
-        dxc_comp_presented = 1;
-        return 1;
-    }
     int committed = dxc_dcomp_commit(dxc_comp);
     if (!dxc_comp_first_show_logged) {
         dxc_comp_first_show_logged = 1;
@@ -3650,107 +3648,38 @@ static int dxc_comp_show(const char *what) {
     return 1;
 }
 
-/**
- * The composition route's sink for a CPU frame, in place of the GDI copy: the frame in the
- * bitmap is written into the surface and committed, before the message that asked for it
- * returns. A frame drawn ahead in WM_NCCALCSIZE is already in the surface, and already
- * committed there where the size only shrank (the one path); only what is left is done. One
- * when it was shown.
- */
+/** The CPU frame in the bitmap into the composition surface, committed. One when it was shown. */
 static int dxc_comp_present_bitmap(int32_t width, int32_t height) {
-    int staged = dxc_comp_staged_width == width && dxc_comp_staged_height == height &&
-                 dxc_sizing.fitted_width == width && dxc_sizing.fitted_height == height;
-    int committed = staged && dxc_comp_staged_committed;
-    dxc_comp_staged_width = 0;
-    dxc_comp_staged_height = 0;
-    dxc_comp_staged_committed = 0;
-    if (committed) {
-        return 1;
-    }
-    if (!(staged || dxc_comp_upload_bitmap(width, height))) {
+    if (!dxc_comp_upload_bitmap(width, height)) {
         return 0;
     }
     return dxc_comp_show("a CPU frame");
 }
 
 /**
- * On the composition route, in WM_NCCALCSIZE: the frame just drawn for the size the window is
- * about to take goes into the surface. It is committed by dxc_comp_commit_ahead where the size
- * only shrinks, and otherwise in WM_SIZE, after the rectangle (the one path).
+ * Copies the top left width x height of the bitmap into the window's redirection surface
+ * (#319): through GDI, flushed, and the window validated, so DWM composes it with the
+ * rectangle the window has as the message that asked for it returns. One when it was copied.
  */
-static int dxc_comp_stage_ahead(int32_t width, int32_t height) {
-    dxc_comp_staged_width = 0;
-    dxc_comp_staged_height = 0;
-    dxc_comp_staged_committed = 0;
-    LARGE_INTEGER started;
-    QueryPerformanceCounter(&started);
-    int written = dxc_comp_upload_bitmap(width, height);
-    if (dxc_sizing.dragging) dxc_comp_time(&dxc_comp_upload_sum, &dxc_comp_upload_max, dxc_elapsed_ms(started));
-    if (!written) {
+static int dxc_gdi_copy(int32_t width, int32_t height) {
+    if (dxc_window == NULL || dxc_dib_dc == NULL || width > dxc_dib_width || height > dxc_dib_height) {
         return 0;
     }
-    dxc_comp_staged_width = width;
-    dxc_comp_staged_height = height;
-    return 1;
-}
-
-/** Waits until DWM has taken a frame committed ahead of a smaller rectangle, and accounts for it. */
-static void dxc_comp_wait_shown(int32_t width, int32_t height, LARGE_INTEGER started) {
-    dxc_dcomp_wait(dxc_comp);
-    double taken_ms = dxc_elapsed_ms(started);
-    if (dxc_sizing.dragging) {
-        dxc_comp_frame_first_steps++;
-        dxc_comp_time(&dxc_comp_wait_sum, &dxc_comp_wait_max, taken_ms);
+    int copied = 0;
+    HDC window_dc = GetDC(dxc_window);
+    if (window_dc != NULL) {
+        // The native views are child windows drawing into the same surface: cut around them.
+        dxc_nv_exclude(dxc_w, window_dc);
+        copied = BitBlt(window_dc, 0, 0, width, height, dxc_dib_dc, 0, 0, SRCCOPY) != 0;
+        GdiFlush();
+        ReleaseDC(dxc_window, window_dc);
     }
-    if (dxc_report_latency) {
-        fprintf(stderr,
-                "compose-rust: dcomp: frame %dx%d shown before the window took its size: commit and wait %.2f ms\n",
-                (int)width, (int)height, taken_ms);
-    }
-}
-
-/** Commits the frame staged ahead in WM_NCCALCSIZE where the size only shrinks, and waits for it. */
-static void dxc_comp_commit_ahead(int pure_shrink) {
-    if (dxc_comp_staged_width <= 0 || !pure_shrink) {
-        return;
-    }
-    LARGE_INTEGER started;
-    QueryPerformanceCounter(&started);
-    dxc_comp_staged_committed = dxc_comp_show("a CPU frame drawn ahead");
-    if (dxc_comp_staged_committed) {
-        dxc_comp_wait_shown(dxc_comp_staged_width, dxc_comp_staged_height, started);
-    }
-}
-
-/**
- * For a size that grows one side and shrinks the other: draws, writes and commits the frame
- * of the size both rectangles hold (the smaller of each side), and waits for it, before the
- * frame of the new size is drawn. The new size's frame is then committed in WM_SIZE, as for a
- * size that grows.
- */
-static void dxc_comp_show_both_hold(int32_t width, int32_t height, int32_t now_width, int32_t now_height) {
-    int32_t both_width = width < now_width ? width : now_width;
-    int32_t both_height = height < now_height ? height : now_height;
-    dxc_predrawn_set(&dxc_predrawn, 0, 0);
-    dxc_resize_target_width = both_width;
-    dxc_resize_target_height = both_height;
-    dxc_resizing = 1;
-    dxc_predrawing = 1;
-    dxc_draw_one_frame();
-    dxc_predrawing = 0;
-    dxc_resizing = 0;
-    if (dxc_predrawn.width != both_width || dxc_predrawn.height != both_height) {
-        return;
-    }
-    LARGE_INTEGER started;
-    QueryPerformanceCounter(&started);
-    if (!dxc_comp_upload_bitmap(both_width, both_height)) {
-        return;
-    }
-    if (dxc_sizing.dragging) dxc_comp_time(&dxc_comp_upload_sum, &dxc_comp_upload_max, dxc_elapsed_ms(started));
-    if (dxc_comp_show("the frame of the size both rectangles hold")) {
-        dxc_comp_wait_shown(both_width, both_height, started);
-    }
+    if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_BLIT, width, height);
+    dxc_last_validated = ValidateRect(dxc_window, NULL) != 0;
+    if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_VALID, width, height);
+    QueryPerformanceCounter(&dxc_blit_time);
+    if (copied) dxc_route_painted(&dxc_route_state, width, height);
+    return copied;
 }
 
 static void dxc_comp_raster_copy(void) {
@@ -3769,27 +3698,6 @@ static void dxc_comp_raster_copy(void) {
         fprintf(stderr, "compose-rust: resize-mode: skipped frame %dx%d because the composition present failed\n",
                 (int)dxc_raster_width, (int)dxc_raster_height);
     }
-}
-
-static int dxc_raster_present(int32_t width, int32_t height) {
-    // A step of a drag goes through dxc_raster_copy, whose composition sink is the same
-    // present; this is the size given outside a drag (restore, maximise, snap, a change of
-    // DPI).
-    if (!dxc_on_comp || dxc_sizing.dragging) {
-        return 0;
-    }
-    LARGE_INTEGER copy_started;
-    QueryPerformanceCounter(&copy_started);
-    if (!dxc_comp_present_bitmap(width, height)) {
-        return 0;
-    }
-    dxc_last_blit = 1;
-    dxc_last_validated = ValidateRect(dxc_window, NULL) != 0;
-    dxc_presented_width = width;
-    dxc_presented_height = height;
-    dxc_step_copy_ms = dxc_elapsed_ms(copy_started);
-    dxc_switch_frames(0, width, height, "the frame drawn ahead was committed through the composition surface");
-    return 1;
 }
 
 static void dxc_draw_resize(int32_t width, int32_t height) {
@@ -3819,10 +3727,8 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
         // and it lands before DWM composes the new rectangle again.
         dxc_raster_width = width;
         dxc_raster_height = height;
-        if (!dxc_raster_present(width, height)) {
-            dxc_raster_copy();
-            dxc_state_marks[DXC_STATE_COPIED] = dxc_now_ms();
-        }
+        dxc_raster_copy();
+        dxc_state_marks[DXC_STATE_COPIED] = dxc_now_ms();
     }
     dxc_resizing = 0;
     if (dxc_cpu_mode) {
@@ -3837,16 +3743,18 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
             dxc_capture_step(dxc_window);
         }
     }
-    // Outside a drag the size has stopped changing once this message is done; the GPU
-    // takes over on the next turn of the message loop.
-    if (dxc_cpu_mode && !dxc_sizing.dragging && !dxc_gpu_return_posted && dxc_window != NULL) {
+    // Outside a drag the size has stopped changing once this message is done; the frames go
+    // back to the visual (and to the GPU) on the next turn of the message loop.
+    if (dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_REDIRECTION && !dxc_sizing.dragging &&
+        !dxc_gpu_return_posted && dxc_window != NULL) {
         dxc_gpu_return_posted = PostMessageW(dxc_window, DXC_WM_GPU_RETURN, 0, 0) != 0;
     }
     int presented = dxc_presented_width == width && dxc_presented_height == height;
     double drawn_ms = dxc_elapsed_ms(started);
-    // Not on the CPU path: its frame is committed with the size (dxc_comp_raster_copy), so
-    // there is nothing more to wait for here.
-    int flushed = presented && !dxc_cpu_mode ? dxc_dwm_flush() : 0;
+    // Not into the redirection surface: DWM resizes it with the window, so there is nothing more
+    // to wait for here.
+    int flushed = presented && dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_COMPOSITION && !dxc_cpu_mode
+                      ? dxc_dwm_flush() : 0;
     double total_ms = dxc_elapsed_ms(started);
     if (total_ms >= DXC_RESIZE_STEP_CAP_MS) {
         fprintf(stderr, "compose-rust: resize step %dx%d hit the %.0f ms cap (%.2f ms)\n",
@@ -3865,144 +3773,6 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
                 total_ms - drawn_ms, outer.left, outer.top,
                 dxc_sizing.dragging ? dxc_sizing_edge_name(dxc_drag_sizing_edge) : "none");
     }
-}
-
-// The synchronized commit on the composition route (Windows 11; the owner's go, 2026-10-26: the
-// private synchronized commit binding the frame to the window's size, with an automatic fallback
-// where a piece is missing or on Windows 10). Fork #175's spike, on this route's own device: the
-// composition unit makes that device from an interop compositor (dxc_dcomp_synchronized), and
-// here user32's private resize synchronization is turned on for the window and a hidden zero-size
-// child of it (Windows issues no token without such a child):
-//   - ordinal 2615, EnableResizeLayoutSynchronization(hwnd, enable), on both;
-//   - ordinal 2614, GetResizeDCompositionSynchronizationObject(hwnd, &token), in
-//     WM_WINDOWPOSCHANGED; it can succeed with no token, as not every change has one;
-//   - the frame of the new size, drawn ahead in WM_NCCALCSIZE or in WM_SIZE as before, is
-//     committed with the token by SynchronizedCommit from a posted message once
-//     WM_WINDOWPOSCHANGED has returned, as the spike does; DWM holds the window's new rectangle
-//     until then, so the rectangle and the frame of its size reach the screen in one composition;
-//   - ordinal 2538, LayoutCompleted(hwnd), after it.
-// Any piece missing or refused leaves this window on plain commits, which is the route as it was
-// (#266, #308), and the log says why. The test-only DXC_TEST_ONLY_PLAIN_COMMIT=1 asks for that,
-// for the Windows 10 split gate (win32_dcomp.cpp).
-#define DXC_WM_SYNC_COMMIT (WM_APP + 4)
-typedef BOOL(WINAPI *dxc_sync_enable_fn)(HWND, BOOL);
-typedef BOOL(WINAPI *dxc_sync_token_fn)(HWND, HANDLE *);
-typedef BOOL(WINAPI *dxc_sync_layout_fn)(HWND);
-static dxc_sync_enable_fn dxc_sync_enable;
-static dxc_sync_token_fn dxc_sync_get_token;
-static dxc_sync_layout_fn dxc_sync_layout_completed;
-
-static void dxc_comp_sync_start(HWND window) {
-    const char *why = dxc_dcomp_synchronized(dxc_comp);
-    if (why == NULL) {
-        HMODULE user32 = GetModuleHandleW(L"user32.dll");
-        dxc_sync_get_token = (dxc_sync_token_fn)(void *)GetProcAddress(user32, MAKEINTRESOURCEA(2614));
-        dxc_sync_enable = (dxc_sync_enable_fn)(void *)GetProcAddress(user32, MAKEINTRESOURCEA(2615));
-        dxc_sync_layout_completed = (dxc_sync_layout_fn)(void *)GetProcAddress(user32, MAKEINTRESOURCEA(2538));
-        if (dxc_sync_get_token == NULL || dxc_sync_enable == NULL || dxc_sync_layout_completed == NULL) {
-            why = "user32 lacks ordinal 2614, 2615 or 2538";
-        }
-    }
-    if (why == NULL) {
-        static int class_made;
-        if (!class_made) {
-            WNDCLASSW child_class;
-            memset(&child_class, 0, sizeof child_class);
-            child_class.lpfnWndProc = DefWindowProcW;
-            child_class.hInstance = GetModuleHandleW(NULL);
-            child_class.lpszClassName = L"ComposeRustSyncChild";
-            class_made = RegisterClassW(&child_class) != 0 || GetLastError() == ERROR_CLASS_ALREADY_EXISTS;
-        }
-        dxc_comp_sync_child = CreateWindowExW(0, L"ComposeRustSyncChild", L"", WS_CHILD, 0, 0, 0, 0, window, NULL,
-                                              GetModuleHandleW(NULL), NULL);
-        if (dxc_comp_sync_child == NULL) {
-            why = "the synchronization child could not be made";
-        } else if (!dxc_sync_enable(window, TRUE) || !dxc_sync_enable(dxc_comp_sync_child, TRUE)) {
-            why = "EnableResizeLayoutSynchronization was refused";
-            DestroyWindow(dxc_comp_sync_child);
-            dxc_comp_sync_child = NULL;
-        }
-    }
-    dxc_comp_sync_on = why == NULL;
-    if (why == NULL) {
-        fprintf(stderr, "compose-rust: dcomp: synchronized commit on: a size change's frame is committed with its "
-                        "resize token, DWM holds the rectangle until then\n");
-    } else {
-        fprintf(stderr, "compose-rust: dcomp: synchronized commit off because %s; commits are plain\n", why);
-    }
-}
-
-/** WM_WINDOWPOSCHANGED with a new size: takes the change's token and posts its commit. */
-static void dxc_comp_sync_on_change(HWND window, const WINDOWPOS *pos) {
-    if (!dxc_comp_sync_on || pos == NULL || (pos->flags & SWP_NOSIZE) != 0) return;
-    HANDLE token = NULL;
-    SetLastError(0);
-    BOOL got = dxc_sync_get_token(window, &token);
-    DWORD error = GetLastError();
-    if (!got) token = NULL;
-    dxc_w->comp_sync_changes++;
-    if (token == NULL) {
-        // The first few, so a log shows which size changes Windows synchronizes: a drag inside
-        // the size-move loop gets a token; whether a maximise, a restore or a snap does is what
-        // this answers.
-        if (dxc_w->comp_sync_changes - dxc_w->comp_sync_tokens <= 3) {
-            fprintf(stderr,
-                    "compose-rust: dcomp: synchronized commit: no resize token for a size change to %dx%d "
-                    "(returned %d, error %lu, flags 0x%x, %s, at %.1f ms)\n",
-                    pos->cx, pos->cy, got ? 1 : 0, (unsigned long)error, pos->flags,
-                    IsZoomed(window) ? "maximised" : "not maximised", dxc_now_ms());
-        }
-        return;
-    }
-    dxc_w->comp_sync_tokens++;
-    if (dxc_comp_sync_token != NULL) CloseHandle(dxc_comp_sync_token);
-    dxc_comp_sync_token = token;
-    if (!dxc_comp_sync_pending) {
-        dxc_comp_sync_pending = PostMessageW(window, DXC_WM_SYNC_COMMIT, 0, 0) != 0;
-        if (!dxc_comp_sync_pending) {
-            CloseHandle(dxc_comp_sync_token);
-            dxc_comp_sync_token = NULL;
-        }
-    }
-}
-
-/**
- * DXC_WM_SYNC_COMMIT: the frame of the window's size, drawn now if no change drew it, committed
- * with the change's token, then LayoutCompleted.
- */
-static void dxc_comp_sync_commit(HWND window) {
-    if (!dxc_comp_sync_pending) return;
-    RECT client;
-    if (GetClientRect(window, &client) && !IsIconic(window)) {
-        int32_t width = (int32_t)(client.right - client.left);
-        int32_t height = (int32_t)(client.bottom - client.top);
-        // Still pending here, so dxc_comp_show only writes; the commit below carries it.
-        if (width > 0 && height > 0) dxc_draw_resize(width, height);
-    }
-    dxc_comp_sync_pending = 0;
-    HANDLE token = dxc_comp_sync_token;
-    dxc_comp_sync_token = NULL;
-    int committed = dxc_dcomp_commit_synchronized(dxc_comp, token);
-    if (token != NULL) CloseHandle(token);
-    int laid_out = dxc_sync_layout_completed(window) ? 1 : 0;
-    dxc_w->comp_sync_commits++;
-    if (dxc_w->comp_sync_commits <= 3 || committed != 0 || !laid_out) {
-        fprintf(stderr, "compose-rust: dcomp: synchronized commit %ld: commit %d, LayoutCompleted %d (at %.1f ms)\n",
-                dxc_w->comp_sync_commits, committed, laid_out, dxc_now_ms());
-    }
-    if (committed == 0) dxc_comp_presented = 1;
-}
-
-/** The window is going: the token not committed is closed, and the counts are logged. */
-static void dxc_comp_sync_stop(void) {
-    if (dxc_comp_sync_token != NULL) CloseHandle(dxc_comp_sync_token);
-    dxc_comp_sync_token = NULL;
-    dxc_comp_sync_pending = 0;
-    if (dxc_comp_sync_on) {
-        fprintf(stderr, "compose-rust: dcomp: synchronized commit closed: %ld size changes, %ld with a token, %ld committed\n",
-                dxc_w->comp_sync_changes, dxc_w->comp_sync_tokens, dxc_w->comp_sync_commits);
-    }
-    dxc_comp_sync_on = 0;
 }
 
 /**
@@ -4024,24 +3794,135 @@ static uint32_t dxc_windows_build(void) {
     return (uint32_t)version.dwBuildNumber;
 }
 
+// The handoffs between the visual and the redirection surface since the window opened, for the
+// resize probe's handoff judge (dxc_native_route_handoffs).
+#define DXC_HANDOFFS_MAX 1024
+static double dxc_handoff_began[DXC_HANDOFFS_MAX], dxc_handoff_ended[DXC_HANDOFFS_MAX];
+static int32_t dxc_handoff_to[DXC_HANDOFFS_MAX];
+static int32_t dxc_handoff_count;
+
+static void dxc_handoff_note(double began, int to_redirection, int32_t width, int32_t height, int painted,
+                             const char *why) {
+    double ended = dxc_now_ms();
+    if (dxc_handoff_count < DXC_HANDOFFS_MAX) {
+        dxc_handoff_began[dxc_handoff_count] = began;
+        dxc_handoff_ended[dxc_handoff_count] = ended;
+        dxc_handoff_to[dxc_handoff_count] = to_redirection;
+        dxc_handoff_count++;
+    }
+    fprintf(stderr, "compose-rust: route: frames to the %s at %dx%d%s because %s (%.1f-%.1f ms)\n",
+            to_redirection ? "redirection surface" : "visual", (int)width, (int)height,
+            painted ? "" : ", nothing painted first", why, began, ended);
+}
+
+int32_t dxc_native_route_handoffs(double *began, double *ended, int32_t *to_redirection, int32_t max) {
+    int32_t count = dxc_handoff_count < max ? dxc_handoff_count : max;
+    for (int32_t i = 0; i < count; i++) {
+        began[i] = dxc_handoff_began[i];
+        ended[i] = dxc_handoff_ended[i];
+        to_redirection[i] = dxc_handoff_to[i];
+    }
+    return count;
+}
+
 /**
- * Draws the frame for a size the window is about to be given, before it is given it.
- *
- * Called from WM_NCCALCSIZE with the client rectangle the window will have. Outside a drag
- * the window takes a new rectangle (maximised, restored, snapped, any SetWindowPos) before
- * WM_SIZE runs, and WM_SIZE drawing the frame then means DWM can compose the new
- * rectangle, for as long as the draw takes, with the old picture in it, cut by the new
- * rectangle (compose-rust#684). So the frame is drawn here, on the CPU into the bitmap, while
- * the window still shows the old size with the old picture, and written into the composition
- * surface; it is committed here or in WM_SIZE (the one path, above).
- *
- * Inside a drag each step is drawn here too (issue 245, dxc_resize_drag_predraw_wanted):
- * drawn in WM_SIZE, a step left the window with its new rectangle and the picture of the
- * step before for the length of the draw, and a composition in that time showed a smaller
- * window with the old picture cut by it. How the step is committed is the one path's, above.
+ * Draws a frame of width x height now and puts it where frames go (dxc_raster_copy, or the GPU
+ * frame's sink in dxc_native_frame_end). On the CPU when resize frames are.
+ */
+static void dxc_paint_now(int32_t width, int32_t height, const char *why) {
+    if (dxc_draw_frame == NULL || dxc_drawing || width <= 0 || height <= 0) {
+        return;
+    }
+    if (dxc_raster_enabled) dxc_switch_frames(1, width, height, why);
+    dxc_predrawn_set(&dxc_predrawn, 0, 0);
+    // A size already presented to the visual is not one painted into the redirection surface.
+    dxc_presented_width = 0;
+    dxc_presented_height = 0;
+    dxc_resize_target_width = width;
+    dxc_resize_target_height = height;
+    dxc_resizing = 1;
+    dxc_draw_one_frame();
+    dxc_resizing = 0;
+}
+
+/**
+ * The handoff to the redirection surface (win32_route.h), in WM_NCCALCSIZE before the window
+ * takes a new size: the picture at the size the window still has is painted into the
+ * redirection surface, then the visual is taken off and DWM is waited for until it has taken
+ * that. Both sides of the commit show the same picture at the same size.
+ */
+static void dxc_route_leave_visual(HWND window, int32_t width, int32_t height) {
+    double began = dxc_now_ms();
+    dxc_route_on_redirection(&dxc_route_state, 0, 0);
+    if (dxc_route_copy_wanted(width, height) && !IsIconic(window)) {
+        dxc_paint_now(width, height, "the size is about to change");
+    }
+    const struct dxc_route *route = &dxc_route_state;
+    int painted = route->painted_width == width && route->painted_height == height;
+    if (dxc_comp != NULL && dxc_dcomp_set_shown(dxc_comp, 0) == 0) {
+        dxc_dcomp_commit(dxc_comp);
+        dxc_dcomp_wait(dxc_comp);
+    }
+    dxc_handoff_note(began, 1, width, height, painted, "the size is about to change");
+}
+
+/**
+ * The handoff back to the visual (win32_route.h), once the size has settled: only when the
+ * redirection surface holds a frame of the window's size, which is then written into the
+ * composition surface and committed with the visual put back. Afterwards frames are the GPU's
+ * again. One when the visual is back.
+ */
+static int dxc_route_settle(HWND window, const char *why) {
+    if (dxc_route_sink_now(&dxc_route_state) != DXC_ROUTE_REDIRECTION || IsIconic(window)) {
+        return 0;
+    }
+    RECT client;
+    if (!GetClientRect(window, &client)) {
+        return 0;
+    }
+    int32_t width = (int32_t)(client.right - client.left);
+    int32_t height = (int32_t)(client.bottom - client.top);
+    if (dxc_route_settled(&dxc_route_state, width, height) != DXC_ROUTE_TO_COMPOSITION) {
+        // The last frame painted is not of this size (a step skipped, a size given after it).
+        if (dxc_sizing.dragging) return 0;
+        dxc_resize_note(&dxc_sizing, width, height);
+        dxc_paint_now(width, height, "the size settled without a frame of it");
+        if (dxc_route_settled(&dxc_route_state, width, height) != DXC_ROUTE_TO_COMPOSITION) {
+            fprintf(stderr, "compose-rust: route: frames stay in the redirection surface at %dx%d: no frame of "
+                            "that size was painted\n", (int)width, (int)height);
+            return 0;
+        }
+    }
+    double began = dxc_now_ms();
+    // The same picture, the one in the redirection surface, into the composition surface: the
+    // CPU frame still in the bitmap, or the GPU frame still in the draw texture.
+    int written = dxc_cpu_mode ? dxc_comp_upload_bitmap(width, height) : dxc_comp_upload_texture(width, height);
+    if (!written || dxc_dcomp_set_shown(dxc_comp, 1) != 0) {
+        fprintf(stderr, "compose-rust: route: frames stay in the redirection surface at %dx%d: the frame could "
+                        "not be written into the composition surface\n", (int)width, (int)height);
+        return 0;
+    }
+    dxc_comp_show("the frame the size settled at, with the visual back");
+    dxc_dcomp_wait(dxc_comp);
+    dxc_route_on_composition(&dxc_route_state);
+    dxc_presented_width = width;
+    dxc_presented_height = height;
+    dxc_nv_apply(dxc_w);
+    dxc_handoff_note(began, 0, width, height, 1, why);
+    dxc_switch_frames(0, width, height, why);
+    dxc_return_to_gpu(window, width, height);
+    return 1;
+}
+
+/**
+ * Called from WM_NCCALCSIZE with the client rectangle the window is about to have, before it
+ * has it. A new size hands the frames to the redirection surface first (dxc_route_leave_visual,
+ * once per size change). Then the frame of the new size is drawn on the CPU into the bitmap,
+ * here while the window still shows the old size, and WM_SIZE copies it into the redirection
+ * surface, so the new rectangle never waits for a draw (compose-rust#684, issue 245).
  */
 static void dxc_predraw_resize(HWND window, const RECT *client) {
-    if (dxc_swapchain == NULL || dxc_draw_frame == NULL || IsIconic(window)) {
+    if (dxc_swapchain == NULL || dxc_draw_frame == NULL) {
         return;
     }
     RECT now;
@@ -4050,36 +3931,28 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     }
     int32_t width = (int32_t)(client->right - client->left);
     int32_t height = (int32_t)(client->bottom - client->top);
+    int32_t now_width = IsIconic(window) ? 0 : (int32_t)(now.right - now.left);
+    int32_t now_height = IsIconic(window) ? 0 : (int32_t)(now.bottom - now.top);
+    if (width > 0 && height > 0 && !dxc_drawing &&
+        dxc_route_size_change(&dxc_route_state, now_width, now_height, width, height) == DXC_ROUTE_TO_REDIRECTION) {
+        dxc_route_leave_visual(window, now_width, now_height);
+    }
+    if (dxc_predraw_off || IsIconic(window)) {
+        return;
+    }
     int dragging = dxc_sizing.dragging;
     if (dragging) {
         if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, 1,
-                                            width, height, (int32_t)(now.right - now.left),
-                                            (int32_t)(now.bottom - now.top))) {
+                                            width, height, now_width, now_height)) {
             return;
         }
     } else if (!dxc_resize_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, width, height,
-                                          (int32_t)(now.right - now.left), (int32_t)(now.bottom - now.top),
-                                          dxc_presented_width, dxc_presented_height)) {
+                                          now_width, now_height, dxc_presented_width, dxc_presented_height)) {
         return;
     }
     LARGE_INTEGER started;
     QueryPerformanceCounter(&started);
     dxc_switch_frames(1, width, height, dragging ? "the edge is being dragged" : "the size is about to change");
-    int32_t now_width = (int32_t)(now.right - now.left);
-    int32_t now_height = (int32_t)(now.bottom - now.top);
-    int shrinks = width < now_width || height < now_height;
-    int grows = width > now_width || height > now_height;
-    // Whether the frame both rectangles hold was committed and waited for (it counts as a
-    // step shown first), for DXC_REPORT_LATENCY's drag step line.
-    int both_held = 0;
-    // No step of a drag is committed first, and the frame both rectangles hold is not used
-    // inside a drag either: committing a shrinking step first showed the smaller picture inside
-    // the larger window for a composition on every such step (run 44985517612).
-    if (!dragging && shrinks && grows) {
-        int shown_first = dxc_comp_frame_first_steps;
-        dxc_comp_show_both_hold(width, height, now_width, now_height);
-        both_held = dxc_comp_frame_first_steps != shown_first;
-    }
     dxc_predrawn_set(&dxc_predrawn, 0, 0);
     dxc_resize_target_width = width;
     dxc_resize_target_height = height;
@@ -4089,62 +3962,27 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     dxc_predrawing = 0;
     dxc_resizing = 0;
     int drawn = dxc_predrawn.width == width && dxc_predrawn.height == height;
+    double drawn_ms = dxc_elapsed_ms(started);
+    // A drag step waits for one composition before the window takes it (the one path).
+    int flushed = dragging && drawn ? dxc_dwm_flush() : 0;
     if (dragging) {
-        double step_drawn_ms = dxc_elapsed_ms(started);
-        // The step goes into the surface before the wait and is committed after it, here
-        // rather than in WM_SIZE (dxc_comp_stage_ahead).
-        int step_staged = 0;
-        int step_flushed = 0;
-        LARGE_INTEGER rule_started;
-        QueryPerformanceCounter(&rule_started);
-        // DWM has taken the step before's commit (WaitForCommitCompletion, short by now), so
-        // the surface about to be written is off the screen; the frame is written; then one
-        // composition is waited for, LAST, so the rectangle and WM_SIZE's commit follow it
-        // within a millisecond. The write goes before that wait because writing can itself
-        // wait for a composition (BeginDraw does on WARP, about 10 ms a step), which would put
-        // the pair at a random point of an interval. Both waits are inside the step's timer
-        // (dxc_comp_rule_*), so the drag timing line shows what a step really waits.
-        if (drawn) dxc_dcomp_wait(dxc_comp);
-        step_staged = drawn && dxc_comp_stage_ahead(width, height);
-        step_flushed = step_staged ? dxc_dwm_flush() : 0;
-        dxc_comp_timed_steps++;
-        dxc_comp_time(&dxc_comp_rule_sum, &dxc_comp_rule_max, dxc_elapsed_ms(rule_started));
         if (drawn) dxc_drag_predrawn_steps++;
-        if (step_flushed) dxc_drag_flushed_steps++;
+        if (flushed) dxc_drag_flushed_steps++;
         if (dxc_report_latency) {
-            // Where the window is as the step begins (GetWindowRect: the rectangle before the
-            // step), where its client area goes, the edge dragged, and whether the step's frame went to DWM before the rectangle (committed first, in
-            // WM_NCCALCSIZE) or after it (committed in WM_SIZE), and whether the frame both
-            // rectangles hold was committed first.
             RECT before;
             GetWindowRect(window, &before);
-            const char *commit = !step_staged ? "not staged"
-                                 : dxc_comp_staged_committed ? "committed first"
-                                                             : "committed in WM_SIZE";
             fprintf(stderr,
                     "compose-rust: resize-mode: drag step %dx%d drawn before the window took it (%s, draw %.2f ms, "
-                    "%s %.2f ms, at %.1f ms) left=%ld top=%ld to client left=%ld top=%ld edge=%s, %s%s\n",
-                    (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", step_drawn_ms,
-                    step_flushed ? "DwmFlush" : "no DwmFlush", dxc_elapsed_ms(started) - step_drawn_ms,
-                    dxc_now_ms(), before.left, before.top, client->left, client->top,
-                    dxc_sizing_edge_name(dxc_drag_sizing_edge), commit,
-                    both_held ? ", the frame both rectangles hold committed first" : "");
+                    "%s %.2f ms, at %.1f ms) left=%ld top=%ld to client left=%ld top=%ld edge=%s\n",
+                    (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", drawn_ms,
+                    flushed ? "DwmFlush" : "no DwmFlush", dxc_elapsed_ms(started) - drawn_ms, dxc_now_ms(),
+                    before.left, before.top, client->left, client->top, dxc_sizing_edge_name(dxc_drag_sizing_edge));
         }
         return;
     }
-    // The frame goes into the surface now, and is committed here or in WM_SIZE by whether the
-    // size only shrinks (the one path, above).
-    int staged = drawn && dxc_comp_stage_ahead(width, height);
-    double drawn_ms = dxc_elapsed_ms(started);
-    int flushed = 0;
-    if (staged) dxc_comp_commit_ahead(shrinks && !grows);
     fprintf(stderr,
-            "compose-rust: resize-mode: drew %dx%d before the window took it (%s%s, draw %.2f ms, %s %.2f ms, at %.1f ms)\n",
-            (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn",
-            !staged ? ""
-            : dxc_comp_staged_committed ? ", committed to the composition surface"
-                                        : ", staged in the composition surface",
-            drawn_ms, flushed ? "DwmFlush" : "no DwmFlush", dxc_elapsed_ms(started) - drawn_ms, dxc_now_ms());
+            "compose-rust: resize-mode: drew %dx%d before the window took it (%s, draw %.2f ms, at %.1f ms)\n",
+            (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", drawn_ms, dxc_now_ms());
     dxc_state_marks[DXC_STATE_READY] = dxc_now_ms();
 }
 
@@ -4443,13 +4281,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         dxc_drag_predrawn_steps = 0;
         dxc_drag_flushed_steps = 0;
         dxc_drag_started_ms = dxc_now_ms();
-        dxc_comp_frame_first_steps = 0;
-        dxc_comp_timed_steps = 0;
-        dxc_comp_upload_sum = dxc_comp_upload_max = 0.0;
-        dxc_comp_wait_sum = dxc_comp_wait_max = 0.0;
-        dxc_comp_rule_sum = dxc_comp_rule_max = 0.0;
-        dxc_comp_uploads = 0;
-        dxc_comp_begin_sum = dxc_comp_write_sum = dxc_comp_end_sum = 0.0;
+        dxc_route_drag(&dxc_route_state, 1);
         dxc_mode("size-move", "off", "on", "WM_ENTERSIZEMOVE");
         // Each step of the drag has to be drawn and presented before DWM shows the new
         // size, so the thread doing it should not lose the CPU to background load.
@@ -4460,6 +4292,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         // Let go. The frame loop has its turns back, so a size arriving after this is
         // written down and taken by the next frame.
         dxc_resize_end_drag(&dxc_sizing);
+        dxc_route_drag(&dxc_route_state, 0);
         dxc_mode("size-move", "on", "off", "WM_EXITSIZEMOVE");
         fprintf(stderr, "compose-rust: resize-proof drag steps drawn ahead=%d waited for a composition=%d\n",
                 dxc_drag_predrawn_steps, dxc_drag_flushed_steps);
@@ -4471,30 +4304,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
                     dxc_drag_predrawn_steps, drag_ms, drag_ms > 0.0 ? dxc_drag_predrawn_steps * 1000.0 / drag_ms : 0.0,
                     dxc_drag_flushed_steps);
         }
-        if (dxc_on_comp) {
-            fprintf(stderr, "compose-rust: dcomp: drag steps shown before the window shrank=%d\n",
-                    dxc_comp_frame_first_steps);
-            int timed = dxc_comp_timed_steps > 0 ? dxc_comp_timed_steps : 1;
-            int first = dxc_comp_frame_first_steps > 0 ? dxc_comp_frame_first_steps : 1;
-            fprintf(stderr,
-                    "compose-rust: dcomp: drag timing steps=%d shown_first=%d: "
-                    "upload avg %.2f max %.2f ms, step wait avg %.2f max %.2f ms, "
-                    "commit wait avg %.2f max %.2f ms\n",
-                    dxc_comp_timed_steps, dxc_comp_frame_first_steps,
-                    dxc_comp_upload_sum / timed, dxc_comp_upload_max, dxc_comp_rule_sum / timed, dxc_comp_rule_max,
-                    dxc_comp_wait_sum / first, dxc_comp_wait_max);
-            int uploads = dxc_comp_uploads > 0 ? dxc_comp_uploads : 1;
-            fprintf(stderr,
-                    "compose-rust: dcomp: drag upload parts uploads=%d device=%s: BeginDraw avg %.2f ms, "
-                    "write and Flush avg %.2f ms, EndDraw avg %.2f ms\n",
-                    dxc_comp_uploads, dxc_comp_native ? "native" : "on12",
-                    dxc_comp_begin_sum / uploads, dxc_comp_write_sum / uploads, dxc_comp_end_sum / uploads);
-        }
         // A step drawn ahead for a size the window never took is a frame nobody may show.
         dxc_predrawn_set(&dxc_predrawn, 0, 0);
-        dxc_comp_staged_width = 0;
-        dxc_comp_staged_height = 0;
-        dxc_comp_staged_committed = 0;
         if (dxc_external_drag) {
             // The window's side of an external drag: how many sizes it drew. None is a
             // failure of the drag, not a pass.
@@ -4510,13 +4321,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
                     dxc_capture_failures == 0 && dxc_capture_steps > 0 ? "PASS" : "FAIL",
                     dxc_capture_failures, dxc_capture_steps);
         }
-        if (dxc_cpu_mode) {
-            RECT client;
-            GetClientRect(window, &client);
-            dxc_switch_frames(0, client.right - client.left, client.bottom - client.top,
-                              "the drag ended");
-            dxc_return_to_gpu(window, client.right - client.left, client.bottom - client.top);
-        }
+        // The frames go back to the visual with a frame of the size the drag ended at.
+        dxc_route_settle(window, "the drag ended");
         if (dxc_thread_priority_before != THREAD_PRIORITY_ERROR_RETURN) {
             SetThreadPriority(GetCurrentThread(), dxc_thread_priority_before);
             dxc_thread_priority_before = THREAD_PRIORITY_ERROR_RETURN;
@@ -4686,9 +4492,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         break;
     case WM_WINDOWPOSCHANGED:
         // Moved or resized, by the user or by SetWindowPos. The default handler turns it into
-        // WM_MOVE and WM_SIZE. A new size's resize token is taken first, so WM_SIZE's commit
-        // waits for the one that carries it (dxc_comp_sync_on_change).
-        if (dxc_on_comp) dxc_comp_sync_on_change(window, (const WINDOWPOS *)lparam);
+        // WM_MOVE and WM_SIZE.
         dxc_w->moved_pending = 1;
         dxc_state_marks[DXC_STATE_CHANGED] = dxc_now_ms();
         break;
@@ -4730,7 +4534,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             dxc_resize_note(&dxc_sizing, (int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
             // Drawn here, inside the SetWindowPos that resized the window, whether or not
             // a drag is on: during one there is no other place that runs, and outside one
-            // the same ordering keeps the frame ahead of the next size.
+            // the same ordering keeps the frame ahead of the next size. The frame goes into the
+            // redirection surface (dxc_raster_copy), which DWM resizes with the window.
             dxc_draw_resize((int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
         }
         if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_WM_SIZE_RET, (int)LOWORD(lparam), (int)HIWORD(lparam));
@@ -4744,14 +4549,15 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         // did. During a drag WM_SIZE draws, and a second frame here would present the
         // same size twice.
         //
-        // On the composition route there is no redirection surface to lose: the visual
-        // keeps the last frame presented, so the paint is only validated, once a frame has
-        // been presented at all and no size is waiting for one (a refit refused, asked for
-        // again through this message).
+        // At rest the visual covers the redirection surface and keeps the last frame presented,
+        // so the paint is only validated, once a frame has been presented at all and no size is
+        // waiting for one (a refit refused, asked for again through this message). While frames
+        // go to the redirection surface it is drawn again.
         PAINTSTRUCT paint;
         BeginPaint(window, &paint);
         EndPaint(window, &paint);
-        int comp_shown = dxc_on_comp && dxc_comp_presented && dxc_sizing.wanted_width <= 0;
+        int comp_shown = dxc_on_comp && dxc_comp_presented && dxc_sizing.wanted_width <= 0 &&
+                         dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_COMPOSITION;
         if (!dxc_resizing && !dxc_sizing.dragging && !comp_shown) {
             dxc_draw_one_frame();
         }
@@ -4780,11 +4586,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         }
         DestroyWindow(window);
         return 0;
-    case DXC_WM_SYNC_COMMIT:
-        dxc_comp_sync_commit(window);
-        return 0;
     case WM_DESTROY:
-        dxc_comp_sync_stop();
         // The native views are the caller's: taken out before the window's children are
         // destroyed with it, which happens after this message (every child still exists
         // while it is handled).
@@ -4808,13 +4610,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         return 0;
     case DXC_WM_GPU_RETURN:
         dxc_gpu_return_posted = 0;
-        if (dxc_cpu_mode && !dxc_sizing.dragging) {
-            RECT client;
-            GetClientRect(window, &client);
-            dxc_switch_frames(0, client.right - client.left, client.bottom - client.top,
-                              "the size stopped changing");
-            dxc_return_to_gpu(window, client.right - client.left, client.bottom - client.top);
-        }
+        if (!dxc_sizing.dragging) dxc_route_settle(window, "the size stopped changing");
         return 0;
     case DXC_WM_ACCESSIBILITY_UPDATE:
         dxc_a11y_update_posted = 0;
@@ -6305,10 +6101,10 @@ static int32_t dxc_open_window(
         return DXC_OPEN_COMP_FAILED;
     }
     fprintf(stderr, "compose-rust: dcomp: route dcomp because DirectComposition is the only route\n");
-    // No redirection surface: what DWM shows of the window is the visual, whose present and
-    // commit carry the picture and its size together.
+    // With its redirection surface (#319): at rest the visual covers it; a size change is painted
+    // into it, as DWM resizes it with the window (win32_route.h).
     HWND window = CreateWindowExW(
-        WS_EX_NOREDIRECTIONBITMAP,
+        0,
         DXC_WINDOW_CLASS,
         wide_title,
         dxc_window_style(),
@@ -6579,17 +6375,9 @@ static int32_t dxc_open_window(
         dxc_comp_surface_width = (int32_t)pixel_width;
         dxc_comp_surface_height = (int32_t)pixel_height;
         dxc_on_comp = 1;
-        dxc_comp_sync_start(window);
-        // One way for a size change that only grows (a maximise) outside a drag: its frame,
-        // drawn ahead in WM_NCCALCSIZE, is committed in WM_SIZE, after the rectangle. Committed
-        // before the rectangle it was cut by the old one on every maximise (#320, run
-        // 45939620888); the other timings measured were no better.
-        fprintf(stderr, "compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, "
-                        "after the rectangle\n");
-        fprintf(stderr, "compose-rust: dcomp: one path: outside a drag a shrink is committed ahead and waited "
-                        "for, a growth in WM_SIZE, a snap through the size both hold; every drag step written, "
-                        "one composition waited for, then the rectangle and the commit; two surfaces, nothing "
-                        "past the frame, drag steps drawn ahead\n");
+        fprintf(stderr, "compose-rust: dcomp: one path: every size change, drag steps included, painted into the "
+                        "window's redirection surface in WM_SIZE; frames at rest to the visual; nothing past the frame, "
+                        "drag steps drawn ahead\n");
     }
     if (FAILED(made)) {
         ID3D11On12Device_Release(on12);
@@ -6609,8 +6397,10 @@ static int32_t dxc_open_window(
             "GPU thread priority off, nothing deferred (accessibility and IME updates already run "
             "outside the resize step)\n",
             queue_description.Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH ? "high" : "normal");
-    fprintf(stderr, "compose-rust: composition surface on a visual of the window, %ux%u\n", pixel_width,
-            pixel_height);
+    fprintf(stderr,
+            "compose-rust: composition surface on a visual of the window, %ux%u; size changes painted into the "
+            "window's redirection surface (#319)\n",
+            pixel_width, pixel_height);
     // DXGI answers alt-enter by putting the window into its own idea of full screen,
     // which is a mode nothing here knows how to draw in.
     IDXGIFactory4_MakeWindowAssociation(factory, window, DXGI_MWA_NO_ALT_ENTER);
@@ -6911,7 +6701,24 @@ void dxc_native_frame_end(void *queue_pointer) {
     // The frame is copied into the composition surface and committed, so its size changes
     // with it, never before or after. Outside a resize the wait for a composition paces the
     // frame loop. The swapchain is not presented to.
-    {
+    if (dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_REDIRECTION) {
+        // A size change: read back into the bitmap and copied into the redirection surface.
+        LARGE_INTEGER copy_started;
+        QueryPerformanceCounter(&copy_started);
+        int32_t width = dxc_sizing.fitted_width;
+        int32_t height = dxc_sizing.fitted_height;
+        if (dxc_comp_read_texture(width, height) && dxc_gdi_copy(width, height)) {
+            dxc_last_blit = 1;
+            dxc_presented_width = width;
+            dxc_presented_height = height;
+            dxc_nv_apply(dxc_w);
+        } else {
+            fprintf(stderr, "compose-rust: resize-mode: skipped GPU frame %dx%d because it could not be copied into "
+                            "the redirection surface\n", (int)width, (int)height);
+        }
+        dxc_step_copy_ms = dxc_elapsed_ms(copy_started);
+        dxc_step_present_ms = dxc_elapsed_ms(present_started) - dxc_step_copy_ms;
+    } else {
         LARGE_INTEGER comp_copy_started;
         QueryPerformanceCounter(&comp_copy_started);
         int written = dxc_comp_upload_texture(dxc_sizing.fitted_width, dxc_sizing.fitted_height);
@@ -7353,8 +7160,7 @@ static void dxc_follow_turn(void) {
 // it. The holes are a window region on the container,
 // which cuts the picture and sends a click in a hole to the scene below.
 //
-// The window has no GDI surface (WS_EX_NOREDIRECTIONBITMAP)
-// and its frames are a visual on a target made below the window's child windows
+// At rest the window's frames are a visual on a target made below the window's child windows
 // (win32_dcomp.cpp), so DWM composes the slots above the frame. A child window that draws with
 // GDI needs a surface of its own there, so the container is a layered child window (Windows 8
 // and later, which an application declares in its manifest), and the view draws into the
@@ -7582,6 +7388,37 @@ static void dxc_nv_apply(DxcWin *win) {
         slot->placed_view = view;
         slot->placed_bounds = slot->bounds;
         slot->shown = 1;
+    }
+}
+
+/**
+ * Cuts the shown slots out of [dc], a DC of the top-level window: a copy of the scene into the
+ * window's GDI surface leaves the views, which draw into the same surface, as they are. Their
+ * holes stay in the copy, which is what shows there.
+ */
+static void dxc_nv_exclude(DxcWin *win, HDC dc) {
+    struct dxc_nv_slots *views = &win->native_views;
+    if (views->count == 0) return;
+    // Everything a copy can reach, less each shown slot's shape (its rectangle, less its holes).
+    HRGN keep = NULL;
+    for (int index = 0; index < DXC_NV_MAX_SLOTS; index++) {
+        struct dxc_nv_slot *slot = &views->slots[index];
+        if (!slot->used || !slot->shown) continue;
+        struct dxc_nv_rect b = slot->placed_bounds;
+        HRGN shape = CreateRectRgn(0, 0, 0, 0);
+        if (shape == NULL) continue;
+        if (GetWindowRgn(slot->container, shape) != ERROR) {
+            OffsetRgn(shape, b.x, b.y);
+        } else {
+            SetRectRgn(shape, b.x, b.y, b.x + b.width, b.y + b.height);
+        }
+        if (keep == NULL) keep = CreateRectRgn(0, 0, 32767, 32767);
+        if (keep != NULL) CombineRgn(keep, keep, shape, RGN_DIFF);
+        DeleteObject(shape);
+    }
+    if (keep != NULL) {
+        SelectClipRgn(dc, keep);
+        DeleteObject(keep);
     }
 }
 

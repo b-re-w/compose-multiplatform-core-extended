@@ -49,7 +49,9 @@ no renderer symbol.
 ## How frames reach the screen
 
 The window has one route, DirectComposition. It says so on standard error
-(`compose-rust: dcomp: route dcomp ...`), and its memory lines end in `route=dcomp`.
+(`compose-rust: dcomp: route dcomp ...`), and its memory lines end in `route=dcomp`. At rest
+every frame goes to the composition visual; for the length of a size change the frames are
+painted into the window's GDI redirection surface instead ("A size change" below, #319).
 
 ### DirectComposition is the only route
 
@@ -57,54 +59,70 @@ The window has one route, DirectComposition. It says so on standard error
 the fork's packaging declares (`extended/packaging`, `min_windows` = `10.0.17763.0`), on
 Windows Server 2019 and later with the Desktop Experience. What the DirectComposition route
 needs is older than that: `DCompositionCreateDevice2`, `IDCompositionDesktopDevice` and
-`IDCompositionVisual2` (Windows 8.1), `WS_EX_NOREDIRECTIONBITMAP` and layered child windows
-(Windows 8). The window itself already needs Windows 10 1703 for per-monitor DPI awareness v2.
-So no supported Windows lacks DirectComposition. The synchronized commit is Windows 11's
-(build 22000) and has its own fallback to plain commits (below); that is not a route.
+`IDCompositionVisual2` (Windows 8.1) and layered child windows (Windows 8). The window itself
+already needs Windows 10 1703 for per-monitor DPI awareness v2. So no supported Windows lacks
+DirectComposition. The window keeps its GDI redirection surface (it is not made with
+`WS_EX_NOREDIRECTIONBITMAP`): every Windows has one, and size changes are painted into it.
 
-**Why the GDI route is gone** (compose-rust #1175). On the GDI route a size change reached DWM
-as two updates, the window's rectangle and then the copy of its frame. Waiting for a
-composition (`DwmFlush`) put both at the start of one composition interval but could not join
-them, so about one drag step in a hundred still showed a frame of the previous size: a picture
-cut by a smaller window, or the border a pixel from the picture (CI runs 47269849662 and
-47289373960; `win32_resize.h`, compose-rust#926). The DirectComposition route commits each
-step's frame and size together, and on Windows 11 with the window's rectangle as well. Keeping
-GDI as a silent fallback would have hidden a broken machine behind that fault rate, so there is
-none, and the `DXC_DCOMP` switch is gone with it.
+**Why the GDI route is gone** (compose-rust #1175). The GDI route showed every frame through
+the redirection surface and a swapchain on a child window, with a handoff between the two at
+every size change; the child was a surface DWM composes on its own, and its handoffs showed
+the child's old picture now and then (compose-rust#684, #926). Keeping GDI as a silent
+fallback would also have hidden a broken machine. What that route had right is kept: the
+redirection surface during a size change, below.
 
-**Known limit before Windows 11.** On Windows 10 and Server 2022 (below build 22000) every
-commit is plain: the window's rectangle (USER32) and the commit of its frame are two changes to
-DWM, which usually land in the same composition and now and then do not. On a step that moves
-the window's origin (a drag of the left or top edge) such a split shows the picture slid by the
-step for one composition. Measured at 1 split in 79 origin-moving steps (run 44985517612,
-windows-2025's compositor before the synchronized commit existed, which is the commit Windows 10
-gets). It cannot be fixed on those versions: the only way to bind the rectangle to the commit
-is the synchronized commit (`SynchronizedCommit` with the window's resize token,
-`dxc_comp_sync_start`), and Windows offers it from build 22000 only. The probe gates the limit
-at 2 % of origin-moving steps (`c/test/split-gate.sh`, self-tested by `split-gate-test.sh`):
-the measured 1.3 % passes, a doubled rate does not. The border judges that see a split need
-build 22000, so windows-2022 cannot measure it; the gate runs on windows-2025 with
-`DXC_TEST_ONLY_PLAIN_COMMIT=1`, a test instrument that makes every commit plain (below). With the synchronized commit (Windows 11, Server 2025) the judged drags'
-strict gate applies.
+**A size change gets no resize token, so it is painted into the redirection surface (#319).**
+A commit and the window's rectangle are two changes to DWM. Windows can bind them (the private
+synchronized commit with the window's resize token, build 22000 and later), but it hands out a
+token only inside the size-move loop: every maximise, restore, first show and plain
+`SetWindowPos` logged `no resize token` (run 47338589144 and every later windows-2025 run), and
+turning the synchronized commit off changed nothing for them (run 47307919692, windows-2025:
+maximise 19 of 24 wrong frames either way). There is no supported way to put a maximise or a
+shell snap inside that loop, and nothing at all before build 22000. With every size change in
+the redirection surface nothing is committed during one, so the synchronized commit (and
+`DXC_DCOMP_SYNC`) is gone; the device is `DCompositionCreateDevice2`'s on every Windows. So a frame committed for a
+size change landed a composition apart from its rectangle, in whichever order the build gave
+(run 47352794065): on windows-2025 the commit first (the 1024x720 frame cut to the restored
+rectangle with its invisible borders, x 8-638 y 1-478; on restore the restored frame inside the
+maximised rectangle, x 0-623), on windows-2022 the rectangle first (the old picture at the
+maximised origin, x 0-623). Until #319 a one-colour backing behind the frame hid part of this
+from the bounds judge; it was a mask, not the cause, and it is gone. Without it the composition
+route measured maximise and restore 58 of 114 wrong frames on windows-2025 and 64 on
+windows-2022.
 
-**Nothing reaches past the frame (#319).** The window's composition is the frame's visual
-alone, clipped to the frame. Until #319 a visual of one colour (an 8x8 surface scaled to 32768
-px from the client area's top left) sat behind the frame, so a rectangle grown before its frame
-showed that colour instead of the desktop. On windows-2025 it made a maximise show a frame the
-window never drew: in the composition right after the maximise's `WM_SIZE`, DWM composed the
-window at its restored rectangle without cutting away its invisible resize borders, and the
-backing filled them. The bounds judge read the picture at x 8-638 y 1-478 against 8-631/1-471
-before and 0-1023/0-719 after: the old picture with its strips, 7 px past the client area on the
-right and bottom only, where the backing reached and nothing else could; the next composition
-was the maximised frame (run 47338589144, 33 of 57 maximises). The GDI route, which had no
-backing, showed none under the same probe (run 47307919692). It was neither DWM's maximise
-animation nor the order of the commit and the rectangle: `DWMWA_TRANSITIONS_FORCEDISABLED` was
-taken on every window of that run and changed nothing. Without the backing, a grown rectangle
-composed before its frame shows the desktop beside the old picture for that composition instead
-of one colour (the judged drags measured 1 such frame in 388 on windows-2025 without the
-backing, run 47338589144). The probe gates a maximise on its own: at most 5 % wrong frames by
-the bounds judge, on both runners, and the workflow fails while the window reads a backing
-switch or logs a backing.
+The redirection surface is resized by DWM together with the window, and a frame copied into it
+before `WM_SIZE` returns lands with the new rectangle. Measured on the GDI route, whose size
+changes went through it (run 47307919692, bounds judge): maximise and restore 0 of 114 on
+windows-2022 and 1 of 114 on windows-2025; its edge drags 0 of 812 judged frames on
+windows-2025. Snaps (left-half and back) were 4 and 50 of 114 on that route with the same
+picture (x 8-503 y 1-471) as on the composition route, so that residue is not the
+presentation's and is followed apart.
+
+### A size change
+
+One rule for every size change (maximise, restore, snap, Win and an arrow, a change of DPI,
+each step of an edge drag), in `win32_route.h`, tested on any OS by `win32_shared_test.c`:
+
+1. **Handoff to the redirection surface**, in `WM_NCCALCSIZE`, before the window takes the new
+   rectangle, when frames are going to the visual: the picture at the size the window still
+   has is drawn on the CPU and copied into the redirection surface (`BitBlt`, `GdiFlush`), the
+   visual is taken off the window (`SetRoot(NULL)`, committed and waited for until DWM has
+   taken it). Both sides of that commit show the same picture at the same size and place, so a
+   composition between them shows nothing wrong.
+2. **Every frame of the change**, in `WM_SIZE`: drawn on the CPU at the new size and copied
+   into the redirection surface before the message returns, so DWM composes it with the
+   rectangle it was drawn for.
+3. **Handoff back to the visual**, once the size has settled (on the next turn of the message
+   loop outside a drag, at `WM_EXITSIZEMOVE` after one), and only when the redirection surface
+   holds a frame of the window's present size: a frame of that size is written into the
+   composition surface and the visual is put back in the same commit. Again both sides show the
+   same picture at the same size.
+
+The visual sits above the window's own redirection surface (`CreateTargetForHwnd` with
+`topmost` FALSE puts it above the GDI content and below child windows), so at rest the
+redirection surface is covered and never seen. The probe gates the switches themselves: the
+frames composed around each handoff are judged by the bounds judge like every other frame
+(the handoff gate in the workflow).
 
 **When it cannot be had.** Where the composition device or its surface and visual cannot be set
 up (no `dcomp.dll`, no Direct3D 11 device, a session without DWM), `dxc_native_window_open`
@@ -114,84 +132,32 @@ through a test seam (`dcomp_failure_fails_the_open`).
 
 ### The DirectComposition route
 
-The window is made with `WS_EX_NOREDIRECTIONBITMAP`, so it has no GDI surface. One
-DirectComposition visual on it shows a virtual surface, and every frame is written into a
-surface and committed. The frame, its size and the visual's clip reach DWM in that one commit,
-which a swapchain cannot do: a present reaches DWM on its own, a composition before or after
-the commit that sizes it (issue #223).
+The window shows its frames at rest through one DirectComposition visual on a virtual
+surface; every frame is written into a surface and committed. A swapchain cannot do that: a
+present reaches DWM on its own, a composition before or after the commit that sizes it
+(issue #223).
 
 - Two virtual surfaces take turns. A frame goes into the one the visual does not show, and the
   visual is given it in the commit that shows the frame.
 - The surfaces are written with a Direct3D 11 device of their own on the window's adapter. A
   CPU frame is one `UpdateSubresource`. A GPU frame reaches that device through the draw
-  texture, shared from Direct3D 12, and a shared fence, so nothing waits on the CPU. Written
-  with the D3D11On12 device instead, each write drained the Direct3D 12 queue first (42 ms a
-  drag step on WARP).
+  texture, shared from Direct3D 12, and a shared fence, so nothing waits on the CPU.
 - The swapchain made on this route is never shown. It is the handle the renderer passes back
   with each frame.
-
-A size change (maximise, restore, snap, Win and an arrow, a change of DPI, a step of an edge
-drag) has its frame drawn on the CPU in `WM_NCCALCSIZE`, before the window takes the new
-rectangle. For a size given in one step (not a drag, see "A step of a drag"): A commit reaches the screen with that rectangle or a composition after it, never
-reliably with it. A frame smaller than its window then leaves a margin inside the window's
-border for one composition, which shows nothing wrong; a frame larger than its window is cut
-by it. So the frames are committed in this order:
-
-- A size that only grows: the new frame is committed in `WM_SIZE`, after the rectangle.
-- A size that only shrinks: the new frame is committed in `WM_NCCALCSIZE` and waited for until
-  DWM has taken it (`WaitForCommitCompletion`), before the window takes the smaller rectangle.
-- A size that grows one side and shrinks the other (a snap to a half, and back): one more frame
-  is drawn, of the size both rectangles hold (the smaller width and the smaller height), and
-  committed and waited for first; the new frame follows in `WM_SIZE`.
-
-
-#### A step of a drag
-
-Every step of an edge drag reaches the screen the same way, whichever edge moves and whether
-it grows or shrinks:
-
-1. In `WM_NCCALCSIZE` the frame for the new size is drawn into the bitmap.
-2. DWM is waited for until it has taken the step before's commit
-   (`WaitForCommitCompletion`), so the surface about to be written is no longer on screen.
-3. The frame is written into that surface.
-4. One composition is waited for (`DwmFlush`), last, and the message returns: the window
-   takes its rectangle.
-5. `WM_SIZE` commits, a millisecond later.
-
-The composition is waited for after the write because a write can itself wait for one
-(`BeginDraw` does on WARP), which would put the rectangle and the commit at a random point of
-an interval. Nothing is committed before the rectangle. The rectangle (USER32) and the commit
-are still two changes to DWM, so they usually land in the same composition, not always: this
-lowers a rate and does not remove the split. Only a commit that carries the rectangle with the
-frame (the private synchronized commit, the #175 spike, on Windows 11) removes it.
-
-Until 2026-11-22 a step that shrank with the top left where it was was committed first and
-waited for (c2b384d9). That showed the smaller picture inside the larger window for a
-composition on every such step, a see-through strip the width of the step: 9 of the 11 faulty
-frames in run 44985517612 (11 of 226 judged, above the 2 % limit) followed such a step. The
-probe of the time judged the right edge only with a strip judge that reads a smaller picture
-with see-through beside it as a smaller window, so it could not see that fault. #278 judges
-the right and bottom edges and every corner against the window's border.
-
-The earlier order for every step, by size alone, is deleted: on a drag of the left or top
-edge what should stay still on the right moved by the step on every step that shrank, and a
-step that grew showed the larger window see-through beyond the old picture when a composition
-fell between the rectangle and the commit (run 44971407875: 86 of 198 judged frames faulty on
-the left, top, corner and fast drags).
 
 ### One path, no switches
 
 The window has one drawing path; no environment variable chooses how it draws, commits or
 waits (fix/dcomp-one-path). Each switch that once did is deleted and its default is the path:
+every size change, drag steps included, painted into the window's redirection surface in
+`WM_SIZE`, and frames at rest on the DirectComposition visual, with the handoffs above (#319);
 two surfaces taking turns; the surfaces written with a native Direct3D 11 device (D3D11On12
-only where the native one cannot be made); a shrink outside a drag committed ahead and waited
-for until DWM has taken it, a growth committed in `WM_SIZE`, a snap through the frame of the
-size both rectangles hold; every drag step as above, the composition waited for; nothing in
-the composition past the frame (#319); frames drawn ahead in `WM_NCCALCSIZE` inside and outside a drag; the UI
-thread above normal during a drag and a high priority command queue, the GPU thread priority
-untouched. The window logs it once it opens (`compose-rust: dcomp: one path:`), and
-`c/test/one-path-check.sh` fails CI while a deleted name is in the window's C or the workflows,
-or the window reads a variable that is not one of the instruments below.
+only where the native one cannot be made); nothing in the composition past the frame; frames
+drawn ahead in `WM_NCCALCSIZE` inside and outside a drag; the UI thread above normal during a
+drag and a high priority command queue, the GPU thread priority untouched. The window logs it
+once it opens (`compose-rust: dcomp: one path:`), and `c/test/one-path-check.sh` fails CI while
+a deleted name is in the window's C or the workflows, or the window reads a variable that is not
+one of the instruments below.
 
 Deleted: `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`, `DXC_DCOMP_SURFACES`,
 `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`,
@@ -201,14 +167,13 @@ makes a device and WARP otherwise, and logs `compose-rust: d3d12: adapter: ...`)
 `DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`.
 
 Instruments that remain. They log, measure or drive the probe, and do not change how a frame
-reaches the screen, except the one marked test-only:
+reaches the screen:
 
 | Variable | What it does |
 |---|---|
 | `DXC_REPORT_LATENCY` | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) and whether the step's frame was `committed first` (before the rectangle) or `committed in WM_SIZE`. |
 | `DXC_RESIZE_TRACE`, `DXC_METRICS`, `DXC_FILE_DIALOG_TRACE` | Trace and memory lines. |
 | `DXC_REAL_DRAG`, `DXC_CAPTURE_CHECK`, `DXC_CAPTURE_PACE` | Read only by `dxc_native_debug_resize`, the probe's drag driver. |
-| `DXC_TEST_ONLY_PLAIN_COMMIT` | Test only: `1` makes every commit plain where the synchronized commit exists, for the Windows 10 split gate. No product sets it. |
 
 ### Measured
 
@@ -245,8 +210,9 @@ What is asked for during a frame is given to the windows after that frame is pre
 at the end of the next pump.
 
 The visual's target is made below the window's child windows (`CreateTargetForHwnd` with
-topmost false), so DWM composes the slots above the frame. The window has no GDI surface, so a
-container is a layered child window (Windows 8 and later, as the application's manifest
+topmost false), so DWM composes the slots above the frame. During a size change the frame is
+copied into the window's redirection surface cut around the shown slots. A container is a
+layered child window (Windows 8 and later, as the application's manifest
 declares) for a view that draws with GDI; where one cannot be made the window says so on
 standard error.
 
