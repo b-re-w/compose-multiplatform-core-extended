@@ -26,6 +26,14 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   loaded it; it is not linked, and without it the pump is unchanged. A pump from inside a GLib
   callback does not iterate GLib again, and a context another thread owns is left alone. An
   application that links `native-linux` links `-ldl -lpthread` (empty on glibc 2.34 and later).
+- **Feature.** Both X11 windows, Kotlin/Native and GraalVM, take
+  `pump(timeoutMillis, extraDescriptors: IntArray)`: the descriptors join the same poll as the X
+  connection with `POLLIN`, a readable one ends the wait, and the pump never reads them. This is
+  what an app loop waits on a WebView host's `pollDescriptors()` with (compose-rust #1127).
+  `pump(timeoutMillis)` is the same call with no descriptors. The GraalVM C library exports
+  `dxc_native_pump_fds(double, int32_t *fds, int32_t count)`, which `dxc_native_pump` now
+  delegates to; its wait is a `poll` rather than a `select`, so a descriptor above
+  `FD_SETSIZE` is waited on too.
 - **Feature.** The GraalVM X11 window places native views, as the Kotlin/Native one does:
   `X11Window.nativeViews`, over linux-shared's `x11_native_views.c` bound with `@CFunction`
   (#362). A native image with `graalvm-linux` compiles that file in and links `-lXext` beside

@@ -67,6 +67,11 @@ internal object X11Natives {
     @CFunction("dxc_native_pump")
     external fun pump(seconds: Double)
 
+    /** [pump], whose wait also ends when any of the [count] descriptors at [fds] is readable. */
+    @JvmStatic
+    @CFunction("dxc_native_pump_fds")
+    external fun pumpFds(seconds: Double, fds: CIntPointer?, count: Int)
+
     /** Ends a wait in [pump] early. The one call here that any thread may make. */
     @JvmStatic
     @CFunction("dxc_native_wake")

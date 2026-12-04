@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/select.h>
 #include <sys/time.h>
@@ -1684,34 +1685,64 @@ void dxc_native_frame_end(void *display_pointer) {
  * that recorded the new size, instead of a turn of the loop later. A window with nothing
  * happening rests on its connection for the frame's length rather than spinning.
  */
+void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count);
+
 void dxc_native_pump(double seconds) {
+    dxc_native_pump_fds(seconds, NULL, 0);
+}
+
+/*
+ * dxc_native_pump, whose wait also ends when any of the count descriptors in fds is
+ * readable: a WebView host's, which the app loop waits on beside the X connection
+ * (compose-rust #1127). They are polled for POLLIN and never read; the caller reads them
+ * after the pump returns. A negative descriptor is skipped, as poll skips it.
+ *
+ * poll rather than select, so a caller's descriptor above FD_SETSIZE is waited on too.
+ */
+void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count) {
     if (dxc_display == NULL) {
         return;
     }
+    if (fds == NULL || count < 0) count = 0;
     int wake = dxc_wake_descriptor();
     // XPending sends whatever is still in the output buffer before it answers, so the
     // frame just swapped is on its way out before this thread goes to sleep.
     if (seconds > 0.0 && XPending(dxc_display) == 0) {
-        int connection = ConnectionNumber(dxc_display);
-        fd_set readable;
-        FD_ZERO(&readable);
-        FD_SET(connection, &readable);
-        int highest = connection;
+        struct pollfd fixed[8];
+        struct pollfd *watched = fixed;
+        int total = 2 + count;
+        if (total > (int)(sizeof fixed / sizeof fixed[0])) {
+            watched = malloc(sizeof *watched * (size_t)total);
+            if (watched == NULL) {
+                // No room for the caller's descriptors: wait on ours alone, as before.
+                watched = fixed;
+                total = 2;
+                count = 0;
+            }
+        }
+        watched[0].fd = ConnectionNumber(dxc_display);
+        watched[0].events = POLLIN;
+        watched[0].revents = 0;
         // A wake from another thread ends the wait as an event would. One that came before
         // the wait began is still counted, so it ends this wait at once rather than the next.
-        if (wake >= 0) {
-            FD_SET(wake, &readable);
-            if (wake > highest) highest = wake;
+        // Negative when there is none, which poll skips.
+        watched[1].fd = wake;
+        watched[1].events = POLLIN;
+        watched[1].revents = 0;
+        for (int32_t i = 0; i < count; i++) {
+            watched[2 + i].fd = fds[i];
+            watched[2 + i].events = POLLIN;
+            watched[2 + i].revents = 0;
         }
-        struct timeval limit;
-        limit.tv_sec = (time_t)seconds;
-        limit.tv_usec = (suseconds_t)((seconds - (double)limit.tv_sec) * 1000000.0);
-        select(highest + 1, &readable, NULL, NULL, &limit);
+        double millis = seconds * 1000.0;
+        int timeout = millis >= (double)INT32_MAX ? INT32_MAX : (int)millis;
+        poll(watched, (nfds_t)total, timeout);
+        if (watched != fixed) free(watched);
     }
     // Every wake up to here is answered by this turn, whether it ended the wait or not.
     if (wake >= 0) {
-        uint64_t count;
-        ssize_t taken = read(wake, &count, sizeof count);
+        uint64_t wakes;
+        ssize_t taken = read(wake, &wakes, sizeof wakes);
         (void)taken;
     }
     dxc_pump_events();

@@ -75,7 +75,7 @@ jobs:
           done
 
       # X11NativeViews.kt binds these with @CFunction, so the image links them from the shared C,
-      # and X11Window the two focus calls from x11_window.c.
+      # and X11Window the two focus calls and the pump from x11_window.c.
       - name: The native view calls the image binds resolve here
         working-directory: extended/window/graalvm/graalvm-linux
         run: |
@@ -87,7 +87,7 @@ jobs:
               exit 1
             }
           done
-          for name in take_focus_dirty set_focus; do
+          for name in take_focus_dirty set_focus pump pump_fds; do
             nm build/x11_window.o | grep -q " T dxc_native_$name\$" || {
               echo "x11_window.c defines no dxc_native_$name" >&2
               exit 1
@@ -118,6 +118,12 @@ jobs:
         run: |
           cc -O1 -Wall -pthread -o build/wake_latency_test test/c/wake_latency_test.c -lX11 -lXext -lGL
           xvfb-run -a -s "-screen 0 1280x800x24" ./build/wake_latency_test | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Extra descriptors end the pump's wait (under a virtual display)
+        working-directory: extended/window/graalvm/graalvm-linux
+        run: |
+          cc -O1 -Wall -pthread -o build/pump_fds_test test/c/pump_fds_test.c -lX11 -lXext -lGL
+          xvfb-run -a -s "-screen 0 1280x800x24" ./build/pump_fds_test | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Scripted drag and the resize count (under a virtual display)
         working-directory: extended/window/graalvm/graalvm-linux
