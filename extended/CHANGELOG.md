@@ -24,8 +24,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the rectangle. #320 measured three more timings (run 45939620888, 24 maximises each): a commit
   before the rectangle was cut by the old one on every maximise on both runners, and a
   composition's wait before the commit (16 + 2 wrong of 24 on windows-2025) was no better than
-  none (19 of 24). None of them is kept, and no variable selects one. A maximise on
-  windows-2025 still shows a wrong frame now and then (#319).
+  none (19 of 24). None of them is kept, and no variable selects one.
+
+- **Fix.** A maximise on the Windows window no longer shows DWM's animation frames (#319). On
+  windows-2025 DWM composed the old picture in a part-grown rectangle about 30 ms after the
+  maximised frame was committed (run 46310166567). The window now turns DWM's transitions off
+  for itself (`DWMWA_TRANSITIONS_FORCEDISABLED`), so it has no minimise, maximise or restore
+  animation. The probe gates a maximise on its own at 5 % wrong frames.
 
 ### Base and coordinates
 

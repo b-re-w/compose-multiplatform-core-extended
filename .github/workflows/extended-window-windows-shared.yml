@@ -470,6 +470,24 @@ jobs:
           grep -q 'compose-rust: dcomp: a size change that grows, outside a drag, is committed in WM_SIZE, after the rectangle' out/probe-dcomp-states-1.log || {
             echo "the window did not say it commits a growth in WM_SIZE" >&2; status=1
           }
+          # #319: DWM's maximise animation composed the old picture in a part-grown rectangle on
+          # windows-2025. The window turns DWM's transitions off for itself, and a maximise then
+          # shows at most 5 % frames that are neither before nor after by the bounds judge, on
+          # its own (not summed with restore), over the states runs, on both runners.
+          grep -q "compose-rust: dcomp: DWM's transitions off for the window" out/probe-dcomp-states-1.log || {
+            echo "the window did not turn DWM's transitions off" >&2; status=1
+          }
+          logs=(out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
+          wrong=$(grep -h 'probe: bounds judge:' "${logs[@]}" | sed -nE 's/.*judge: [0-9]+ of [0-9]+ frames[^;]*;(.*)/\1/p' |
+            awk '{for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "maximise") w += kv[2] } } END {print w + 0}')
+          changes=$(cat "${logs[@]}" | grep -c 'probe: phase maximise at' || true)
+          limit=$(( (changes * 5 + 99) / 100 ))
+          echo "maximise (#319): $wrong frames neither before nor after in $changes maximises (limit $limit)"
+          if [ "$changes" -lt 20 ]; then
+            echo "maximise: expected at least 20 maximises, counted $changes" >&2; status=1
+          elif [ "$wrong" -gt "$limit" ]; then
+            echo "maximise: $wrong wrong frames, more than 5 % of $changes ($limit)" >&2; status=1
+          fi
           exit $status
 
       # Issue 223, the two faults the owner saw on a real GPU on the DirectComposition route and
