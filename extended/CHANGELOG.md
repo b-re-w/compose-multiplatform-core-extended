@@ -26,6 +26,28 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   player that did not opt into background playback can pause as it does when a macOS application
   is hidden. The session lock comes from `WTSRegisterSessionNotification`, loaded from
   `wtsapi32.dll` by name (nothing new to link) and unregistered when the window is destroyed (#387).
+- **Fix.** The Kotlin/Native X11 window's `pump(ms)` also waits on the default GLib main
+  context and dispatches what it has ready in the same call, after the X read and before
+  delivery, so a WebKitGTK view's events (load finished, script messages) are no longer a turn
+  late (#358). GLib is found with `dlopen(RTLD_NOLOAD)` and used only when the process has
+  loaded it; it is not linked, and without it the pump is unchanged. A pump from inside a GLib
+  callback does not iterate GLib again, and a context another thread owns is left alone. An
+  application that links `native-linux` links `-ldl -lpthread` (empty on glibc 2.34 and later).
+- **Feature.** Both X11 windows, Kotlin/Native and GraalVM, take
+  `pump(timeoutMillis, extraDescriptors: IntArray)`: the descriptors join the same poll as the X
+  connection with `POLLIN`, a readable one ends the wait, and the pump never reads them. This is
+  what an app loop waits on a WebView host's `pollDescriptors()` with (compose-rust #1127).
+  `pump(timeoutMillis)` is the same call with no descriptors. The GraalVM C library exports
+  `dxc_native_pump_fds(double, int32_t *fds, int32_t count)`, which `dxc_native_pump` now
+  delegates to; its wait is a `poll` rather than a `select`, so a descriptor above
+  `FD_SETSIZE` is waited on too.
+- **Feature.** The GraalVM X11 window places native views, as the Kotlin/Native one does:
+  `X11Window.nativeViews`, over linux-shared's `x11_native_views.c` bound with `@CFunction`
+  (#362). A native image with `graalvm-linux` compiles that file in and links `-lXext` beside
+  `-lX11 -lGL`; `-lXext` is required, for the SHAPE calls, and the server needs SHAPE 1.1, as on
+  Kotlin/Native. Focus is what the server says: a view taking the focus no longer unfocuses the
+  window, and `onFocusChanged` and `isKey` follow the top-level window. `close` detaches every
+  view, in the order attached, before the window closes, and `parentHandle` is 0 after it.
 - **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
   `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
   detaches every view, in the order attached, before it destroys the window, and
@@ -44,6 +66,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   and the GraalVM X11 window compiles into its image (#374). An application that links
   `native-linux` links `-lX11 -lXext`; `-lXext` is required, for the SHAPE calls. The trap is one
   X error handler per process that chains to the one before it.
+- **Fix.** A Kotlin/Native X11 native view whose holes cover all of it no longer shows whole: its
+  container's drawing and input shapes are empty, as the GraalVM window's are (#379). The empty
+  shape now reaches `dxc_native_view_place` as a non-NULL buffer with a count of 0, which its
+  header documents apart from NULL, which clears the shape.
 - **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
   backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
   share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).

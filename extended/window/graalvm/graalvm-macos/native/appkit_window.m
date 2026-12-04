@@ -628,6 +628,56 @@ int32_t dxc_native_window_take_close_requested(void) {
     return atomic_exchange(&dxc_window_close_requested, false) ? 1 : 0;
 }
 
+/**
+ * The window's content view: a plain layer-backed view the Metal view fills and the native
+ * view slots hang from, above it (appkit_native_views.h). The Metal view is layer-hosting (it
+ * sets its own CAMetalLayer), and AppKit supports no subviews of such a view, so the slots
+ * cannot hang from it. Not flipped: a slot's frame is flipped against its height.
+ */
+@interface DxcSlotRoot : NSView
+@end
+
+static void dxc_nv_reflow(void);
+
+@implementation DxcSlotRoot
+- (BOOL)isOpaque { return NO; }
+// A slot is placed in pixels from the top left; points and the flip change with the window's
+// scale and the root's height, so each slot is placed again from the region it was last given.
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    dxc_nv_reflow();
+}
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    dxc_nv_reflow();
+}
+@end
+
+/** The Metal view of [window]: the bottom view of its slot root, nil for any other window. */
+static DxcView *dxc_scene_view(NSWindow *window) {
+    NSView *content = window.contentView;
+    if ([content isKindOfClass:[DxcView class]]) return (DxcView *)content;
+    if (![content isKindOfClass:[DxcSlotRoot class]]) return nil;
+    for (NSView *child in content.subviews) {
+        if ([child isKindOfClass:[DxcView class]]) return (DxcView *)child;
+    }
+    return nil;
+}
+
+#include "appkit_native_views.h"
+
+/** The window: tells the Kotlin side whenever the first responder may have moved. */
+@interface DxcWindow : NSWindow
+@end
+
+@implementation DxcWindow
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+    BOOL made = [super makeFirstResponder:responder];
+    dxc_nv_focus_maybe_moved();
+    return made;
+}
+@end
+
 // Hears the close button, which is the system's and not ours to draw or to wire up.
 @interface DxcWindowDelegate : NSObject <NSWindowDelegate>
 @end
@@ -643,27 +693,23 @@ int32_t dxc_native_window_take_close_requested(void) {
 }
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     atomic_store(&dxc_window_key, true);
+    dxc_nv_focus_maybe_moved();
 }
 - (void)windowDidResignKey:(NSNotification *)notification {
     atomic_store(&dxc_window_key, false);
+    dxc_nv_focus_maybe_moved();
 }
 - (void)windowDidResize:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 @end
 
@@ -760,7 +806,12 @@ void dxc_native_set_cursor(int32_t shape) {
     dxc_push_event(record);
 }
 
-- (void)mouseMoved:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
+// A move over a shown native view slot is the slot's: the scene hears the pointer leave for it
+// once, and come back, instead (appkit_native_views.h).
+- (void)mouseMoved:(NSEvent *)event {
+    if (!dxc_nv_scene_hears_move(self, event.locationInWindow)) return;
+    [self dxcSend:DXC_EVENT_POINTER_MOVE event:event];
+}
 - (void)mouseDragged:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
 - (void)mouseDown:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_DOWN event:event]; }
 - (void)mouseUp:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_UP event:event]; }
@@ -1345,7 +1396,7 @@ int32_t dxc_native_window_open(
         if (dxc_options.full_size_content) {
             mask |= NSWindowStyleMaskFullSizeContentView;
         }
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+        NSWindow *window = [[DxcWindow alloc] initWithContentRect:frame
                                                       styleMask:mask
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
@@ -1421,7 +1472,17 @@ int32_t dxc_native_window_open(
         // the frames are drawn from; this is the half of it that matters here.
         [NSApp finishLaunching];
 
-        window.contentView = view;
+        // The Metal view fills a plain root, the content view, which the native view slots
+        // hang from above it. Made whether or not a slot is ever attached, so attaching one
+        // changes nothing about the tree.
+        DxcSlotRoot *root = [[DxcSlotRoot alloc] initWithFrame:frame];
+        root.wantsLayer = YES;
+        view.frame = root.bounds;
+        view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:view];
+        window.contentView = root;
+        dxc_nv_root = root;
+        dxc_nv_pointer_in_slot = NO;
         [window makeFirstResponder:view];
         [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         window.acceptsMouseMovedEvents = YES;
@@ -1438,6 +1499,7 @@ int32_t dxc_native_window_open(
             NSView *frame_view = window.contentView.superview;
             effect.frame = frame_view.bounds;
             [frame_view addSubview:effect positioned:NSWindowBelow relativeTo:window.contentView];
+            dxc_nv_backdrop = effect;
             window.opaque = NO;
             window.backgroundColor = NSColor.clearColor;
             layer.opaque = NO;
@@ -1473,6 +1535,11 @@ void dxc_native_window_close(
 ) {
     dxc_on_main(^{
     @autoreleasepool {
+        // Whatever slot is still attached (a window the system closed under the caller) is
+        // detached first, in attach order: its view out of the window and kept for the caller.
+        dxc_nv_detach_all();
+        dxc_nv_root = nil;
+        dxc_nv_backdrop = nil;
         if (window_pointer != NULL) {
             NSWindow *window = (__bridge_transfer NSWindow *)window_pointer;
             window.delegate = nil;

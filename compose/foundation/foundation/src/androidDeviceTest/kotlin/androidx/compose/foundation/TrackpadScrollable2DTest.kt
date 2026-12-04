@@ -18,6 +18,7 @@ package androidx.compose.foundation
 
 import androidx.compose.foundation.gestures.DifferentialVelocityTracker
 import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.Scroll2DScope
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.Scrollable2DState
 import androidx.compose.foundation.gestures.scrollable2D
@@ -25,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.lerp
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.test.InjectionScope
@@ -141,6 +143,59 @@ class TrackpadScrollable2DTest : Scrollable2DInputTest() {
             assertThat(total.x).isWithin(1f).of(prevTotal.x + (123 * 0.7f) + 100f)
             assertThat(total.y).isWithin(1f).of(prevTotal.y + (123 * 0.7f) + 100f)
             assertThat(returned.roundToInt()).isEqualTo(123)
+        }
+    }
+
+    // extended: a trackpad pan at the 2-D scrollable's edge reaches onPostScroll, as a touch drag
+    // does (thisisthepy/compose-multiplatform-core-extended#372).
+    @SdkSuppress(minSdkVersion = 34)
+    @Test
+    fun scrollable_trackpad_edgePull_dispatchesPostScroll() {
+        var postScrollAvailable = Offset.Zero
+        val capturingScrollConnection =
+            object : NestedScrollConnection {
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput) postScrollAvailable += available
+                    return Offset.Zero
+                }
+            }
+        val edgeState =
+            object : Scrollable2DState {
+                override suspend fun scroll(
+                    scrollPriority: MutatePriority,
+                    block: suspend Scroll2DScope.() -> Unit,
+                ) {
+                    block(
+                        object : Scroll2DScope {
+                            override fun scrollBy(delta: Offset) = Offset.Zero
+                        }
+                    )
+                }
+
+                override fun dispatchRawDelta(delta: Offset) = Offset.Zero
+
+                override val isScrollInProgress = false
+
+                override fun canScroll(offset: Offset) = false
+            }
+
+        setScrollable2DContent {
+            Modifier.nestedScroll(capturingScrollConnection).scrollable2D(edgeState)
+        }
+
+        rule.onNodeWithTag(scrollable2DBoxTag).performTrackpadInput {
+            moveTo(center)
+            pan(Offset(30f, 40f))
+        }
+
+        rule.runOnIdle {
+            // The whole pan is left over. The scroll delta is the negated pan offset.
+            assertThat(postScrollAvailable.x).isWithin(0.01f).of(-30f)
+            assertThat(postScrollAvailable.y).isWithin(0.01f).of(-40f)
         }
     }
 

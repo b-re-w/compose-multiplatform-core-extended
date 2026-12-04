@@ -14,6 +14,10 @@ import org.graalvm.nativeimage.c.function.CFunctionPointer
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
 import org.thisisthepy.compose.window.AccessibleElement
+import org.thisisthepy.compose.window.InternalWindowApi
+import org.thisisthepy.compose.window.NativeViewSlots
+import org.thisisthepy.compose.window.NativeViewSlotsBackend
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.WindowMeasurement
@@ -167,13 +171,30 @@ private external fun nativeIdleSoakBreakdown(elapsedS: Int, isEnd: Int)
  * value in straight-line code inside one method and nowhere else, so each is read out
  * once, here, and carried as a plain `Long` after that.
  */
-class NativeWindow internal constructor(
+class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
     val window: Long,
     val view: Long,
     val device: Long,
     val queue: Long,
     val layer: Long,
+    viewsBackend: GraalMacosViewsBackend,
+    private val destroyWindow: (NativeWindow) -> Unit,
 ) {
+
+    // The backend is kept in a property of the body, opted in there, rather than as a `val` of
+    // the constructor: a property declared in the constructor is a declaration of its own that
+    // the constructor's opt-in does not cover, and its type needs one (as Win32GraalWindow).
+    @OptIn(InternalWindowApi::class)
+    private val viewsBackend: GraalMacosViewsBackend = viewsBackend
+
+    /**
+     * The window over its five pointers, its views placed through AppKit. Kept apart from the
+     * constructor above so that a caller is not made to opt in to [InternalWindowApi] by a
+     * parameter it never passes.
+     */
+    @OptIn(InternalWindowApi::class)
+    internal constructor(window: Long, view: Long, device: Long, queue: Long, layer: Long) :
+        this(window, view, device, queue, layer, GraalMacosNativeViewsBackend(), { it.destroyNative() })
 
     // A word value is made where it is used and nowhere else. Native-image accepts one
     // in straight-line code inside a single method, so a helper that returned one, or a
@@ -224,12 +245,68 @@ class NativeWindow internal constructor(
 
     private val closed = AtomicBoolean(false)
 
+    // The views answer as a closed window's once close has begun: no handle to make a view
+    // against and nothing attached, whatever the C would say.
+    @OptIn(InternalWindowApi::class)
+    private val slots = NativeViewSlots(
+        object : NativeViewSlotsBackend by viewsBackend {
+            override val parentHandle: Long get() = if (closed.get()) 0 else viewsBackend.parentHandle
+
+            override fun attach(id: Int, handle: Long): Boolean = !closed.get() && viewsBackend.attach(id, handle)
+        },
+    )
+
+    /**
+     * The platform views placed in this window, such as a web view the caller made and added
+     * to [NativeViews.parentHandle] (the window's slot root `NSView`): above the scene, in the
+     * order attached. Focus moving into and out of them, and the pointer leaving the scene for
+     * one, arrive among [drainEvents].
+     */
+    @OptIn(InternalWindowApi::class)
+    val nativeViews: NativeViews get() = slots
+
+    /**
+     * Takes everything the window has heard since the last frame, as [drainWindowEvents] does,
+     * with what the focus did among native views put where the C said it may have moved.
+     */
+    fun drainEvents(): List<WindowEvent> = withFocus(pollWindowEvents())
+
+    /**
+     * [raw] with each internal "focus may have moved" event replaced by what common's slot logic
+     * makes of where AppKit says the focus is now. That event never reaches a caller.
+     */
+    @OptIn(InternalWindowApi::class)
+    internal fun withFocus(raw: List<WindowEvent>): List<WindowEvent> {
+        if (raw.none { it.kind == FOCUS_MAYBE_MOVED_EVENT }) return raw
+        val events = ArrayList<WindowEvent>(raw.size)
+        for (event in raw) {
+            if (event.kind != FOCUS_MAYBE_MOVED_EVENT) {
+                events += event
+            } else if (!closed.get()) {
+                events += slots.focusChanged(viewsBackend.focusAnswer())
+            }
+        }
+        return events
+    }
+
     /** Current Metal allocated bytes on this window's device, rounded to megabytes. */
     fun metalAllocatedMb(): Int = nativeMetalAllocatedMb(WordFactory.pointer(device))
 
-    /** Closes the native window and releases its handles. Safe to call more than once. */
+    /**
+     * Closes the native window and releases its handles. Every native view is detached first, in
+     * the order they were attached, so each is out of the window and kept for its caller to
+     * release, and the keyboard is back with the scene; then the window is destroyed. Safe to
+     * call more than once, and after the system closed the window.
+     */
+    @OptIn(InternalWindowApi::class)
     fun close() {
         if (!closed.compareAndSet(false, true)) return
+        slots.detachAll()
+        if (openWindow === this) openWindow = null
+        destroyWindow(this)
+    }
+
+    private fun destroyNative() {
         closeWindow(
             WordFactory.pointer(window),
             WordFactory.pointer(view),
@@ -237,6 +314,12 @@ class NativeWindow internal constructor(
             WordFactory.pointer(queue),
             WordFactory.pointer(layer),
         )
+    }
+
+    internal companion object {
+        /** The window open in this process (there is one), for [drainWindowEvents]. */
+        @Volatile
+        var openWindow: NativeWindow? = null
     }
 
 }
@@ -248,7 +331,15 @@ class NativeWindow internal constructor(
  * state on the one that draws, so an event that arrived as a call would arrive on the
  * wrong thread; the shell writes them down and this reads them where they can be used.
  */
+@OptIn(InternalWindowApi::class)
 fun drainWindowEvents(): List<WindowEvent> {
+    val open = NativeWindow.openWindow
+    if (open != null) return open.drainEvents()
+    return pollWindowEvents().filter { it.kind != FOCUS_MAYBE_MOVED_EVENT }
+}
+
+/** The window's queue as the C wrote it, flagsChanged: made key presses and releases. */
+private fun pollWindowEvents(): List<WindowEvent> {
     val record = StackValue.get<Pointer>(EVENT_STRUCT_BYTES)
     val events = ArrayList<WindowEvent>()
     // A key remembered down while the window had the keyboard may be let go elsewhere.
@@ -618,13 +709,15 @@ fun openNativeWindow(title: String, width: Int, height: Int): NativeWindow? {
             return null
         }
         check(status == 0) { "AppKit could not register the process for mouse input ($status)" }
-        return NativeWindow(
+        val opened = NativeWindow(
             window = out.readWord<Pointer>(0).rawValue(),
             view = out.readWord<Pointer>(8).rawValue(),
             device = out.readWord<Pointer>(16).rawValue(),
             queue = out.readWord<Pointer>(24).rawValue(),
             layer = out.readWord<Pointer>(32).rawValue(),
         )
+        NativeWindow.openWindow = opened
+        return opened
     } finally {
         holder.close()
     }
