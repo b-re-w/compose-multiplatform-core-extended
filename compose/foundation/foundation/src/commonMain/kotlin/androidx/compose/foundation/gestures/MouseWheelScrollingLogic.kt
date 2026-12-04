@@ -32,13 +32,13 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun MouseWheel1DScrollingLogic(
     scrollingLogic: ScrollingLogic,
@@ -202,7 +202,20 @@ internal val MouseWheelAnimationSpeed: Dp
 internal suspend fun <E> Channel<E>.awaitNextMouseWheelDelta(animationMillis: Int): E? {
     val timeoutMillis = ScrollProgressTimeout - animationMillis
     if (timeoutMillis <= 0) return null
-    return withTimeoutOrNull(timeoutMillis.milliseconds) { busyReceive() }
+    // The timer is a delay on the node's dispatcher, not withTimeoutOrNull: a dispatcher that
+    // implements Delay without invokeOnTimeout (FlushCoroutineDispatcher) would leave the timeout
+    // to kotlinx's real-time DefaultDelay, so a test's virtual clock could never end the run.
+    var next: E? = null
+    coroutineScope {
+        val timer = launch { delay(timeoutMillis.toLong()) }
+        val receiver = launch {
+            next = busyReceive()
+            timer.cancel()
+        }
+        timer.join()
+        receiver.cancel()
+    }
+    return next
 }
 
 /**
