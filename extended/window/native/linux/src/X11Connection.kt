@@ -235,17 +235,18 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
     }
 
     /**
-     * Waits at most [timeoutMillis] for the server, a wake of any open window, an open file
+     * Waits at most [timeoutMillis] for the server, any of [extraDescriptors] becoming readable
+     * (left unread, for the caller), a wake of any open window, an open file
      * dialog's bus or, when the process has loaded GLib, the default GLib main context. Then it
      * reads every event there is and routes each to its window, dispatches what GLib has ready,
      * and lets each window deliver what it heard.
      */
-    fun pump(timeoutMillis: Long) {
+    fun pump(timeoutMillis: Long, extraDescriptors: IntArray) {
         // GLib's iteration runs on every turn while GLib is there, with a wait of 0 when there is
         // nothing to wait for, so a ready GLib source is dispatched on every turn (#358).
         val glib = !dispatching && dxc_glib_available() != 0
         val waitMillis = if (timeoutMillis > 0 && XPending(display) == 0) timeoutMillis else 0L
-        val glibHeld = if (waitMillis > 0 || glib) wait(waitMillis, glib) else false
+        val glibHeld = if (waitMillis > 0 || glib) wait(waitMillis, glib, extraDescriptors) else false
         var completed = false
         try {
             readEvents()
@@ -298,12 +299,14 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
      * cut to GLib's own timeout. Returns whether GLib's context is held, in which case the
      * caller must end the iteration ([dxc_glib_end]) once.
      */
-    private fun wait(timeoutMillis: Long, glib: Boolean): Boolean {
+    private fun wait(timeoutMillis: Long, glib: Boolean, extraDescriptors: IntArray): Boolean {
         val windows = openWindows()
         // The wake pipes, and the bus sockets of open file dialogs: a dialog's answer ends
-        // the wait the way an event does, so it is not held until the next one.
+        // the wait the way an event does, so it is not held until the next one. Then the
+        // caller's extra descriptors (a WebView host's), polled and never read here.
         val others = windows.map { it.wakeDescriptor }.filter { it >= 0 } +
-            windows.flatMap { it.busDescriptors() }.filter { it >= 0 }
+            windows.flatMap { it.busDescriptors() }.filter { it >= 0 } +
+            extraDescriptors.filter { it >= 0 }
         return memScoped {
             // -1 when GLib is absent or another thread owns its context: then nothing is held.
             val glibTimeout = alloc<IntVar>()

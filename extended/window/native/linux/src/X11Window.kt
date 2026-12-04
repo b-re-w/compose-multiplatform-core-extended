@@ -416,7 +416,17 @@ class X11Window : WindowPlatform {
      * are read and before they are delivered (docs/x11-glib-pump.md).
      */
     override fun pump(timeoutMillis: Long) {
-        connection?.pump(timeoutMillis)
+        pump(timeoutMillis, NO_DESCRIPTORS)
+    }
+
+    /**
+     * [pump], whose wait also ends when any of [extraDescriptors] is readable: a WebView host's
+     * (LinuxWebViewHost.pollDescriptors), waited on beside the X connection (compose-rust
+     * #1127). They are added to the same poll with POLLIN and never read; the caller reads them
+     * after this returns.
+     */
+    fun pump(timeoutMillis: Long, extraDescriptors: IntArray) {
+        connection?.pump(timeoutMillis, extraDescriptors)
     }
 
     /** The wake pipe, for the connection's wait. */
@@ -1587,6 +1597,10 @@ class X11Window : WindowPlatform {
 
     private companion object {
         const val TEXT_SCALE_POLL_NANOS = 3_000_000_000L
+
+        /** What [pump] without extra descriptors passes: none. */
+        val NO_DESCRIPTORS = IntArray(0)
+
         const val EVENT_MASK = ExposureMask or StructureNotifyMask or PointerMotionMask or
             ButtonPressMask or ButtonReleaseMask or KeyPressMask or KeyReleaseMask or FocusChangeMask or
             EnterWindowMask or LeaveWindowMask

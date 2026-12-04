@@ -202,7 +202,29 @@ class X11Window @OptIn(InternalWindowApi::class) internal constructor(
 
     @OptIn(InternalWindowApi::class)
     override fun pump(timeoutMillis: Long) {
-        X11Natives.pump(timeoutMillis.coerceAtLeast(0) / 1000.0)
+        pump(timeoutMillis, NO_DESCRIPTORS)
+    }
+
+    /**
+     * [pump], whose wait also ends when any of [extraDescriptors] is readable: a WebView
+     * host's (GraalWebViewHost.pollDescriptors), waited on beside the X connection
+     * (compose-rust #1127). They are polled for POLLIN and never read; the caller reads them
+     * after this returns.
+     */
+    @OptIn(InternalWindowApi::class)
+    fun pump(timeoutMillis: Long, extraDescriptors: IntArray) {
+        val seconds = timeoutMillis.coerceAtLeast(0) / 1000.0
+        if (extraDescriptors.isEmpty()) {
+            X11Natives.pumpFds(seconds, WordFactory.nullPointer(), 0)
+        } else {
+            val fds = UnmanagedMemory.malloc<CIntPointer>(extraDescriptors.size * 4)
+            try {
+                for ((index, descriptor) in extraDescriptors.withIndex()) fds.write(index, descriptor)
+                X11Natives.pumpFds(seconds, fds, extraDescriptors.size)
+            } finally {
+                UnmanagedMemory.free(fds)
+            }
+        }
         if (eventBuffer == 0L) return
         if (X11Natives.takeFocusDirty() != 0 || focusDirty) readFocus()
         while (X11Natives.pollEvent(WordFactory.pointer<Pointer>(eventBuffer)) != 0) {
@@ -667,6 +689,10 @@ class X11Window @OptIn(InternalWindowApi::class) internal constructor(
 
         // 4 MiB, the most one X11 property read returns: a longer clipboard answers empty.
         const val TEXT_CAPACITY = 4 * 1024 * 1024
+
+        /** What [pump] without extra descriptors passes: none. */
+        val NO_DESCRIPTORS = IntArray(0)
+
         // dxc_native_window_action's numbers.
         const val ACTION_MINIMIZE = 0
         const val ACTION_TOGGLE_MAXIMIZE = 1
