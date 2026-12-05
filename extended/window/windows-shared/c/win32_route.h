@@ -20,8 +20,11 @@
 //   the window still has is painted into the redirection surface first, then the visual is
 //   taken off and DWM has composed that, then the window takes the size;
 // - back to the visual, when the size has settled (outside a drag; after the drag ends): only
-//   once the redirection surface holds a frame of the window's size, and the visual is put
-//   back in the same commit as a frame of that size.
+//   once the redirection surface holds a frame of the window's size and DWM has composed since
+//   that frame was painted, and the visual is put back in the same commit as a frame of that
+//   size. DWM takes the window's new rectangle with its redirection surface, which can be a
+//   composition after WM_SIZE, while a commit lands at the next composition: a visual put back
+//   at once showed the new frame in the old rectangle (run 47446266957).
 //
 // Pure arithmetic on a few numbers, so it compiles and is tested anywhere; what the answers lead
 // to (a copy, a commit, a wait) is the window's.
