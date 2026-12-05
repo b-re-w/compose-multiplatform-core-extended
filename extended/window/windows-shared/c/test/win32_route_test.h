@@ -21,8 +21,6 @@ static void route_maximise_and_restore(void) {
     // A second change in the same size change asks for no second handoff.
     CHECK(dxc_route_size_change(&route, 624, 472, 1024, 720) == DXC_ROUTE_NOTHING);
     dxc_route_painted(&route, 1024, 720);
-    CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
     CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_TO_COMPOSITION);
     dxc_route_on_composition(&route);
     CHECK(dxc_route_sink_now(&route) == DXC_ROUTE_COMPOSITION);
@@ -31,8 +29,6 @@ static void route_maximise_and_restore(void) {
     dxc_route_on_redirection(&route, 1024, 720);
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_NOTHING);
     dxc_route_painted(&route, 624, 472);
-    CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
 }
 
@@ -42,15 +38,11 @@ static void route_snap_and_back(void) {
     CHECK(dxc_route_size_change(&route, 624, 472, 496, 712) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 624, 472);
     dxc_route_painted(&route, 496, 712);
-    CHECK(dxc_route_settled(&route, 496, 712) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
     CHECK(dxc_route_settled(&route, 496, 712) == DXC_ROUTE_TO_COMPOSITION);
     dxc_route_on_composition(&route);
     CHECK(dxc_route_size_change(&route, 496, 712, 624, 472) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 496, 712);
     dxc_route_painted(&route, 624, 472);
-    CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
 }
 
@@ -65,8 +57,6 @@ static void route_drag(void) {
     CHECK(dxc_route_size_change(&route, 640, 472, 700, 472) == DXC_ROUTE_NOTHING);
     dxc_route_painted(&route, 700, 472);
     dxc_route_drag(&route, 0);
-    CHECK(dxc_route_settled(&route, 700, 472) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
     CHECK(dxc_route_settled(&route, 700, 472) == DXC_ROUTE_TO_COMPOSITION);
 }
 
@@ -94,41 +84,29 @@ static void route_from_minimised(void) {
     CHECK(route.painted_width == 0 && route.painted_height == 0);
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_NOTHING);
     dxc_route_painted(&route, 624, 472);
-    CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
 }
 
-// Back to the visual only after DWM has composed since the frame of the size was painted: a
-// commit made sooner landed before DWM took the window's new rectangle and showed the new frame
-// in the old one (run 47446266957). A frame painted after that composition asks for another.
-static void route_waits_for_a_composition_after_the_paint(void) {
+// Every frame painted into the redirection surface is committed, as the window's paint reaches
+// the screen only with its next DirectComposition commit (run 47451659834). At rest nothing is
+// painted there, so nothing is asked.
+static void route_commits_every_paint(void) {
     struct dxc_route route = {0};
-    CHECK(dxc_route_size_change(&route, 624, 472, 1024, 720) == DXC_ROUTE_TO_REDIRECTION);
+    CHECK(dxc_route_painted(&route, 624, 472) == DXC_ROUTE_NOTHING);
+    CHECK(dxc_route_size_change(&route, 624, 472, 496, 712) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 624, 472);
-    // A composition before the frame of the new size is painted does not count.
-    dxc_route_composed(&route);
-    dxc_route_painted(&route, 1024, 720);
-    CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_WAIT_COMPOSITION);
-    CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
-    // Painted again (a frame drawn while the size settled): the composition is owed again.
-    dxc_route_painted(&route, 1024, 720);
-    CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_WAIT_COMPOSITION);
-    dxc_route_composed(&route);
-    CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_TO_COMPOSITION);
-    // A composition does not stand in for a frame of the size.
-    CHECK(dxc_route_settled(&route, 1000, 720) == DXC_ROUTE_NOTHING);
-    // Nor for the end of a drag.
-    dxc_route_drag(&route, 1);
-    CHECK(dxc_route_settled(&route, 1024, 720) == DXC_ROUTE_NOTHING);
-    dxc_route_drag(&route, 0);
-    // Back on the visual, the next size change owes its own composition.
+    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_COMMIT);
+    // A second frame of the same size is committed too.
+    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_COMMIT);
+    CHECK(dxc_route_settled(&route, 496, 712) == DXC_ROUTE_TO_COMPOSITION);
     dxc_route_on_composition(&route);
-    CHECK(dxc_route_size_change(&route, 1024, 720, 624, 472) == DXC_ROUTE_TO_REDIRECTION);
-    dxc_route_on_redirection(&route, 1024, 720);
-    dxc_route_painted(&route, 624, 472);
-    CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_WAIT_COMPOSITION);
+    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_NOTHING);
+    // A drag commits every step it paints.
+    dxc_route_drag(&route, 1);
+    CHECK(dxc_route_size_change(&route, 496, 712, 520, 712) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 496, 712);
+    CHECK(dxc_route_painted(&route, 520, 712) == DXC_ROUTE_COMMIT);
+    CHECK(dxc_route_painted(&route, 540, 712) == DXC_ROUTE_COMMIT);
 }
 
 static void route_tests(void) {
@@ -137,7 +115,7 @@ static void route_tests(void) {
     route_drag();
     route_settles_only_at_the_painted_size();
     route_from_minimised();
-    route_waits_for_a_composition_after_the_paint();
+    route_commits_every_paint();
 }
 
 #endif
