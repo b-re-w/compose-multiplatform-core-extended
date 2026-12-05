@@ -46,6 +46,9 @@ enum dxc_route_step {
     DXC_ROUTE_TO_REDIRECTION = 1,
     // Put the visual back, in the commit of a frame of the window's size.
     DXC_ROUTE_TO_COMPOSITION = 2,
+    // Commit the composition tree as it is, so DWM takes what was just painted into the
+    // redirection surface.
+    DXC_ROUTE_COMMIT = 3,
 };
 
 struct dxc_route {
@@ -80,11 +83,15 @@ static void dxc_route_on_redirection(struct dxc_route *route, int32_t width, int
     route->painted_height = dxc_route_copy_wanted(width, height) ? height : 0;
 }
 
-/** A frame of [width] x [height] was painted into the redirection surface (WM_SIZE). */
-static void dxc_route_painted(struct dxc_route *route, int32_t width, int32_t height) {
-    if (route->sink != DXC_ROUTE_REDIRECTION) return;
+/**
+ * A frame of [width] x [height] was painted into the redirection surface (WM_SIZE). While frames
+ * go there, asks for the commit that puts it on the screen.
+ */
+static int dxc_route_painted(struct dxc_route *route, int32_t width, int32_t height) {
+    if (route->sink != DXC_ROUTE_REDIRECTION) return DXC_ROUTE_NOTHING;
     route->painted_width = width;
     route->painted_height = height;
+    return DXC_ROUTE_COMMIT;
 }
 
 /** Where a frame drawn now goes. */

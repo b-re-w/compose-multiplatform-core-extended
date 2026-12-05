@@ -3697,7 +3697,10 @@ static int dxc_gdi_copy(int32_t width, int32_t height) {
     dxc_last_validated = ValidateRect(dxc_window, NULL) != 0;
     if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_VALID, width, height);
     QueryPerformanceCounter(&dxc_blit_time);
-    if (copied) dxc_route_painted(&dxc_route_state, width, height);
+    // The paint reaches the screen only with the window's next commit (win32_route.h).
+    if (copied && dxc_route_painted(&dxc_route_state, width, height) == DXC_ROUTE_COMMIT && dxc_comp != NULL) {
+        dxc_dcomp_commit(dxc_comp);
+    }
     return copied;
 }
 
