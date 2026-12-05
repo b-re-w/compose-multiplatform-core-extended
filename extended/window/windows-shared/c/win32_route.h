@@ -14,6 +14,14 @@
 // visual is taken off the window; once the size has settled, the visual comes back with a frame
 // of the size the redirection surface holds.
 //
+// A window with a composition target gets a paint into its redirection surface onto the screen
+// only with its next DirectComposition commit, not on its own: so every frame painted into the
+// redirection surface is followed by a commit of the tree as it is (dxc_route_painted answers
+// DXC_ROUTE_COMMIT). Without it, a shrink showed for a composition what user32 had copied of the
+// old picture into the smaller rectangle, with the new area see-through, and the paint of the new
+// size never reached the screen before the visual came back over it (run 47451659834: restore,
+// left-half and back, both runners, every wrong frame between that paint and the next commit).
+//
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
 // - to the redirection surface, before the window takes a new size: the picture at the size

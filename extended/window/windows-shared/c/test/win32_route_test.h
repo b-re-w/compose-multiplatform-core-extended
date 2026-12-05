@@ -87,12 +87,35 @@ static void route_from_minimised(void) {
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
 }
 
+// Every frame painted into the redirection surface is committed, as the window's paint reaches
+// the screen only with its next DirectComposition commit (run 47451659834). At rest nothing is
+// painted there, so nothing is asked.
+static void route_commits_every_paint(void) {
+    struct dxc_route route = {0};
+    CHECK(dxc_route_painted(&route, 624, 472) == DXC_ROUTE_NOTHING);
+    CHECK(dxc_route_size_change(&route, 624, 472, 496, 712) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 624, 472);
+    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_COMMIT);
+    // A second frame of the same size is committed too.
+    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_COMMIT);
+    CHECK(dxc_route_settled(&route, 496, 712) == DXC_ROUTE_TO_COMPOSITION);
+    dxc_route_on_composition(&route);
+    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_NOTHING);
+    // A drag commits every step it paints.
+    dxc_route_drag(&route, 1);
+    CHECK(dxc_route_size_change(&route, 496, 712, 520, 712) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 496, 712);
+    CHECK(dxc_route_painted(&route, 520, 712) == DXC_ROUTE_COMMIT);
+    CHECK(dxc_route_painted(&route, 540, 712) == DXC_ROUTE_COMMIT);
+}
+
 static void route_tests(void) {
     route_maximise_and_restore();
     route_snap_and_back();
     route_drag();
     route_settles_only_at_the_painted_size();
     route_from_minimised();
+    route_commits_every_paint();
 }
 
 #endif
