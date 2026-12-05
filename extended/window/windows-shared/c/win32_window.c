@@ -3901,32 +3901,18 @@ static int dxc_route_settle(HWND window, const char *why) {
     }
     int32_t width = (int32_t)(client.right - client.left);
     int32_t height = (int32_t)(client.bottom - client.top);
-    double began = dxc_now_ms();
-    int step = dxc_route_settled(&dxc_route_state, width, height);
-    if (step == DXC_ROUTE_NOTHING) {
+    if (dxc_route_settled(&dxc_route_state, width, height) != DXC_ROUTE_TO_COMPOSITION) {
         // The last frame painted is not of this size (a step skipped, a size given after it).
         if (dxc_sizing.dragging) return 0;
         dxc_resize_note(&dxc_sizing, width, height);
         dxc_paint_now(width, height, "the size settled without a frame of it");
-        step = dxc_route_settled(&dxc_route_state, width, height);
-        if (step == DXC_ROUTE_NOTHING) {
+        if (dxc_route_settled(&dxc_route_state, width, height) != DXC_ROUTE_TO_COMPOSITION) {
             fprintf(stderr, "compose-rust: route: frames stay in the redirection surface at %dx%d: no frame of "
                             "that size was painted\n", (int)width, (int)height);
             return 0;
         }
     }
-    if (step == DXC_ROUTE_WAIT_COMPOSITION) {
-        // DWM takes the new rectangle with the redirection surface, which can be a composition
-        // after WM_SIZE; the commit below lands at the next one. One composition after the
-        // paint, so the visual never comes back into the old rectangle (win32_route.h). Without
-        // DWM composition there is nothing to wait for.
-        dxc_dwm_flush();
-        dxc_route_composed(&dxc_route_state);
-        step = dxc_route_settled(&dxc_route_state, width, height);
-    }
-    if (step != DXC_ROUTE_TO_COMPOSITION) {
-        return 0;
-    }
+    double began = dxc_now_ms();
     // The same picture, the one in the redirection surface, into the composition surface: the
     // CPU frame still in the bitmap, or the GPU frame still in the draw texture.
     int written = dxc_cpu_mode ? dxc_comp_upload_bitmap(width, height) : dxc_comp_upload_texture(width, height);

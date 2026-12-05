@@ -29,9 +29,7 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   0 and 1 of 114 maximise and restore frames wrong, run 47307919692); at rest frames go to the
   DirectComposition visual. The handoffs show the same picture at the same size on both sides:
   to the redirection surface before the window takes the size, back to the visual in the
-  commit of a frame of the settled size, once DWM has composed after that frame was painted
-  (put back at once, the visual landed a composition before DWM took the new rectangle and
-  showed the new frame in the old one, run 47446266957). The window keeps its redirection bitmap. The
+  commit of a frame of the settled size. The window keeps its redirection bitmap. The
   one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
   from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
   `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
