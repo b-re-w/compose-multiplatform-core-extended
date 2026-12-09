@@ -4590,16 +4590,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             // a drag is on: during one there is no other place that runs, and outside one
             // the same ordering keeps the frame ahead of the next size. The frame goes into the
             // redirection surface (dxc_raster_copy), which DWM resizes with the window.
-            // When the visual came back ahead with this size's frame (WM_NCCALCSIZE), that frame
-            // is still in the bitmap and goes beneath the visual instead, for a composition of
-            // the new rectangle that comes before DWM takes the commit (win32_route.h).
-            if (dxc_route_on_size(&dxc_route_state, size_width, size_height) == DXC_ROUTE_PAINT_BENEATH) {
-                dxc_nv_apply(dxc_w);
-                if (!dxc_gdi_copy(size_width, size_height)) {
-                    fprintf(stderr, "compose-rust: resize-mode: the frame of %dx%d was not painted beneath the visual\n",
-                            (int)size_width, (int)size_height);
-                }
-            } else {
+            // Not when the visual came back ahead with this size's frame (WM_NCCALCSIZE).
+            if (dxc_route_copy_on_size(&dxc_route_state, size_width, size_height)) {
                 dxc_draw_resize(size_width, size_height);
             }
             // No frame was brought back ahead (restored from minimised, another size than the

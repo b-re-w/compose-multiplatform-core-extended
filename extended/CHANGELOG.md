@@ -36,10 +36,7 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   so it cannot land in the old rectangle and is on its way when DWM first composes the new one,
   which DWM otherwise showed with user32's copy of the old picture (run 48230774346, states
   runs: 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025, against 5 and
-  19 of 192 with the visual back after `WM_SIZE`). `WM_SIZE` paints that frame into the
-  redirection surface too, beneath the visual, for the compositions where DWM takes the
-  rectangle before the commit and showed the old picture (run 48233676984: 13 of 247 size
-  changes on windows-2025, 2 maximises on windows-2022). The posted return to the visual is gone. The window keeps its redirection bitmap. The
+  19 of 192 with the visual back after `WM_SIZE`). The posted return to the visual is gone. The window keeps its redirection bitmap. The
   one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
   from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
   `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
