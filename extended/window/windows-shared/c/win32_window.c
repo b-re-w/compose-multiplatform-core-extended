@@ -3941,7 +3941,7 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         dxc_route_size_change(&dxc_route_state, now_width, now_height, width, height) == DXC_ROUTE_TO_REDIRECTION) {
         dxc_route_leave_visual(window, now_width, now_height);
     }
-    if (dxc_predraw_off || IsIconic(window)) {
+    if (IsIconic(window)) {
         return;
     }
     int dragging = dxc_sizing.dragging;
