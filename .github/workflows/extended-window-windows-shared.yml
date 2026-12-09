@@ -635,7 +635,7 @@ jobs:
             exit $status
           fi
           # Origin-moving steps: the window's own step lines for the left, top and top-left edges.
-          steps=$(cat out/split-plain-*.log | grep -cE 'resize-mode: drag step .* edge=(left|top|top-left),' || true)
+          steps=$(origin_steps out/split-plain-*.log)
           # Splits: the frames the anchor judge found shifted.
           splits=$(grep -h 'probe: anchor .* judged' out/split-plain-*.log |
             sed -nE 's/.* judged [0-9]+ faulty ([0-9]+) .*/\1/p' | awk '{s += $1} END {print s + 0}')

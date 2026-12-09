@@ -22,3 +22,11 @@ split_gate() {
   echo "split gate: $splits split of $steps origin-moving steps, over $limit_text"
   return 1
 }
+
+# origin_steps <log>...
+#   Prints how many of the window's drag step lines (DXC_REPORT_LATENCY) in the logs are for an
+#   edge that moves the window's origin: left, top, top-left. The edge name ends the line (since
+#   #319) or is followed by a comma (before it), with or without a carriage return.
+origin_steps() {
+  cat "$@" 2>/dev/null | grep -cE 'resize-mode: drag step .* edge=(left|top|top-left)(,|[[:space:]]*$)' || true
+}
