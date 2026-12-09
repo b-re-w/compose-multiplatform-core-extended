@@ -3,9 +3,13 @@
 
 /*
  * Which Direct3D 12 adapter the window draws with, chosen without being asked: a hardware
- * adapter (from DXGI's enumeration, DXGI_ADAPTER_FLAG_SOFTWARE skipped) where one makes a
- * device, WARP (IDXGIFactory4::EnumWarpAdapter) otherwise, as on a virtual machine or a CI
- * runner with no GPU. Standard practice; no environment variable decides it.
+ * adapter (from DXGI's enumeration) where one makes a device, WARP
+ * (IDXGIFactory4::EnumWarpAdapter) otherwise, as on a virtual machine or a CI runner with no GPU.
+ * Standard practice; no environment variable decides it. Not hardware: an adapter flagged
+ * DXGI_ADAPTER_FLAG_SOFTWARE, and the Microsoft Basic Render Driver (vendor 0x1414, device
+ * 0x8C), the software rasteriser Windows lists where no GPU driver is loaded. The GitHub
+ * Windows runners list it without the software flag, and the window took it as hardware (run
+ * 48233676984, both runners: "adapter: hardware Microsoft Basic Render Driver").
  */
 enum { DXC_ADAPTER_HARDWARE, DXC_ADAPTER_WARP };
 

@@ -55,7 +55,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   variables only log, measure or drive the probe (README, "One path, no switches").
   The Direct3D 12 adapter is chosen on its own: a hardware one where any makes a device, WARP
   otherwise (a VM or a machine with no GPU, which before needed `DXC_D3D12_WARP=1` and
-  otherwise failed to open), logged as `compose-rust: d3d12: adapter: ...`.
+  otherwise failed to open), logged as `compose-rust: d3d12: adapter: ...`. The Microsoft
+  Basic Render Driver, which the GitHub Windows runners list without the software flag, counts
+  as no hardware adapter.
 
 ### Base and coordinates
 
