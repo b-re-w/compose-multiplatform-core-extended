@@ -4045,6 +4045,14 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         dxc_dwm_flush();
         dxc_timing_note(window, "experiment: DwmFlush returned", width, height);
     }
+    // Probe experiment (probe/396-timing-4, not for merging): the visual comes back here, in a
+    // commit of the frame written ahead, before the window takes the size. A commit is taken
+    // 11 ms or more after it is issued (run 48228738814), the rectangle about 1.5 ms after this.
+    if (ahead && getenv("DXC_TEST_COMMIT_AHEAD") != NULL && dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
+        dxc_timing_note(window, "experiment: visual set, committing ahead", width, height);
+        dxc_comp_show("the frame written ahead, before the window took its size");
+        dxc_timing_note(window, "experiment: committed ahead", width, height);
+    }
     fprintf(stderr,
             "compose-rust: resize-mode: drew %dx%d before the window took it (%s, draw %.2f ms, %s %.2f ms, "
             "at %.1f ms)\n",

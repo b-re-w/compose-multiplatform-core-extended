@@ -307,6 +307,10 @@ jobs:
             for run in 1 2 3 4 5 6 7 8; do
               DXC_TEST_STATE_FLUSH=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-flush-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-flush-$run.log || true
             done
+            # Probe experiment (probe/396-timing-4, not gated): flush, then the visual committed before the window takes the size.
+            for run in 1 2 3 4 5 6 7 8; do
+              DXC_TEST_STATE_FLUSH=1 DXC_TEST_COMMIT_AHEAD=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-ahead-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-ahead-$run.log || true
+            done
           done
           status=0
           summary=""
