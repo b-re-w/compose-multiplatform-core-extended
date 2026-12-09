@@ -14,13 +14,18 @@
 // visual is taken off the window; once the size has settled, the visual comes back with a frame
 // of the size the redirection surface holds.
 //
-// A window with a composition target gets a paint into its redirection surface onto the screen
-// only with its next DirectComposition commit, not on its own: so every frame painted into the
-// redirection surface is followed by a commit of the tree as it is (dxc_route_painted answers
-// DXC_ROUTE_COMMIT). Without it, a shrink showed for a composition what user32 had copied of the
-// old picture into the smaller rectangle, with the new area see-through, and the paint of the new
-// size never reached the screen before the visual came back over it (run 47451659834: restore,
-// left-half and back, both runners, every wrong frame between that paint and the next commit).
+// A paint into the redirection surface does not bring the new rectangle onto the screen by
+// itself: DWM composes the new rectangle at its first composition after the window took it,
+// with what user32 copied of the old picture (a shrink shows the old picture cut and the new
+// area see-through), unless the commit that puts the visual back with the new frame has reached
+// it first. A commit with nothing in it sends DWM nothing. So outside a drag the frame of the
+// new size is written into the composition surface ahead, in WM_NCCALCSIZE, while the window
+// still shows the old size and the visual is off, and right after WM_SIZE the visual comes back
+// with it in a commit that has nothing else to wait for. Run 48211093663, both runners, 552
+// size changes timed against DWM's compositions: with the visual's commit before DWM's first
+// composition after the new rectangle, 2 of 47 showed a wrong frame; with it after, 295 of 505.
+// Writing the frame into the composition surface was what held the commit back (it waits for a
+// composition or two: a median 14 ms on windows-2025, 29 ms on windows-2022).
 //
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
@@ -29,7 +34,7 @@
 //   taken off and DWM has composed that, then the window takes the size;
 // - back to the visual, when the size has settled (outside a drag; after the drag ends): only
 //   once the redirection surface holds a frame of the window's size, and the visual is put
-//   back in the same commit as a frame of that size.
+//   back in the same commit as a frame of that size, the one written ahead when there is one.
 //
 // Pure arithmetic on a few numbers, so it compiles and is tested anywhere; what the answers lead
 // to (a copy, a commit, a wait) is the window's.
