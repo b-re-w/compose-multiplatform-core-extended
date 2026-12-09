@@ -1498,6 +1498,12 @@ static void adapter_choice_is_hardware_else_warp(void) {
     CHECK(dxc_adapter_choice(1) == DXC_ADAPTER_HARDWARE);
     CHECK(dxc_adapter_choice(3) == DXC_ADAPTER_HARDWARE);
     CHECK(strcmp(dxc_adapter_choice_reason(0), "no hardware adapter") == 0);
+    // Software is not hardware: the flag, and the Microsoft Basic Render Driver without it
+    // (the GitHub runners, run 48233676984).
+    CHECK(dxc_adapter_is_hardware(0, 0x10DE, 0x2204));
+    CHECK(!dxc_adapter_is_hardware(DXC_ADAPTER_FLAG_SOFTWARE, 0x10DE, 0x2204));
+    CHECK(!dxc_adapter_is_hardware(0, 0x1414, 0x8C));
+    CHECK(dxc_adapter_is_hardware(0, 0x1414, 0x1234));
 }
 
 static void dcomp_is_the_only_route(void) {
