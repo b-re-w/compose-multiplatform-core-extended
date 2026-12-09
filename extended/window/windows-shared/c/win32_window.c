@@ -3294,6 +3294,8 @@ int32_t dxc_native_raster_begin(void **pixels, int32_t *row_bytes, int32_t *widt
         return 1;
     }
     GdiFlush();
+    // A new picture: a frame written ahead into the composition surface is not the latest now.
+    dxc_route_drew(&dxc_route_state);
     *pixels = dxc_dib_bits;
     *row_bytes = dxc_dib_width * 4;
     *width = w;
@@ -3697,10 +3699,7 @@ static int dxc_gdi_copy(int32_t width, int32_t height) {
     dxc_last_validated = ValidateRect(dxc_window, NULL) != 0;
     if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_VALID, width, height);
     QueryPerformanceCounter(&dxc_blit_time);
-    // The paint reaches the screen only with the window's next commit (win32_route.h).
-    if (copied && dxc_route_painted(&dxc_route_state, width, height) == DXC_ROUTE_COMMIT && dxc_comp != NULL) {
-        dxc_dcomp_commit(dxc_comp);
-    }
+    if (copied) dxc_route_painted(&dxc_route_state, width, height);
     return copied;
 }
 
@@ -3916,9 +3915,11 @@ static int dxc_route_settle(HWND window, const char *why) {
         }
     }
     double began = dxc_now_ms();
-    // The same picture, the one in the redirection surface, into the composition surface: the
-    // CPU frame still in the bitmap, or the GPU frame still in the draw texture.
-    int written = dxc_cpu_mode ? dxc_comp_upload_bitmap(width, height) : dxc_comp_upload_texture(width, height);
+    // The same picture, the one in the redirection surface, into the composition surface: already
+    // there when it was written ahead in WM_NCCALCSIZE, otherwise the CPU frame still in the
+    // bitmap, or the GPU frame still in the draw texture.
+    int ahead = dxc_cpu_mode && dxc_route_written_ahead(&dxc_route_state, width, height);
+    int written = ahead || (dxc_cpu_mode ? dxc_comp_upload_bitmap(width, height) : dxc_comp_upload_texture(width, height));
     if (!written || dxc_dcomp_set_shown(dxc_comp, 1) != 0) {
         fprintf(stderr, "compose-rust: route: frames stay in the redirection surface at %dx%d: the frame could "
                         "not be written into the composition surface\n", (int)width, (int)height);
@@ -4003,9 +4004,20 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         }
         return;
     }
+    // Outside a drag the same frame goes into the composition surface now, while the window still
+    // shows the old size and the visual is off, so the visual comes back right after WM_SIZE with
+    // a commit that waits for nothing (win32_route.h).
+    LARGE_INTEGER writing;
+    QueryPerformanceCounter(&writing);
+    int ahead = drawn && dxc_cpu_mode && dxc_route_ahead(&dxc_route_state) == DXC_ROUTE_WRITE_AHEAD &&
+                dxc_comp_upload_bitmap(width, height);
+    if (ahead) dxc_route_written(&dxc_route_state, width, height);
     fprintf(stderr,
-            "compose-rust: resize-mode: drew %dx%d before the window took it (%s, draw %.2f ms, at %.1f ms)\n",
-            (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", drawn_ms, dxc_now_ms());
+            "compose-rust: resize-mode: drew %dx%d before the window took it (%s, draw %.2f ms, %s %.2f ms, "
+            "at %.1f ms)\n",
+            (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", drawn_ms,
+            ahead ? "written ahead into the composition surface" : "not written ahead", dxc_elapsed_ms(writing),
+            dxc_now_ms());
     dxc_state_marks[DXC_STATE_READY] = dxc_now_ms();
 }
 

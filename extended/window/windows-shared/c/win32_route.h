@@ -51,9 +51,9 @@ enum dxc_route_step {
     DXC_ROUTE_TO_REDIRECTION = 1,
     // Put the visual back, in the commit of a frame of the window's size.
     DXC_ROUTE_TO_COMPOSITION = 2,
-    // Commit the composition tree as it is, so DWM takes what was just painted into the
-    // redirection surface.
-    DXC_ROUTE_COMMIT = 3,
+    // Write the frame of the size the window is about to take into the composition surface
+    // now, before the window takes it, for the visual to come back with.
+    DXC_ROUTE_WRITE_AHEAD = 3,
 };
 
 struct dxc_route {
@@ -61,6 +61,10 @@ struct dxc_route {
     // The size of the picture last painted into the redirection surface, 0 x 0 for none.
     int32_t painted_width;
     int32_t painted_height;
+    // The size of the frame written ahead into the composition surface, 0 x 0 for none or when
+    // a frame was drawn after it.
+    int32_t written_width;
+    int32_t written_height;
     // Between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
     int dragging;
 };
@@ -86,17 +90,46 @@ static void dxc_route_on_redirection(struct dxc_route *route, int32_t width, int
     route->sink = DXC_ROUTE_REDIRECTION;
     route->painted_width = dxc_route_copy_wanted(width, height) ? width : 0;
     route->painted_height = dxc_route_copy_wanted(width, height) ? height : 0;
+    route->written_width = 0;
+    route->written_height = 0;
+}
+
+/** A frame of [width] x [height] was painted into the redirection surface (WM_SIZE). */
+static void dxc_route_painted(struct dxc_route *route, int32_t width, int32_t height) {
+    if (route->sink != DXC_ROUTE_REDIRECTION) return;
+    route->painted_width = width;
+    route->painted_height = height;
+}
+
+/** A frame was drawn: whatever was written ahead is no longer the latest picture. */
+static void dxc_route_drew(struct dxc_route *route) {
+    route->written_width = 0;
+    route->written_height = 0;
 }
 
 /**
- * A frame of [width] x [height] was painted into the redirection surface (WM_SIZE). While frames
- * go there, asks for the commit that puts it on the screen.
+ * WM_NCCALCSIZE, once the frame of the size the window is about to take is drawn: while frames
+ * go to the redirection surface outside a drag, asks for it to be written into the composition
+ * surface now.
  */
-static int dxc_route_painted(struct dxc_route *route, int32_t width, int32_t height) {
-    if (route->sink != DXC_ROUTE_REDIRECTION) return DXC_ROUTE_NOTHING;
-    route->painted_width = width;
-    route->painted_height = height;
-    return DXC_ROUTE_COMMIT;
+static int dxc_route_ahead(const struct dxc_route *route) {
+    if (route->sink != DXC_ROUTE_REDIRECTION || route->dragging) return DXC_ROUTE_NOTHING;
+    return DXC_ROUTE_WRITE_AHEAD;
+}
+
+/** The frame of [width] x [height] is in the composition surface, not yet shown. */
+static void dxc_route_written(struct dxc_route *route, int32_t width, int32_t height) {
+    route->written_width = width;
+    route->written_height = height;
+}
+
+/**
+ * Whether the visual can come back at [width] x [height] with the frame written ahead, which is
+ * then the latest frame and the one in the redirection surface, without writing it again.
+ */
+static int dxc_route_written_ahead(const struct dxc_route *route, int32_t width, int32_t height) {
+    return route->sink == DXC_ROUTE_REDIRECTION && width > 0 && height > 0 && route->written_width == width &&
+           route->written_height == height && route->painted_width == width && route->painted_height == height;
 }
 
 /** Where a frame drawn now goes. */
@@ -119,6 +152,8 @@ static int dxc_route_settled(const struct dxc_route *route, int32_t client_width
 /** The visual is back, in the commit of a frame of the settled size. */
 static void dxc_route_on_composition(struct dxc_route *route) {
     route->sink = DXC_ROUTE_COMPOSITION;
+    route->written_width = 0;
+    route->written_height = 0;
 }
 
 static void dxc_route_drag(struct dxc_route *route, int dragging) {
