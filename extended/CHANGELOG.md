@@ -25,14 +25,16 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   changes, the commit and the rectangle, a composition apart (run 47352794065: on windows-2025
   the new frame cut to the old rectangle, on windows-2022 the old picture at the new origin).
   Now every size change, edge drags included, is painted into the window's GDI redirection
-  surface in `WM_SIZE` and committed (DWM takes a paint into the redirection surface of a
-  window with a composition target only with its next DirectComposition commit; without the
-  commit a shrink showed user32's copy of the old picture with the new area see-through, run
-  47451659834), which DWM resizes together with the window (the old GDI route measured
+  surface in `WM_SIZE`, which DWM resizes together with the window (the old GDI route measured
   0 and 1 of 114 maximise and restore frames wrong, run 47307919692); at rest frames go to the
   DirectComposition visual. The handoffs show the same picture at the same size on both sides:
   to the redirection surface before the window takes the size, back to the visual in the
-  commit of a frame of the settled size. The window keeps its redirection bitmap. The
+  commit of a frame of the settled size. That frame is written into the composition surface
+  ahead, in `WM_NCCALCSIZE`, so the visual's commit follows `WM_SIZE` at once: DWM composes the
+  new rectangle at its first composition after the window took it, with user32's copy of the
+  old picture unless that commit came first (run 48211093663, 552 size changes on both
+  runners: 2 of 47 wrong with the commit first, 295 of 505 with it after; writing the frame
+  after `WM_SIZE` held the commit back 14 to 29 ms). The window keeps its redirection bitmap. The
   one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
   from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
   `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
