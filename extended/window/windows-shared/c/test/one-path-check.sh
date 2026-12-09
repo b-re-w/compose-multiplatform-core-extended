@@ -18,6 +18,8 @@ deleted=(
   DXC_DRAG_FLUSH DXC_DRAG_PREDRAW DXC_RESIZE_PREDRAW DXC_RESIZE_PRIORITY DXC_D3D12_WARP
   DXC_DCOMP_GROW DXC_DCOMP_TRANSITIONS DXC_TEST_ONLY_PLAIN_COMMIT
   dxc_dcomp_commit_synchronized dxc_dcomp_synchronized ComposeRustSyncChild 'dxc_comp_sync_[a-z_]+'
+  # The variables the deleted switches were read into: a use left behind no longer compiles.
+  dxc_predraw_off dxc_drag_predraw_off dxc_drag_flush
 )
 pattern=$(IFS='|'; echo "${deleted[*]}")
 
