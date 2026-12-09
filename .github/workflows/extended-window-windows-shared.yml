@@ -303,6 +303,10 @@ jobs:
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
             done
+            # Probe experiment (probe/396-timing-5, not gated): DwmFlush after the visual is committed back, before the window takes the size.
+            for run in 1 2 3 4 5 6 7 8; do
+              DXC_TEST_FLUSH_AFTER_BACK=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-flushafter-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-flushafter-$run.log || true
+            done
           done
           status=0
           summary=""
