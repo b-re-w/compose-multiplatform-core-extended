@@ -6278,7 +6278,7 @@ static int32_t dxc_open_window(
          index++) {
         DXGI_ADAPTER_DESC1 description;
         if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &description)) &&
-            (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+            dxc_adapter_is_hardware(description.Flags, description.VendorId, description.DeviceId) &&
             SUCCEEDED(D3D12CreateDevice((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0,
                                         &IID_ID3D12Device, (void **)&device))) {
             dxc_device_luid = description.AdapterLuid;

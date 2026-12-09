@@ -13,6 +13,17 @@
  */
 enum { DXC_ADAPTER_HARDWARE, DXC_ADAPTER_WARP };
 
+/** DXGI_ADAPTER_FLAG_SOFTWARE, without DXGI's header. */
+#define DXC_ADAPTER_FLAG_SOFTWARE 2u
+
+/** Whether an adapter DXGI lists (its Flags, VendorId and DeviceId) is a hardware one. */
+static int dxc_adapter_is_hardware(unsigned flags, unsigned vendor, unsigned device) {
+    if (flags & DXC_ADAPTER_FLAG_SOFTWARE) return 0;
+    // The Microsoft Basic Render Driver.
+    if (vendor == 0x1414 && device == 0x8C) return 0;
+    return 1;
+}
+
 /** The choice, given how many hardware adapters made a device (0 or more). */
 static int dxc_adapter_choice(int hardware_devices) {
     return hardware_devices > 0 ? DXC_ADAPTER_HARDWARE : DXC_ADAPTER_WARP;
