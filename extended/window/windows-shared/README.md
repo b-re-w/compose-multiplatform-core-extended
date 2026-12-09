@@ -109,19 +109,25 @@ each step of an edge drag), in `win32_route.h`, tested on any OS by `win32_share
    visual is taken off the window (`SetRoot(NULL)`, committed and waited for until DWM has
    taken it). Both sides of that commit show the same picture at the same size and place, so a
    composition between them shows nothing wrong.
-2. **Every frame of the change**, in `WM_SIZE`: drawn on the CPU at the new size, copied
-   into the redirection surface before the message returns, and committed (the composition
-   tree as it is, the visual still off), so DWM composes it with the rectangle it was drawn
-   for. The commit is what puts it on the screen: on a window with a composition target, DWM
-   takes a paint into the redirection surface only with the window's next DirectComposition
-   commit. Without it a shrink showed, for a composition, what user32 copied of the old
-   picture into the smaller rectangle with the new area see-through (restore, left-half and
-   back, 2 to 3 frames a run on both runners, run 47451659834), and a growth kept the old
-   rectangle until the visual came back.
+2. **Every frame of the change**, in `WM_SIZE`: drawn on the CPU at the new size (in
+   `WM_NCCALCSIZE`, ahead) and copied into the redirection surface before the message returns.
+   Outside a drag the same frame is also written into the composition surface in
+   `WM_NCCALCSIZE`, while the window still shows the old size and the visual is off, so that
+   the visual can come back right after `WM_SIZE` with nothing left to write. DWM composes the
+   new rectangle at its first composition after the window took it, with what user32 copied of
+   the old picture (a shrink: the old picture cut, the new area see-through), unless the
+   visual's commit of the new frame has reached it first; the paint into the redirection
+   surface does not change that, and a commit with nothing in it sends DWM nothing. Run
+   48211093663, both runners, 552 size changes timed against DWM's compositions
+   (`DwmGetCompositionTimingInfo`): with the visual's commit before DWM's first composition
+   after the new rectangle, 2 of 47 showed a wrong frame; with it after, 295 of 505. Writing the
+   frame into the composition surface after `WM_SIZE` was what held the commit back (it waits
+   for a composition or two: a median 14 ms on windows-2025, 29 ms on windows-2022).
 3. **Handoff back to the visual**, once the size has settled (on the next turn of the message
    loop outside a drag, at `WM_EXITSIZEMOVE` after one), and only when the redirection surface
-   holds a frame of the window's present size: a frame of that size is written into the
-   composition surface and the visual is put back in the same commit. Again both sides show the
+   holds a frame of the window's present size: the visual is put back in the commit of a frame
+   of that size, the one written ahead in `WM_NCCALCSIZE` when it is still the latest, otherwise
+   written then. Again both sides show the
    same picture at the same size.
 
 The visual sits above the window's own redirection surface (`CreateTargetForHwnd` with
