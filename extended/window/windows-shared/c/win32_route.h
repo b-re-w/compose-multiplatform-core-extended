@@ -31,23 +31,13 @@
 // Earlier, writing the frame into the composition surface after WM_SIZE (a composition or two)
 // made the commit late for nearly half of all size changes (run 48211093663: 295 of 505).
 //
-// The commit is still not always taken by the first composition of the new rectangle: run
-// 48233676984 (19 states runs each) counted 13 of 247 size changes on windows-2025 and 2
-// maximises on windows-2022 where DWM composed it about 15 ms after the rectangle, the commit
-// issued 1.1 ms before the rectangle and its frame done on the GPU. Each showed what the
-// redirection surface held: the visual's root was still the NULL of the handoff, and user32 had
-// kept the old picture in the top-left corner of the resized surface. So in WM_SIZE the frame
-// that came back ahead is painted into the redirection surface as well, beneath the visual: if
-// DWM composes the new rectangle before it takes the commit, it shows that frame too.
-//
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
 // - to the redirection surface, before the window takes a new size: the picture at the size
 //   the window still has is painted into the redirection surface first, then the visual is
 //   taken off and DWM has composed that, then the window takes the size;
 // - back to the visual with the first frame of the new size, as soon as there is one: outside a
-//   drag in WM_NCCALCSIZE, with the frame drawn and written ahead there (above), and the same
-//   frame painted beneath it in WM_SIZE; when none was
+//   drag in WM_NCCALCSIZE, with the frame drawn and written ahead there (above); when none was
 //   (restored from minimised, a size other than the one drawn ahead) in WM_SIZE, once that
 //   frame is in the redirection surface; after a drag at WM_EXITSIZEMOVE, with a frame of the
 //   size it ended at. Frames go back to the GPU on the next turn of the message loop.
@@ -70,11 +60,6 @@ enum dxc_route_step {
     // Write the frame of the size the window is about to take into the composition surface
     // now, wait for a composition, and put the visual back with it, before the window takes it.
     DXC_ROUTE_WRITE_AHEAD = 3,
-    // WM_SIZE: draw the frame of the size and paint it where frames go.
-    DXC_ROUTE_DRAW = 4,
-    // WM_SIZE of the size the visual came back at ahead: paint the frame written ahead, which is
-    // still the latest, into the redirection surface beneath the visual. Nothing is drawn.
-    DXC_ROUTE_PAINT_BENEATH = 5,
 };
 
 struct dxc_route {
@@ -169,15 +154,14 @@ static void dxc_route_back_ahead(struct dxc_route *route, int32_t width, int32_t
 }
 
 /**
- * WM_SIZE of [width] x [height]: DXC_ROUTE_PAINT_BENEATH when the visual came back ahead with
- * the frame of that size (its commit on its way, the frame painted beneath it in case DWM
- * composes the rectangle first), once; DXC_ROUTE_DRAW otherwise.
+ * WM_SIZE of [width] x [height]: whether its frame is still to be put where frames go. Not when
+ * the visual came back ahead with the frame of that size, which is then on its way already.
  */
-static int dxc_route_on_size(struct dxc_route *route, int32_t width, int32_t height) {
-    int ahead = route->ahead_width == width && route->ahead_height == height && width > 0 && height > 0;
+static int dxc_route_copy_on_size(struct dxc_route *route, int32_t width, int32_t height) {
+    int shown = route->ahead_width == width && route->ahead_height == height && width > 0 && height > 0;
     route->ahead_width = 0;
     route->ahead_height = 0;
-    return ahead ? DXC_ROUTE_PAINT_BENEATH : DXC_ROUTE_DRAW;
+    return !shown;
 }
 
 /** Where a frame drawn now goes. */
