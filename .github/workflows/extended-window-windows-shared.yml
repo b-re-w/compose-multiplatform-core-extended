@@ -303,6 +303,17 @@ jobs:
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
             done
+            # Probe experiments (probe/396-timing-7, not gated), every one with the device's taken
+            # batches watched after WM_SIZE: e3 the watch only (control), e4a and e4b the commit
+            # issued 8 and 4 ms before DWM's next composition. Before each run the runner's own
+            # console windows are minimised (probe-clear-screen.ps1).
+            for e in e3:x e4a:8 e4b:4; do
+              for run in 1 2 3 4 5 6 7 8; do
+                pwsh -NoProfile -File c/test/probe-clear-screen.ps1 > out/screen-$route-states-${e%%:*}-$run.log 2>&1 || true
+                late=${e#*:}; [ "$late" = x ] && late=
+                DXC_TEST_COMMIT_WATCH=1 DXC_TEST_COMMIT_LATE=$late PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-${e%%:*}-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-${e%%:*}-$run.log || true
+              done
+            done
           done
           status=0
           summary=""
@@ -748,6 +759,7 @@ jobs:
             extended/window/windows-shared/out/probe-*.log
             extended/window/windows-shared/out/judge-*.log
             extended/window/windows-shared/out/judge2x-*.log
+            extended/window/windows-shared/out/screen-*.log
             extended/window/windows-shared/out/set-display-scale.log
             extended/window/windows-shared/out/frames-*/
             extended/window/windows-shared/out/lag-probe/
