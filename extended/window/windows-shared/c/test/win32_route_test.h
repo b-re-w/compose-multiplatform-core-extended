@@ -87,9 +87,10 @@ static void route_from_minimised(void) {
     CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
 }
 
-// Every frame painted into the redirection surface is committed, as the window's paint reaches
-// the screen only with its next DirectComposition commit (run 47451659834). At rest nothing is
-// painted there, so nothing is asked.
+// Outside a drag the frame of the new size is written into the composition surface in
+// WM_NCCALCSIZE, so the visual comes back right after WM_SIZE with nothing left to write; DWM
+// shows user32's copy of the old picture in the new rectangle when that commit misses its first
+// composition of it (run 48211093663). Only while it is still the latest frame.
 static void route_writes_ahead(void) {
     struct dxc_route route = {0};
     // At rest frames go to the visual: nothing to write ahead.
