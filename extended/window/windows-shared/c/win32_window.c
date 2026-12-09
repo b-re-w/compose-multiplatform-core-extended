@@ -2955,6 +2955,90 @@ static double dxc_now_ms(void) {
 }
 
 /*
+ * Timing instrument for #319's handoff (probe/396-timing-6, not for merging): one line
+ * per event of a size change with the time, DWM's composition count and the time of its last
+ * composition (DwmGetCompositionTimingInfo), the window's rectangle as user32 has it and as DWM
+ * reports its frame (DWMWA_EXTENDED_FRAME_BOUNDS). Times are QPC ms, the probe's clock.
+ */
+typedef HRESULT(WINAPI *dxc_dwm_timing_fn)(HWND, DWM_TIMING_INFO *);
+typedef HRESULT(WINAPI *dxc_dwm_attribute_fn)(HWND, DWORD, PVOID, DWORD);
+static void dxc_timing_note(HWND window, const char *what, int32_t width, int32_t height) {
+    static int looked_up;
+    static dxc_dwm_timing_fn timing;
+    static dxc_dwm_attribute_fn attribute;
+    if (!looked_up) {
+        looked_up = 1;
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) {
+            timing = (dxc_dwm_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+            attribute = (dxc_dwm_attribute_fn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+        }
+    }
+    double at = dxc_now_ms();
+    DWM_TIMING_INFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    int have = timing != NULL && SUCCEEDED(timing(NULL, &info));
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    RECT rect = {0, 0, 0, 0}, frame = {0, 0, 0, 0};
+    if (window != NULL) GetWindowRect(window, &rect);
+    if (window != NULL && attribute != NULL) attribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof frame);
+    fprintf(stderr,
+            "compose-rust: timing: %s %dx%d at %.2f ms; dwm frame %llu refresh %llu composed at %.2f ms; "
+            "rect %ld,%ld-%ld,%ld dwm frame bounds %ld,%ld-%ld,%ld\n",
+            what, (int)width, (int)height, at, have ? (unsigned long long)info.cFrame : 0ULL,
+            have ? (unsigned long long)info.cRefresh : 0ULL,
+            have ? (double)info.qpcCompose * 1000.0 / (double)frequency.QuadPart : 0.0, rect.left, rect.top,
+            rect.right, rect.bottom, frame.left, frame.top, frame.right, frame.bottom);
+}
+
+/*
+ * Probe experiment E3 (probe/396-timing-6, DXC_TEST_COMMIT_WATCH): after WM_SIZE, up to 60 ms
+ * of polling, without waiting on anything, of the device's last batch taken by the composition
+ * engine (IDCompositionDevice2::GetFrameStatistics lastFrameTime) and DWM's composition count,
+ * with a timing note at every change of either: which composition took the commit against the
+ * one that first showed the new rectangle (the probe's per-frame lines).
+ */
+static void dxc_commit_watch(HWND window, int32_t width, int32_t height) {
+    if (getenv("DXC_TEST_COMMIT_WATCH") == NULL || dxc_comp == NULL) return;
+    static dxc_dwm_timing_fn timing;
+    if (timing == NULL) {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) timing = (dxc_dwm_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+        if (timing == NULL) return;
+    }
+    double last = 0.0, now = 0.0;
+    if (dxc_dcomp_frame_statistics(dxc_comp, &last, &now) != 0) {
+        fprintf(stderr, "compose-rust: timing: commit-watch: no frame statistics\n");
+        return;
+    }
+    DWM_TIMING_INFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    UINT64 frame = SUCCEEDED(timing(NULL, &info)) ? info.cFrame : 0;
+    char what[160];
+    snprintf(what, sizeof what, "commit-watch: start, device last taken at %.2f ms", last);
+    dxc_timing_note(window, what, width, height);
+    double began = dxc_now_ms();
+    while (dxc_now_ms() - began < 60.0) {
+        double taken = 0.0;
+        if (dxc_dcomp_frame_statistics(dxc_comp, &taken, &now) != 0) break;
+        memset(&info, 0, sizeof info);
+        info.cbSize = sizeof info;
+        UINT64 composed = SUCCEEDED(timing(NULL, &info)) ? info.cFrame : frame;
+        if (taken != last || composed != frame) {
+            snprintf(what, sizeof what, "commit-watch: %s, device last taken at %.2f ms",
+                     taken != last ? "device batch taken" : "dwm composed", taken);
+            dxc_timing_note(window, what, width, height);
+            last = taken;
+            frame = composed;
+        }
+        YieldProcessor();
+    }
+}
+
+/*
  * Resize trace, for DXC_RESIZE_TRACE=1: when each message of a size change arrived and when
  * each step's frame was copied into the window, against DWM's own composition clock, so a
  * capture taken by another process can be lined up with the step it shows. Written into a
@@ -3680,6 +3764,7 @@ static int dxc_gdi_copy(int32_t width, int32_t height) {
     dxc_last_validated = ValidateRect(dxc_window, NULL) != 0;
     if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_VALID, width, height);
     QueryPerformanceCounter(&dxc_blit_time);
+    dxc_timing_note(dxc_window, copied ? "paint: blitted, flushed, validated" : "paint: not copied", width, height);
     if (copied) dxc_route_painted(&dxc_route_state, width, height);
     return copied;
 }
@@ -3849,6 +3934,7 @@ static void dxc_paint_now(int32_t width, int32_t height, const char *why) {
  */
 static void dxc_route_leave_visual(HWND window, int32_t width, int32_t height) {
     double began = dxc_now_ms();
+    dxc_timing_note(window, "leave: began", width, height);
     dxc_route_on_redirection(&dxc_route_state, 0, 0);
     if (dxc_route_copy_wanted(width, height) && !IsIconic(window)) {
         dxc_paint_now(width, height, "the size is about to change");
@@ -3857,8 +3943,10 @@ static void dxc_route_leave_visual(HWND window, int32_t width, int32_t height) {
     int painted = route->painted_width == width && route->painted_height == height;
     if (dxc_comp != NULL && dxc_dcomp_set_shown(dxc_comp, 0) == 0) {
         dxc_dcomp_commit(dxc_comp);
+        dxc_timing_note(window, "leave: visual off committed", width, height);
         dxc_dcomp_wait(dxc_comp);
     }
+    dxc_timing_note(window, "leave: taken (WaitForCommitCompletion)", width, height);
     dxc_handoff_note(began, 1, width, height, painted, "the size is about to change");
 }
 
@@ -3918,6 +4006,7 @@ static int dxc_route_settle(HWND window, const char *why) {
         }
     }
     double began = dxc_now_ms();
+    dxc_timing_note(window, "settle: began", width, height);
     // The same picture, the one in the redirection surface, into the composition surface: already
     // there when it was written ahead in WM_NCCALCSIZE, otherwise the CPU frame still in the
     // bitmap, or the GPU frame still in the draw texture.
@@ -3928,8 +4017,11 @@ static int dxc_route_settle(HWND window, const char *why) {
                         "not be written into the composition surface\n", (int)width, (int)height);
         return 0;
     }
+    dxc_timing_note(window, "settle: frame written, visual set, committing", width, height);
     dxc_comp_show("the frame the size settled at, with the visual back");
+    dxc_timing_note(window, "settle: committed", width, height);
     dxc_dcomp_wait(dxc_comp);
+    dxc_timing_note(window, "settle: taken (WaitForCommitCompletion)", width, height);
     dxc_route_on_composition(&dxc_route_state);
     dxc_presented_width = width;
     dxc_presented_height = height;
@@ -4019,9 +4111,12 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     int back = 0;
     if (ahead) {
         double began = dxc_now_ms();
+        dxc_timing_note(window, "ahead: written", width, height);
         dxc_dwm_flush();
+        dxc_timing_note(window, "ahead: DwmFlush returned", width, height);
         if (dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
             dxc_comp_show("the frame written ahead, before the window takes its size");
+            dxc_timing_note(window, "ahead: visual back, committed", width, height);
             dxc_route_back_ahead(&dxc_route_state, width, height);
             dxc_presented_width = width;
             dxc_presented_height = height;
@@ -4142,7 +4237,27 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
                                                : requested_top;
         // rgrc[0] is now the client rectangle the window is about to have.
         dxc_predraw_resize(window, &params->rgrc[0]);
+        dxc_timing_note(window, "WM_NCCALCSIZE returning", (int32_t)(params->rgrc[0].right - params->rgrc[0].left),
+                        (int32_t)(params->rgrc[0].bottom - params->rgrc[0].top));
+        // Probe experiment E1 (probe/396-timing-6, DXC_TEST_NCCALC_VALIDRECTS): one pixel valid
+        // on both sides, so user32 keeps none of the old picture in the resized surface.
+        if (getenv("DXC_TEST_NCCALC_VALIDRECTS") != NULL) {
+            RECT one = {params->rgrc[0].left, params->rgrc[0].top, params->rgrc[0].left + 1, params->rgrc[0].top + 1};
+            params->rgrc[1] = one;
+            params->rgrc[2] = one;
+            return WVR_VALIDRECTS;
+        }
         return 0;
+    }
+    case WM_WINDOWPOSCHANGING: {
+        // Probe experiment E2 (probe/396-timing-6, DXC_TEST_NOCOPYBITS): a size change copies
+        // none of the old client area.
+        WINDOWPOS *position = (WINDOWPOS *)lparam;
+        if (getenv("DXC_TEST_NOCOPYBITS") != NULL && !(position->flags & SWP_NOSIZE)) {
+            position->flags |= SWP_NOCOPYBITS;
+            dxc_timing_note(window, "experiment: SWP_NOCOPYBITS", position->cx, position->cy);
+        }
+        break;
     }
     case WM_NCHITTEST:
         if (dxc_options.system_chrome) {
@@ -4545,6 +4660,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
     case WM_WINDOWPOSCHANGED:
         // Moved or resized, by the user or by SetWindowPos. The default handler turns it into
         // WM_MOVE and WM_SIZE.
+        dxc_timing_note(window, "WM_WINDOWPOSCHANGED", ((WINDOWPOS *)lparam)->cx, ((WINDOWPOS *)lparam)->cy);
         dxc_w->moved_pending = 1;
         dxc_state_marks[DXC_STATE_CHANGED] = dxc_now_ms();
         break;
@@ -4556,6 +4672,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         }
         break;
     case WM_SIZE:
+        dxc_timing_note(window, "WM_SIZE", (int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
         dxc_w->moved_pending = 1;
         dxc_state_marks[DXC_STATE_SIZE] = dxc_now_ms();
         if (wparam != dxc_last_size_kind &&
@@ -4598,6 +4715,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             // one drawn ahead): the visual comes back now, with the frame painted for this size
             // (dxc_route_settle paints one when there is none). Nothing when it is back already.
             if (!dxc_sizing.dragging) dxc_route_settle(window, "the size changed with no frame ahead");
+            if (!dxc_sizing.dragging) dxc_commit_watch(window, size_width, size_height);
             dxc_post_gpu_return();
         }
         if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_WM_SIZE_RET, (int)LOWORD(lparam), (int)HIWORD(lparam));

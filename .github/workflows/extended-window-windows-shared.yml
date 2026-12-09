@@ -303,6 +303,13 @@ jobs:
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
             done
+            # Probe experiments (probe/396-timing-6, not gated): E1 one-pixel valid rects in
+            # WM_NCCALCSIZE, E2 SWP_NOCOPYBITS, E3 the device's taken batches watched after WM_SIZE.
+            for e in e1:DXC_TEST_NCCALC_VALIDRECTS e2:DXC_TEST_NOCOPYBITS e3:DXC_TEST_COMMIT_WATCH; do
+              for run in 1 2 3 4 5 6 7 8; do
+                env "${e#*:}=1" PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-${e%%:*}-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-${e%%:*}-$run.log || true
+              done
+            done
           done
           status=0
           summary=""

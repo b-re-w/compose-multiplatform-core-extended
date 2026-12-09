@@ -323,6 +323,16 @@ extern "C" int dxc_dcomp_set_shown(dxc_dcomp *comp, int shown) {
     return 0;
 }
 
+extern "C" int dxc_dcomp_frame_statistics(dxc_dcomp *comp, double *last_taken_ms, double *now_ms) {
+    if (comp == nullptr || comp->device == nullptr) return -1;
+    DCOMPOSITION_FRAME_STATISTICS statistics = {};
+    if (FAILED(comp->device->GetFrameStatistics(&statistics)) || statistics.timeFrequency.QuadPart == 0) return -1;
+    double frequency = (double)statistics.timeFrequency.QuadPart;
+    *last_taken_ms = (double)statistics.lastFrameTime.QuadPart * 1000.0 / frequency;
+    *now_ms = (double)statistics.currentTime.QuadPart * 1000.0 / frequency;
+    return 0;
+}
+
 extern "C" void dxc_dcomp_wait(dxc_dcomp *comp) {
     if (comp != nullptr && comp->device != nullptr) {
         comp->device->WaitForCommitCompletion();
