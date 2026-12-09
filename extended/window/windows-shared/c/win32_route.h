@@ -11,8 +11,8 @@
 // composition apart. The window's GDI redirection surface is resized by DWM together with the
 // window, and a frame copied into it before WM_SIZE returns lands with the new rectangle. So
 // for the length of a size change the frames are painted into the redirection surface, and the
-// visual is taken off the window; once the size has settled, the visual comes back with a frame
-// of the size the redirection surface holds.
+// visual is taken off the window; the visual comes back with the first frame of the new size
+// (outside a drag before the window takes it, below; after a drag once it ends).
 //
 // A paint into the redirection surface does not bring the new rectangle onto the screen by
 // itself: DWM composes the new rectangle at its first composition after the window took it,
@@ -170,8 +170,8 @@ static int dxc_route_sink_now(const struct dxc_route *route) {
 }
 
 /**
- * The size may have settled (a posted message after WM_SIZE outside a drag, or
- * WM_EXITSIZEMOVE), with the window's client size now. Back to the visual only when no drag
+ * A size with no frame brought back ahead (WM_SIZE outside a drag) or the end of a drag
+ * (WM_EXITSIZEMOVE), with the window's client size now. Back to the visual only when no drag
  * is on and the redirection surface holds a frame of exactly that size.
  */
 static int dxc_route_settled(const struct dxc_route *route, int32_t client_width, int32_t client_height) {
