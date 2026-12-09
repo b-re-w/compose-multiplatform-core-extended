@@ -58,7 +58,7 @@ enum dxc_route_step {
     // Put the visual back, in the commit of a frame of the window's size.
     DXC_ROUTE_TO_COMPOSITION = 2,
     // Write the frame of the size the window is about to take into the composition surface
-    // now, before the window takes it, for the visual to come back with.
+    // now, wait for a composition, and put the visual back with it, before the window takes it.
     DXC_ROUTE_WRITE_AHEAD = 3,
 };
 
@@ -71,6 +71,9 @@ struct dxc_route {
     // a frame was drawn after it.
     int32_t written_width;
     int32_t written_height;
+    // The size the visual came back at in WM_NCCALCSIZE, until WM_SIZE of that size; 0 x 0 for none.
+    int32_t ahead_width;
+    int32_t ahead_height;
     // Between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
     int dragging;
 };
@@ -98,6 +101,8 @@ static void dxc_route_on_redirection(struct dxc_route *route, int32_t width, int
     route->painted_height = dxc_route_copy_wanted(width, height) ? height : 0;
     route->written_width = 0;
     route->written_height = 0;
+    route->ahead_width = 0;
+    route->ahead_height = 0;
 }
 
 /** A frame of [width] x [height] was painted into the redirection surface (WM_SIZE). */
@@ -136,6 +141,27 @@ static void dxc_route_written(struct dxc_route *route, int32_t width, int32_t he
 static int dxc_route_written_ahead(const struct dxc_route *route, int32_t width, int32_t height) {
     return route->sink == DXC_ROUTE_REDIRECTION && width > 0 && height > 0 && route->written_width == width &&
            route->written_height == height && route->painted_width == width && route->painted_height == height;
+}
+
+/**
+ * The visual is back in WM_NCCALCSIZE with the frame of [width] x [height] written ahead, in a
+ * commit not waited for, before the window takes that size.
+ */
+static void dxc_route_back_ahead(struct dxc_route *route, int32_t width, int32_t height) {
+    route->sink = DXC_ROUTE_COMPOSITION;
+    route->ahead_width = width;
+    route->ahead_height = height;
+}
+
+/**
+ * WM_SIZE of [width] x [height]: whether its frame is still to be put where frames go. Not when
+ * the visual came back ahead with the frame of that size, which is then on its way already.
+ */
+static int dxc_route_copy_on_size(struct dxc_route *route, int32_t width, int32_t height) {
+    int shown = route->ahead_width == width && route->ahead_height == height && width > 0 && height > 0;
+    route->ahead_width = 0;
+    route->ahead_height = 0;
+    return !shown;
 }
 
 /** Where a frame drawn now goes. */

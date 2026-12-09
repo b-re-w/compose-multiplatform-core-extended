@@ -3764,12 +3764,6 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
             dxc_capture_step(dxc_window);
         }
     }
-    // Outside a drag the size has stopped changing once this message is done; the frames go
-    // back to the visual (and to the GPU) on the next turn of the message loop.
-    if (dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_REDIRECTION && !dxc_sizing.dragging &&
-        !dxc_gpu_return_posted && dxc_window != NULL) {
-        dxc_gpu_return_posted = PostMessageW(dxc_window, DXC_WM_GPU_RETURN, 0, 0) != 0;
-    }
     int presented = dxc_presented_width == width && dxc_presented_height == height;
     double drawn_ms = dxc_elapsed_ms(started);
     // Not into the redirection surface: DWM resizes it with the window, so there is nothing more
@@ -3888,10 +3882,38 @@ static void dxc_route_leave_visual(HWND window, int32_t width, int32_t height) {
 }
 
 /**
- * The handoff back to the visual (win32_route.h), once the size has settled: only when the
- * redirection surface holds a frame of the window's size, which is then written into the
- * composition surface and committed with the visual put back. Afterwards frames are the GPU's
- * again. One when the visual is back.
+ * Frames go back to the GPU on the next turn of the message loop, once the visual is back and
+ * outside a drag (DXC_WM_GPU_RETURN, dxc_gpu_return).
+ */
+static void dxc_post_gpu_return(void) {
+    if (dxc_route_sink_now(&dxc_route_state) != DXC_ROUTE_COMPOSITION || !dxc_cpu_mode || dxc_sizing.dragging ||
+        dxc_gpu_return_posted || dxc_window == NULL) {
+        return;
+    }
+    dxc_gpu_return_posted = PostMessageW(dxc_window, DXC_WM_GPU_RETURN, 0, 0) != 0;
+}
+
+/** Back to the GPU at the window's size, the visual being back. */
+static void dxc_gpu_return(HWND window) {
+    RECT client;
+    if (dxc_route_sink_now(&dxc_route_state) != DXC_ROUTE_COMPOSITION || !dxc_cpu_mode || dxc_sizing.dragging ||
+        IsIconic(window) || !GetClientRect(window, &client)) {
+        return;
+    }
+    int32_t width = (int32_t)(client.right - client.left);
+    int32_t height = (int32_t)(client.bottom - client.top);
+    dxc_nv_apply(dxc_w);
+    dxc_switch_frames(0, width, height, "the size stopped changing");
+    dxc_return_to_gpu(window, width, height);
+}
+
+/**
+ * The handoff back to the visual (win32_route.h) where no frame was brought back ahead: in WM_SIZE
+ * outside a drag (restored from minimised, a size other than the one drawn ahead) and at
+ * WM_EXITSIZEMOVE. Only when the redirection surface holds a frame of the window's size, which is
+ * then written into the composition surface (unless it was written ahead) and committed with the
+ * visual put back. Frames go back to the GPU on the next turn of the message loop. One when the
+ * visual is back.
  */
 static int dxc_route_settle(HWND window, const char *why) {
     if (dxc_route_sink_now(&dxc_route_state) != DXC_ROUTE_REDIRECTION || IsIconic(window)) {
@@ -3932,8 +3954,7 @@ static int dxc_route_settle(HWND window, const char *why) {
     dxc_presented_height = height;
     dxc_nv_apply(dxc_w);
     dxc_handoff_note(began, 0, width, height, 1, why);
-    dxc_switch_frames(0, width, height, why);
-    dxc_return_to_gpu(window, width, height);
+    dxc_post_gpu_return();
     return 1;
 }
 
@@ -4012,11 +4033,27 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     int ahead = drawn && dxc_cpu_mode && dxc_route_ahead(&dxc_route_state) == DXC_ROUTE_WRITE_AHEAD &&
                 dxc_comp_upload_bitmap(width, height);
     if (ahead) dxc_route_written(&dxc_route_state, width, height);
+    // Then DWM is waited for once, as before every drag step, and the visual comes back with that
+    // frame in a commit not waited for: taken 11 ms or more after it is issued, it cannot land
+    // before the window takes the size, about 1.5 ms after this (win32_route.h).
+    int back = 0;
+    if (ahead) {
+        double began = dxc_now_ms();
+        dxc_dwm_flush();
+        if (dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
+            dxc_comp_show("the frame written ahead, before the window takes its size");
+            dxc_route_back_ahead(&dxc_route_state, width, height);
+            dxc_presented_width = width;
+            dxc_presented_height = height;
+            dxc_handoff_note(began, 0, width, height, 1, "the frame of the new size was written ahead");
+            back = 1;
+        }
+    }
     fprintf(stderr,
             "compose-rust: resize-mode: drew %dx%d before the window took it (%s, draw %.2f ms, %s %.2f ms, "
             "at %.1f ms)\n",
             (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", drawn_ms,
-            ahead ? "written ahead into the composition surface" : "not written ahead", dxc_elapsed_ms(writing),
+            back ? "written ahead, visual back" : ahead ? "written ahead" : "not written ahead", dxc_elapsed_ms(writing),
             dxc_now_ms());
     dxc_state_marks[DXC_STATE_READY] = dxc_now_ms();
 }
@@ -4568,12 +4605,22 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         // while a buffer is being drawn into. Nothing to do while minimised: the client
         // area is empty and a swapchain cannot have a zero dimension.
         if (dxc_swapchain != NULL && wparam != SIZE_MINIMIZED) {
-            dxc_resize_note(&dxc_sizing, (int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
+            int32_t size_width = (int32_t)LOWORD(lparam);
+            int32_t size_height = (int32_t)HIWORD(lparam);
+            dxc_resize_note(&dxc_sizing, size_width, size_height);
             // Drawn here, inside the SetWindowPos that resized the window, whether or not
             // a drag is on: during one there is no other place that runs, and outside one
             // the same ordering keeps the frame ahead of the next size. The frame goes into the
             // redirection surface (dxc_raster_copy), which DWM resizes with the window.
-            dxc_draw_resize((int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
+            // Not when the visual came back ahead with this size's frame (WM_NCCALCSIZE).
+            if (dxc_route_copy_on_size(&dxc_route_state, size_width, size_height)) {
+                dxc_draw_resize(size_width, size_height);
+            }
+            // No frame was brought back ahead (restored from minimised, another size than the
+            // one drawn ahead): the visual comes back now, with the frame painted for this size
+            // (dxc_route_settle paints one when there is none). Nothing when it is back already.
+            if (!dxc_sizing.dragging) dxc_route_settle(window, "the size changed with no frame ahead");
+            dxc_post_gpu_return();
         }
         if (dxc_trace_state > 0) dxc_trace_event(DXC_TRACE_WM_SIZE_RET, (int)LOWORD(lparam), (int)HIWORD(lparam));
         if (dxc_external_drag && dxc_sizing.dragging) dxc_external_drag_steps++;
@@ -4647,7 +4694,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         return 0;
     case DXC_WM_GPU_RETURN:
         dxc_gpu_return_posted = 0;
-        if (!dxc_sizing.dragging) dxc_route_settle(window, "the size stopped changing");
+        dxc_gpu_return(window);
         return 0;
     case DXC_WM_ACCESSIBILITY_UPDATE:
         dxc_a11y_update_posted = 0;
