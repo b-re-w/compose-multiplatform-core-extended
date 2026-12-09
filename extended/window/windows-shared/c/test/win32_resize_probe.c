@@ -793,6 +793,32 @@ static DWORD WINAPI capture_thread(LPVOID unused) {
                     (double)info.LastPresentTime.QuadPart * 1000.0 / (double)probe_frequency.QuadPart,
                     probe_phase_names[phase], right, bottom, left, top);
         }
+        {
+            // Timing instrument for #319 (probe/396-composition-timing): the DWM composition
+            // this frame belongs to, on the window's clock (compose-rust: timing lines).
+            static int timing_looked_up;
+            typedef HRESULT(WINAPI * timing_fn)(HWND, DWM_TIMING_INFO *);
+            static timing_fn timing;
+            if (!timing_looked_up) {
+                timing_looked_up = 1;
+                HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+                if (dwm != NULL) timing = (timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+            }
+            DWM_TIMING_INFO dwm_info;
+            memset(&dwm_info, 0, sizeof dwm_info);
+            dwm_info.cbSize = sizeof dwm_info;
+            int have = timing != NULL && SUCCEEDED(timing(NULL, &dwm_info));
+            LARGE_INTEGER captured;
+            QueryPerformanceCounter(&captured);
+            fprintf(stderr,
+                    "probe: timing: frame %d phase %s presented at %.2f ms, captured at %.2f ms, accumulated %u; "
+                    "dwm frame %llu composed at %.2f ms\n",
+                    capture_frames, probe_phase_names[phase],
+                    (double)info.LastPresentTime.QuadPart * 1000.0 / (double)probe_frequency.QuadPart,
+                    (double)captured.QuadPart * 1000.0 / (double)probe_frequency.QuadPart,
+                    (unsigned)info.AccumulatedFrames, have ? (unsigned long long)dwm_info.cFrame : 0ULL,
+                    have ? (double)dwm_info.qpcCompose * 1000.0 / (double)probe_frequency.QuadPart : 0.0);
+        }
         if (area_copy != NULL) {
             judge_capture(context, area_copy, &area_box, resource, phase, 1, capture_frames,
                           (double)info.LastPresentTime.QuadPart * 1000.0 / (double)probe_frequency.QuadPart);
