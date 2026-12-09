@@ -29,12 +29,14 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   0 and 1 of 114 maximise and restore frames wrong, run 47307919692); at rest frames go to the
   DirectComposition visual. The handoffs show the same picture at the same size on both sides:
   to the redirection surface before the window takes the size, back to the visual in the
-  commit of a frame of the settled size. That frame is written into the composition surface
-  ahead, in `WM_NCCALCSIZE`, so the visual's commit follows `WM_SIZE` at once: DWM composes the
-  new rectangle at its first composition after the window took it, with user32's copy of the
-  old picture unless that commit came first (run 48211093663, 552 size changes on both
-  runners: 2 of 47 wrong with the commit first, 295 of 505 with it after; writing the frame
-  after `WM_SIZE` held the commit back 14 to 29 ms). The window keeps its redirection bitmap. The
+  commit of a frame of the new size. Outside a drag that happens before the window takes the
+  size, in `WM_NCCALCSIZE`: the frame is drawn, written into the composition surface, DWM is
+  waited for once (`DwmFlush`), and the visual comes back in a commit that is not waited for. A
+  commit is taken 11 ms or more after it is issued and the rectangle follows in about 1.5 ms,
+  so it cannot land in the old rectangle and is on its way when DWM first composes the new one,
+  which DWM otherwise showed with user32's copy of the old picture (run 48230774346, states
+  runs: 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025, against 5 and
+  19 of 192 with the visual back after `WM_SIZE`). The posted return to the visual is gone. The window keeps its redirection bitmap. The
   one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
   from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
   `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders

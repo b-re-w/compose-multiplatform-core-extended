@@ -17,24 +17,30 @@
 // A paint into the redirection surface does not bring the new rectangle onto the screen by
 // itself: DWM composes the new rectangle at its first composition after the window took it,
 // with what user32 copied of the old picture (a shrink shows the old picture cut and the new
-// area see-through), unless the commit that puts the visual back with the new frame has reached
-// it first. A commit with nothing in it sends DWM nothing. So outside a drag the frame of the
-// new size is written into the composition surface ahead, in WM_NCCALCSIZE, while the window
-// still shows the old size and the visual is off, and right after WM_SIZE the visual comes back
-// with it in a commit that has nothing else to wait for. Run 48211093663, both runners, 552
-// size changes timed against DWM's compositions: with the visual's commit before DWM's first
-// composition after the new rectangle, 2 of 47 showed a wrong frame; with it after, 295 of 505.
-// Writing the frame into the composition surface was what held the commit back (it waits for a
-// composition or two: a median 14 ms on windows-2025, 29 ms on windows-2022).
+// area see-through), unless the visual's commit of the new frame has been taken by then. DWM
+// mostly holds the new rectangle until the window's commit is taken, not always; a commit is
+// taken 11 ms or more after it is issued (run 48228738814), while the rectangle follows the end
+// of WM_NCCALCSIZE by about 1.5 ms. So outside a drag the visual comes back before the window
+// takes the size: in WM_NCCALCSIZE the frame of the new size is drawn, written into the
+// composition surface, DWM is waited for once (DwmFlush, as before every drag step), and the
+// visual is put back with that frame in a commit that is not waited for. It cannot be taken
+// before the rectangle changes, and it is already on its way when DWM first composes the new
+// rectangle. Run 48230774346, states runs on both runners: back in WM_NCCALCSIZE after a
+// DwmFlush, 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025; with the
+// DwmFlush and the visual back after WM_SIZE, 5 and 5 of 96; with neither, 5 and 19 of 192.
+// Earlier, writing the frame into the composition surface after WM_SIZE (a composition or two)
+// made the commit late for nearly half of all size changes (run 48211093663: 295 of 505).
 //
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
 // - to the redirection surface, before the window takes a new size: the picture at the size
 //   the window still has is painted into the redirection surface first, then the visual is
 //   taken off and DWM has composed that, then the window takes the size;
-// - back to the visual, when the size has settled (outside a drag; after the drag ends): only
-//   once the redirection surface holds a frame of the window's size, and the visual is put
-//   back in the same commit as a frame of that size, the one written ahead when there is one.
+// - back to the visual with the first frame of the new size, as soon as there is one: outside a
+//   drag in WM_NCCALCSIZE, with the frame drawn and written ahead there (above); when none was
+//   (restored from minimised, a size other than the one drawn ahead) in WM_SIZE, once that
+//   frame is in the redirection surface; after a drag at WM_EXITSIZEMOVE, with a frame of the
+//   size it ended at. Frames go back to the GPU on the next turn of the message loop.
 //
 // Pure arithmetic on a few numbers, so it compiles and is tested anywhere; what the answers lead
 // to (a copy, a commit, a wait) is the window's.
@@ -52,7 +58,7 @@ enum dxc_route_step {
     // Put the visual back, in the commit of a frame of the window's size.
     DXC_ROUTE_TO_COMPOSITION = 2,
     // Write the frame of the size the window is about to take into the composition surface
-    // now, before the window takes it, for the visual to come back with.
+    // now, wait for a composition, and put the visual back with it, before the window takes it.
     DXC_ROUTE_WRITE_AHEAD = 3,
 };
 
@@ -65,6 +71,9 @@ struct dxc_route {
     // a frame was drawn after it.
     int32_t written_width;
     int32_t written_height;
+    // The size the visual came back at in WM_NCCALCSIZE, until WM_SIZE of that size; 0 x 0 for none.
+    int32_t ahead_width;
+    int32_t ahead_height;
     // Between WM_ENTERSIZEMOVE and WM_EXITSIZEMOVE.
     int dragging;
 };
@@ -92,6 +101,8 @@ static void dxc_route_on_redirection(struct dxc_route *route, int32_t width, int
     route->painted_height = dxc_route_copy_wanted(width, height) ? height : 0;
     route->written_width = 0;
     route->written_height = 0;
+    route->ahead_width = 0;
+    route->ahead_height = 0;
 }
 
 /** A frame of [width] x [height] was painted into the redirection surface (WM_SIZE). */
@@ -130,6 +141,27 @@ static void dxc_route_written(struct dxc_route *route, int32_t width, int32_t he
 static int dxc_route_written_ahead(const struct dxc_route *route, int32_t width, int32_t height) {
     return route->sink == DXC_ROUTE_REDIRECTION && width > 0 && height > 0 && route->written_width == width &&
            route->written_height == height && route->painted_width == width && route->painted_height == height;
+}
+
+/**
+ * The visual is back in WM_NCCALCSIZE with the frame of [width] x [height] written ahead, in a
+ * commit not waited for, before the window takes that size.
+ */
+static void dxc_route_back_ahead(struct dxc_route *route, int32_t width, int32_t height) {
+    route->sink = DXC_ROUTE_COMPOSITION;
+    route->ahead_width = width;
+    route->ahead_height = height;
+}
+
+/**
+ * WM_SIZE of [width] x [height]: whether its frame is still to be put where frames go. Not when
+ * the visual came back ahead with the frame of that size, which is then on its way already.
+ */
+static int dxc_route_copy_on_size(struct dxc_route *route, int32_t width, int32_t height) {
+    int shown = route->ahead_width == width && route->ahead_height == height && width > 0 && height > 0;
+    route->ahead_width = 0;
+    route->ahead_height = 0;
+    return !shown;
 }
 
 /** Where a frame drawn now goes. */
