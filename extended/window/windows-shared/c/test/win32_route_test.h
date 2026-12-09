@@ -135,6 +135,51 @@ static void route_writes_ahead(void) {
     CHECK(dxc_route_ahead(&route) == DXC_ROUTE_NOTHING);
 }
 
+// Outside a drag the visual comes back in WM_NCCALCSIZE with the frame written ahead, before the
+// window takes the size; WM_SIZE then has nothing to copy for that size. Where nothing was written
+// ahead, the visual comes back in WM_SIZE once that frame is painted (run 48230774346).
+static void route_back_ahead(void) {
+    struct dxc_route route = {0};
+    CHECK(dxc_route_size_change(&route, 1024, 720, 624, 472) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 1024, 720);
+    dxc_route_drew(&route);
+    CHECK(dxc_route_ahead(&route) == DXC_ROUTE_WRITE_AHEAD);
+    dxc_route_written(&route, 624, 472);
+    dxc_route_back_ahead(&route, 624, 472);
+    CHECK(dxc_route_sink_now(&route) == DXC_ROUTE_COMPOSITION);
+    // WM_SIZE of that size: the visual already shows its frame, once.
+    CHECK(!dxc_route_copy_on_size(&route, 624, 472));
+    CHECK(dxc_route_copy_on_size(&route, 624, 472));
+    // The window took another size than the one brought back ahead: that size is drawn as at rest.
+    CHECK(dxc_route_size_change(&route, 624, 472, 496, 712) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 624, 472);
+    dxc_route_drew(&route);
+    dxc_route_written(&route, 496, 712);
+    dxc_route_back_ahead(&route, 496, 712);
+    CHECK(dxc_route_copy_on_size(&route, 500, 712));
+    // A handoff to the redirection surface forgets a frame brought back ahead and not yet sized.
+    dxc_route_back_ahead(&route, 520, 712);
+    CHECK(dxc_route_size_change(&route, 500, 712, 520, 712) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 500, 712);
+    dxc_route_on_composition(&route);
+    CHECK(dxc_route_copy_on_size(&route, 520, 712));
+    // Restored from minimised: nothing drawn ahead; the visual comes back in WM_SIZE once the
+    // frame of the restored size is painted.
+    struct dxc_route restored = {0};
+    CHECK(dxc_route_size_change(&restored, 0, 0, 624, 472) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&restored, 0, 0);
+    CHECK(dxc_route_copy_on_size(&restored, 624, 472));
+    dxc_route_painted(&restored, 624, 472);
+    CHECK(dxc_route_settled(&restored, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
+    // A drag brings nothing back ahead.
+    struct dxc_route drag = {0};
+    dxc_route_drag(&drag, 1);
+    CHECK(dxc_route_size_change(&drag, 624, 472, 640, 472) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&drag, 624, 472);
+    dxc_route_drew(&drag);
+    CHECK(dxc_route_ahead(&drag) == DXC_ROUTE_NOTHING);
+}
+
 static void route_tests(void) {
     route_maximise_and_restore();
     route_snap_and_back();
@@ -142,6 +187,7 @@ static void route_tests(void) {
     route_settles_only_at_the_painted_size();
     route_from_minimised();
     route_writes_ahead();
+    route_back_ahead();
 }
 
 #endif
