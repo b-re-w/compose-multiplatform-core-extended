@@ -90,23 +90,48 @@ static void route_from_minimised(void) {
 // Every frame painted into the redirection surface is committed, as the window's paint reaches
 // the screen only with its next DirectComposition commit (run 47451659834). At rest nothing is
 // painted there, so nothing is asked.
-static void route_commits_every_paint(void) {
+static void route_writes_ahead(void) {
     struct dxc_route route = {0};
-    CHECK(dxc_route_painted(&route, 624, 472) == DXC_ROUTE_NOTHING);
+    // At rest frames go to the visual: nothing to write ahead.
+    CHECK(dxc_route_ahead(&route) == DXC_ROUTE_NOTHING);
+    CHECK(dxc_route_size_change(&route, 1024, 720, 624, 472) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 1024, 720);
+    // The frame of the new size, drawn in WM_NCCALCSIZE, goes into the composition surface
+    // there, and WM_SIZE copies the same frame into the redirection surface.
+    dxc_route_drew(&route);
+    CHECK(dxc_route_ahead(&route) == DXC_ROUTE_WRITE_AHEAD);
+    dxc_route_written(&route, 624, 472);
+    dxc_route_painted(&route, 624, 472);
+    CHECK(dxc_route_settled(&route, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
+    CHECK(dxc_route_written_ahead(&route, 624, 472));
+    dxc_route_on_composition(&route);
+    CHECK(!dxc_route_written_ahead(&route, 624, 472));
+    // A frame drawn after the one written ahead is the latest: that one is written.
     CHECK(dxc_route_size_change(&route, 624, 472, 496, 712) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 624, 472);
-    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_COMMIT);
-    // A second frame of the same size is committed too.
-    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_COMMIT);
+    CHECK(!dxc_route_written_ahead(&route, 624, 472));
+    dxc_route_drew(&route);
+    dxc_route_written(&route, 496, 712);
+    dxc_route_drew(&route);
+    dxc_route_painted(&route, 496, 712);
     CHECK(dxc_route_settled(&route, 496, 712) == DXC_ROUTE_TO_COMPOSITION);
+    CHECK(!dxc_route_written_ahead(&route, 496, 712));
     dxc_route_on_composition(&route);
-    CHECK(dxc_route_painted(&route, 496, 712) == DXC_ROUTE_NOTHING);
-    // A drag commits every step it paints.
-    dxc_route_drag(&route, 1);
-    CHECK(dxc_route_size_change(&route, 496, 712, 520, 712) == DXC_ROUTE_TO_REDIRECTION);
+    // The window took another size than the one written ahead.
+    CHECK(dxc_route_size_change(&route, 496, 712, 500, 712) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 496, 712);
-    CHECK(dxc_route_painted(&route, 520, 712) == DXC_ROUTE_COMMIT);
-    CHECK(dxc_route_painted(&route, 540, 712) == DXC_ROUTE_COMMIT);
+    dxc_route_drew(&route);
+    dxc_route_written(&route, 520, 712);
+    dxc_route_painted(&route, 500, 712);
+    CHECK(dxc_route_settled(&route, 500, 712) == DXC_ROUTE_TO_COMPOSITION);
+    CHECK(!dxc_route_written_ahead(&route, 500, 712));
+    dxc_route_on_composition(&route);
+    // A drag writes nothing ahead: its steps stay in the redirection surface until it ends.
+    dxc_route_drag(&route, 1);
+    CHECK(dxc_route_size_change(&route, 500, 712, 520, 712) == DXC_ROUTE_TO_REDIRECTION);
+    dxc_route_on_redirection(&route, 500, 712);
+    dxc_route_drew(&route);
+    CHECK(dxc_route_ahead(&route) == DXC_ROUTE_NOTHING);
 }
 
 static void route_tests(void) {
@@ -115,7 +140,7 @@ static void route_tests(void) {
     route_drag();
     route_settles_only_at_the_painted_size();
     route_from_minimised();
-    route_commits_every_paint();
+    route_writes_ahead();
 }
 
 #endif
