@@ -109,26 +109,29 @@ each step of an edge drag), in `win32_route.h`, tested on any OS by `win32_share
    visual is taken off the window (`SetRoot(NULL)`, committed and waited for until DWM has
    taken it). Both sides of that commit show the same picture at the same size and place, so a
    composition between them shows nothing wrong.
-2. **Every frame of the change**, in `WM_SIZE`: drawn on the CPU at the new size (in
-   `WM_NCCALCSIZE`, ahead) and copied into the redirection surface before the message returns.
-   Outside a drag the same frame is also written into the composition surface in
-   `WM_NCCALCSIZE`, while the window still shows the old size and the visual is off, so that
-   the visual can come back right after `WM_SIZE` with nothing left to write. DWM composes the
-   new rectangle at its first composition after the window took it, with what user32 copied of
-   the old picture (a shrink: the old picture cut, the new area see-through), unless the
-   visual's commit of the new frame has reached it first; the paint into the redirection
-   surface does not change that, and a commit with nothing in it sends DWM nothing. Run
-   48211093663, both runners, 552 size changes timed against DWM's compositions
-   (`DwmGetCompositionTimingInfo`): with the visual's commit before DWM's first composition
-   after the new rectangle, 2 of 47 showed a wrong frame; with it after, 295 of 505. Writing the
-   frame into the composition surface after `WM_SIZE` was what held the commit back (it waits
-   for a composition or two: a median 14 ms on windows-2025, 29 ms on windows-2022).
-3. **Handoff back to the visual**, once the size has settled (on the next turn of the message
-   loop outside a drag, at `WM_EXITSIZEMOVE` after one), and only when the redirection surface
-   holds a frame of the window's present size: the visual is put back in the commit of a frame
-   of that size, the one written ahead in `WM_NCCALCSIZE` when it is still the latest, otherwise
-   written then. Again both sides show the
-   same picture at the same size.
+2. **Back to the visual, ahead**, outside a drag, still in `WM_NCCALCSIZE`: the frame of the
+   new size is drawn on the CPU, written into the composition surface, DWM is waited for once
+   (`DwmFlush`, as before every drag step), and the visual is put back with that frame in a
+   commit that is not waited for (`SetRoot(visual)`, `Commit`). Then the window takes the size.
+   DWM composes the new rectangle at its first composition after the window took it, with what
+   user32 copied of the old picture (a shrink: the old picture cut, the new area
+   see-through), unless the visual's commit of the new frame has been taken by then; it mostly
+   holds the rectangle for that commit, not always. A commit is taken 11 ms or more after it is
+   issued (run 48228738814) and the rectangle follows `WM_NCCALCSIZE` by about 1.5 ms, so a
+   commit issued here cannot land in the old rectangle and is on its way when DWM first
+   composes the new one. Run 48230774346, states runs on both runners: back here after a
+   `DwmFlush`, 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025; with
+   the `DwmFlush` and the visual back after `WM_SIZE`, 5 and 5 of 96; with neither, 5 and 19
+   of 192. Writing the frame after `WM_SIZE` instead made the commit late for nearly half of
+   all size changes (run 48211093663: 295 of 505). `WM_SIZE` then has nothing left to copy for
+   that frame, and the frames go back to the GPU on the next turn of the message loop.
+3. **Every frame of a drag, and a size with no frame ahead**, in `WM_SIZE`: drawn on the CPU
+   at the new size (ahead, in `WM_NCCALCSIZE`, for a drag step) and copied into the
+   redirection surface before the message returns. A drag's frames stay there until
+   `WM_EXITSIZEMOVE`, which puts the visual back with a frame of the size the drag ended at.
+   Outside a drag (restored from minimised, a size other than the one drawn ahead) the visual
+   comes back in `WM_SIZE` itself, with that frame written into the composition surface.
+   Either way both sides show the same picture at the same size.
 
 The visual sits above the window's own redirection surface (`CreateTargetForHwnd` with
 `topmost` FALSE puts it above the GDI content and below child windows), so at rest the
