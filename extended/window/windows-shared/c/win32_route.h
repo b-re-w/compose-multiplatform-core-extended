@@ -31,13 +31,23 @@
 // Earlier, writing the frame into the composition surface after WM_SIZE (a composition or two)
 // made the commit late for nearly half of all size changes (run 48211093663: 295 of 505).
 //
+// The commit is still not always taken by the first composition of the new rectangle: run
+// 48233676984 (19 states runs each) counted 13 of 247 size changes on windows-2025 and 2
+// maximises on windows-2022 where DWM composed it about 15 ms after the rectangle, the commit
+// issued 1.1 ms before the rectangle and its frame done on the GPU. Each showed what the
+// redirection surface held: the visual's root was still the NULL of the handoff, and user32 had
+// kept the old picture in the top-left corner of the resized surface. So in WM_SIZE the frame
+// that came back ahead is painted into the redirection surface as well, beneath the visual: if
+// DWM composes the new rectangle before it takes the commit, it shows that frame too.
+//
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
 // - to the redirection surface, before the window takes a new size: the picture at the size
 //   the window still has is painted into the redirection surface first, then the visual is
 //   taken off and DWM has composed that, then the window takes the size;
 // - back to the visual with the first frame of the new size, as soon as there is one: outside a
-//   drag in WM_NCCALCSIZE, with the frame drawn and written ahead there (above); when none was
+//   drag in WM_NCCALCSIZE, with the frame drawn and written ahead there (above), and the same
+//   frame painted beneath it in WM_SIZE; when none was
 //   (restored from minimised, a size other than the one drawn ahead) in WM_SIZE, once that
 //   frame is in the redirection surface; after a drag at WM_EXITSIZEMOVE, with a frame of the
 //   size it ended at. Frames go back to the GPU on the next turn of the message loop.
