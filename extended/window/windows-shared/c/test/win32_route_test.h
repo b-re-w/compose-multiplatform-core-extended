@@ -147,28 +147,30 @@ static void route_back_ahead(void) {
     dxc_route_written(&route, 624, 472);
     dxc_route_back_ahead(&route, 624, 472);
     CHECK(dxc_route_sink_now(&route) == DXC_ROUTE_COMPOSITION);
-    // WM_SIZE of that size: the visual already shows its frame, once.
-    CHECK(!dxc_route_copy_on_size(&route, 624, 472));
-    CHECK(dxc_route_copy_on_size(&route, 624, 472));
+    // WM_SIZE of that size: its frame is painted beneath the visual, nothing drawn, once
+    // (run 48233676984: DWM composed the rectangle before the commit and showed the redirection
+    // surface).
+    CHECK(dxc_route_on_size(&route, 624, 472) == DXC_ROUTE_PAINT_BENEATH);
+    CHECK(dxc_route_on_size(&route, 624, 472) == DXC_ROUTE_DRAW);
     // The window took another size than the one brought back ahead: that size is drawn as at rest.
     CHECK(dxc_route_size_change(&route, 624, 472, 496, 712) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 624, 472);
     dxc_route_drew(&route);
     dxc_route_written(&route, 496, 712);
     dxc_route_back_ahead(&route, 496, 712);
-    CHECK(dxc_route_copy_on_size(&route, 500, 712));
+    CHECK(dxc_route_on_size(&route, 500, 712) == DXC_ROUTE_DRAW);
     // A handoff to the redirection surface forgets a frame brought back ahead and not yet sized.
     dxc_route_back_ahead(&route, 520, 712);
     CHECK(dxc_route_size_change(&route, 500, 712, 520, 712) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&route, 500, 712);
     dxc_route_on_composition(&route);
-    CHECK(dxc_route_copy_on_size(&route, 520, 712));
+    CHECK(dxc_route_on_size(&route, 520, 712) == DXC_ROUTE_DRAW);
     // Restored from minimised: nothing drawn ahead; the visual comes back in WM_SIZE once the
     // frame of the restored size is painted.
     struct dxc_route restored = {0};
     CHECK(dxc_route_size_change(&restored, 0, 0, 624, 472) == DXC_ROUTE_TO_REDIRECTION);
     dxc_route_on_redirection(&restored, 0, 0);
-    CHECK(dxc_route_copy_on_size(&restored, 624, 472));
+    CHECK(dxc_route_on_size(&restored, 624, 472) == DXC_ROUTE_DRAW);
     dxc_route_painted(&restored, 624, 472);
     CHECK(dxc_route_settled(&restored, 624, 472) == DXC_ROUTE_TO_COMPOSITION);
     // A drag brings nothing back ahead.

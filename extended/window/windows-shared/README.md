@@ -123,8 +123,12 @@ each step of an edge drag), in `win32_route.h`, tested on any OS by `win32_share
    `DwmFlush`, 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025; with
    the `DwmFlush` and the visual back after `WM_SIZE`, 5 and 5 of 96; with neither, 5 and 19
    of 192. Writing the frame after `WM_SIZE` instead made the commit late for nearly half of
-   all size changes (run 48211093663: 295 of 505). `WM_SIZE` then has nothing left to copy for
-   that frame, and the frames go back to the GPU on the next turn of the message loop.
+   all size changes (run 48211093663: 295 of 505). The commit is still not always taken by the
+   first composition of the new rectangle (run 48233676984, 19 states runs each: 13 of 247
+   size changes on windows-2025, 2 maximises on windows-2022), and DWM then shows the
+   redirection surface, which still held user32's copy of the old picture. So `WM_SIZE` paints
+   the same frame into the redirection surface as well, beneath the visual, and either source
+   DWM composes holds it. The frames go back to the GPU on the next turn of the message loop.
 3. **Every frame of a drag, and a size with no frame ahead**, in `WM_SIZE`: drawn on the CPU
    at the new size (ahead, in `WM_NCCALCSIZE`, for a drag step) and copied into the
    redirection surface before the message returns. A drag's frames stay there until
