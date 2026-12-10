@@ -20,11 +20,14 @@ deleted=(
   dxc_dcomp_commit_synchronized dxc_dcomp_synchronized ComposeRustSyncChild 'dxc_comp_sync_[a-z_]+'
   # The variables the deleted switches were read into: a use left behind no longer compiles.
   dxc_predraw_off dxc_drag_predraw_off dxc_drag_flush
+  # Resize frames are always on the CPU (probe-8: the GPU way showed the old picture).
+  DXC_RASTER_RESIZE PROBE_RASTER dxc_native_set_raster_resize setRasterResize dxc_raster_enabled
 )
 pattern=$(IFS='|'; echo "${deleted[*]}")
 
 status=0
-found=$(grep -rnwE "($pattern)" "$shared/c" "$repo/.github/workflows" 2>/dev/null | grep -v "/c/test/one-path-check.sh:" || true)
+found=$(grep -rnwE "($pattern)" "$shared/c" "$shared/src" "$shared/cinterop" \
+  "$shared/../graalvm/graalvm-windows/src" "$repo/.github/workflows" 2>/dev/null | grep -v "/c/test/one-path-check.sh:" || true)
 if [ -n "$found" ]; then
   echo "deleted switches still named (the window has one path):" >&2
   echo "$found" >&2

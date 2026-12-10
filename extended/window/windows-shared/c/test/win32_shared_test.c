@@ -124,33 +124,31 @@ static void first_window_placement(void) {
 static void resize_predraw_decisions(void) {
     struct dxc_resize resize;
     memset(&resize, 0, sizeof resize);
-    // Maximised from 624x472: drawn ahead, on the CPU.
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 1024, 728, 624, 472, 624, 472) == 1);
-    // Not without CPU frames, not while a frame is being drawn, not for a minimised window.
-    CHECK(dxc_resize_predraw_wanted(&resize, 0, 0, 1024, 728, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 1, 1024, 728, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 0, 0, 624, 472, 624, 472) == 0);
+    // Maximised from 624x472: drawn ahead (resize frames are always on the CPU).
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 1024, 728, 624, 472, 624, 472) == 1);
+    // Not while a frame is being drawn, not for a minimised window.
+    CHECK(dxc_resize_predraw_wanted(&resize, 1, 1024, 728, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 0, 0, 624, 472, 624, 472) == 0);
     // A frame change that keeps the client size, or a size already on screen: nothing to draw.
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 624, 472, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 496, 720, 624, 472, 496, 720) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 624, 472, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 496, 720, 624, 472, 496, 720) == 0);
     // Inside a drag WM_SIZE draws each step.
     dxc_resize_begin_drag(&resize);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 1024, 728, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 1024, 728, 624, 472, 624, 472) == 0);
     dxc_resize_end_drag(&resize);
 
     // Issue 245: inside a drag each step is drawn ahead too, by its own rule, so the window
     // never has a new rectangle for the length of a draw with the old picture in it.
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 616, 472, 624, 472) == 0);
     dxc_resize_begin_drag(&resize);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 616, 472, 624, 472) == 1);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 632, 480, 624, 472) == 1);
-    // Not for a move that keeps the size, an empty client area, GPU frames, a frame already
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 616, 472, 624, 472) == 1);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 632, 480, 624, 472) == 1);
+    // Not for a move that keeps the size, an empty client area, a frame already
     // being drawn, or where it is turned off.
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 0, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 0, 1, 616, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 1, 1, 616, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 0, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 0, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 1, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 0, 616, 472, 624, 472) == 0);
     dxc_resize_end_drag(&resize);
     struct dxc_predrawn predrawn;
     memset(&predrawn, 0, sizeof predrawn);
@@ -2409,7 +2407,6 @@ int main(int argc, char **argv) {
         dxc_native_poll_event(NULL);
         dxc_native_clipboard_write(argv[0]);
         dxc_native_set_edit_menu(NULL, 0);
-        dxc_native_set_raster_resize(1);
         (void)dxc_native_window_is_zoomed();
         void *pixels = NULL;
         int32_t row_bytes = 0, width = 0, height = 0;
