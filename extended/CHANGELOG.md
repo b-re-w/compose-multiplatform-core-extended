@@ -12,7 +12,7 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   on the active option, AT-SPI `ROLE_COMBO_BOX` / `ROLE_LIST_BOX` / `ROLE_LIST_ITEM` with
   `active-descendant-changed`, web `role="combobox"` / `listbox` / `option` with
   `aria-expanded` and `aria-activedescendant`, and macOS `AXSelectedChildren` and
-  `AXLinkedUIElements`. One rule in common (`activeOptionIndex`) decides the option from the
+  `AXLinkedUIElements` in both macOS windows. One rule in common (`activeOptionIndex`) decides the option from the
   combobox's value; see `window/docs/combobox-accessibility.md` (#419, DarkPyonix/compose-rust#942).
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)

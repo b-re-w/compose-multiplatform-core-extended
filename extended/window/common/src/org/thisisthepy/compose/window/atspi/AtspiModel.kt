@@ -17,7 +17,9 @@ import org.thisisthepy.compose.window.codePointsOf
 // nor the bus, which is what makes the rule checkable: the scene fills in the records,
 // `AtspiServer.kt` answers the bus from an [AtspiTree], and the arithmetic in between is here.
 //
-// The numbers are the ones in `atspi-constants.h`, which is the registry's own list. A role
+// The numbers are the ones in `atspi-constants.h`, which is the registry's own list.
+// Source: https://gitlab.gnome.org/GNOME/at-spi2-core/-/raw/main/atspi/atspi-constants.h
+// (LIST_BOX 98, COMBO_BOX 11, LIST 31, LIST_ITEM 32 and the states checked for #419). A role
 // off by one is a button announced as something else, and the control still looks right, so
 // they are written out here and asserted by name in the tests.
 

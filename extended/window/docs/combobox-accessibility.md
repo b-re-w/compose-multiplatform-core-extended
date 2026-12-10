@@ -30,26 +30,36 @@ option. A **list box** is a `LIST` that holds the active option of some combobox
 | Windows (UIA) | `ComboBox` control type, ExpandCollapse, Value = option name | `List` | `ListItem`, SelectionItem | Value of the combobox | `SelectionItem_ElementSelected` on the new option while focus stays on the combobox; ExpandCollapse state change on open and close |
 | Linux (AT-SPI) | `ROLE_COMBO_BOX`, `STATE_EXPANDABLE`, `STATE_EXPANDED` while open | `ROLE_LIST_BOX` | `ROLE_LIST_ITEM`, `STATE_SELECTABLE` | `AtspiNode.activeDescendant` | `object:active-descendant-changed` from the combobox with the option; `object:state-changed:expanded` |
 | Web (`ui` web overlay) | `role="combobox"`, `aria-expanded` | `role="listbox"` | `role="option"`, an `id` | `aria-activedescendant` = the option's `id` | the attribute changes; the browser announces it |
-| macOS (Kotlin/Native window) | `AXComboBox`, `AXExpanded`, value = option name, `AXLinkedUIElements` = the list box | `AXList`, `AXSelectedChildren` = the active option (and any selected option) | `AXGroup` in the list (as AppKit and WebKit do), `AXSelected` | `AXSelectedChildren` of the list box | `AXSelectedChildrenChanged` on the list box, `AXValueChanged` on the combobox |
+| macOS (Kotlin/Native and GraalVM windows) | `AXComboBox`, `AXExpanded`, value = option name, `AXLinkedUIElements` = the list box | `AXList`, `AXSelectedChildren` = the active option (and any selected option) | `AXGroup` in the list (as AppKit and WebKit do), `AXSelected` | `AXSelectedChildren` of the list box | `AXSelectedChildrenChanged` on the list box, `AXValueChanged` on the combobox |
 
 An option's `id` on the web is its test tag when it has one, else `compose-a11y-<semantics id>`.
 
-## Not in this change
+The GraalVM macOS window takes the same answers from common (`macosAxSelectedChildren`,
+`macosAxLinked`) through its C record (`appkit_accessibility.h`): `linked` (offset 36, which was
+`reserved`) is the index of the list box a combobox links to, or -1, and the flag
+`DXC_AX_SELECTED_CHILD` marks an option its list box reports selected. The record keeps its
+888 bytes.
 
-- The GraalVM macOS window (`appkit_accessibility.h`) keeps roles, value and `AXExpanded` but does
-  not yet report `AXSelectedChildren` or `AXLinkedUIElements`: its C record has no field for a
-  relation. The rule it would use is `macosAxSelectedChildren` / `macosAxLinked` in common.
+The AT-SPI numbers (`ROLE_COMBO_BOX` 11, `ROLE_LIST` 31, `ROLE_LIST_ITEM` 32, `ROLE_LIST_BOX`
+98; `STATE_EXPANDABLE` 9, `STATE_EXPANDED` 10, `STATE_SELECTABLE` 22) are checked against
+https://gitlab.gnome.org/GNOME/at-spi2-core/-/raw/main/atspi/atspi-constants.h.
+
+CI: `extended-pointericon-test.yml` (the `compose:ui:ui` suite) has a `web-a11y` job that runs
+`WebComboboxAriaTest` in `wasmJsBrowserTest` and fails if its result XML is missing.
 
 ## Tests (written first)
 
 - **common:** `declaredDescriptionOf` reads role, open state and option name;
   `activeOptionIndex` finds the option by name, prefers a selected one, finds none for an
-  unknown name. `MacosAccessibilityTest`: the list box's selected children are the active
+  unknown name. `ComboboxAccessibilityTest`: the list box's selected children are the active
   option and the combobox links to the list box.
 - **Linux (common AtspiTest):** a combobox is `COMBO_BOX` and expandable, the list holding its
   option is `LIST_BOX`, the combobox's node names the option as its active descendant, and the
   bridge's diff sends `ActiveDescendantChanged` when it moves.
 - **Windows (`win32_shared_test.c`):** `dxc_uia_active_option` finds the option by the
   combobox's value and prefers a selected one.
+- **GraalVM macOS:** `AccessibilityRecordsTest` (the combobox's `linked` and the option's
+  flag) and `check_combobox` in `appkit_window_test.m` (`AXLinkedUIElements` and
+  `AXSelectedChildren` read back from AppKit).
 - **Web (`webTest`):** a combobox, list box and options from their state descriptions get
   `role`, `aria-expanded` and an `aria-activedescendant` that names the option element.
