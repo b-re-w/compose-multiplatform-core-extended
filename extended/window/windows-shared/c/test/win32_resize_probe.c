@@ -701,7 +701,13 @@ static void triple_judge(const char *source, const uint8_t *bits, int pitch, int
     struct probe_stamp_found stamp;
     int verdict = probe_stamp_judge(bits, (int32_t)pitch, (int32_t)width, (int32_t)height, &stamp);
     char kept[MAX_PATH] = "";
-    if (stamp.found && verdict != PROBE_PICTURE_INTACT && capture_save_dir != NULL && saved[which] < 16) {
+    static long last_stamp[2] = {-2, -2};
+    /* Probe-11: every frame that is not intact, and the first frame of each new stamp (DD and WGC),
+     * so one change can be shown from every capture. */
+    int first_of_stamp = stamp.found && (long)stamp.value != last_stamp[which];
+    if (stamp.found) last_stamp[which] = (long)stamp.value;
+    if (stamp.found && (verdict != PROBE_PICTURE_INTACT || first_of_stamp) && capture_save_dir != NULL &&
+        saved[which] < 96) {
         snprintf(kept, sizeof kept, "%s\\triple-%s-%03d-%s-%s.bmp", capture_save_dir, source, saved[which],
                  probe_phase_names[phase], probe_picture_names[verdict]);
         save_bmp(kept, bits, (UINT)pitch, (UINT)width, (UINT)height);

@@ -4104,7 +4104,16 @@ static void dxc_commit_lead_wait(void) {
         fprintf(stderr, "compose-rust: dcomp: ahead commit lead %.0f ms before the next composition (build %u)\n",
                 lead, (unsigned)build);
     }
-    if (lead <= 0.0 || timing == NULL) return;
+    /* Probe-11 (probe/396-timing-11, not for merging): DXC_TEST_PROBE11=p0|p1|p2 places the ahead
+     * commit at a set phase of DWM's frame on every build: p0 0.2 ms after a composition starts,
+     * p1 4 ms after, p2 8 ms before the next (the >= 22000 lead). */
+    static int probe11 = -1;
+    if (probe11 < 0) {
+        const char *g = getenv("DXC_TEST_PROBE11");
+        probe11 = g == NULL ? 0 : strcmp(g, "p0") == 0 ? 1 : strcmp(g, "p1") == 0 ? 2 : strcmp(g, "p2") == 0 ? 3 : 0;
+        fprintf(stderr, "compose-rust: probe11: group %s\n", g == NULL ? "none" : g);
+    }
+    if ((lead <= 0.0 && probe11 == 0) || timing == NULL) return;
     DWM_TIMING_INFO info;
     memset(&info, 0, sizeof info);
     info.cbSize = sizeof info;
@@ -4113,9 +4122,21 @@ static void dxc_commit_lead_wait(void) {
     QueryPerformanceFrequency(&frequency);
     double unit = 1000.0 / (double)frequency.QuadPart;
     double now = dxc_now_ms();
+    double period = (double)info.qpcRefreshPeriod * unit;
+    if (probe11 == 1) lead = period - 0.2;
+    else if (probe11 == 2) lead = period - 4.0;
+    else if (probe11 == 3) lead = 8.0;
     double until = now + dxc_route_commit_wait_ms(now, (double)info.qpcCompose * unit,
                                                   (double)info.qpcRefreshPeriod * unit, lead);
     while (dxc_now_ms() < until) YieldProcessor();
+    if (probe11 != 0) {
+        double composed = (double)info.qpcCompose * unit, at = dxc_now_ms();
+        double phase = at - composed;
+        while (phase < 0.0) phase += period;
+        while (phase >= period) phase -= period;
+        fprintf(stderr, "compose-rust: probe11: ahead commit at %.3f ms, %.3f ms after a composition (period %.3f, lead %.3f)\n",
+                at, phase, period, lead);
+    }
 }
 
 // The handoffs between the visual and the redirection surface since the window opened, for the

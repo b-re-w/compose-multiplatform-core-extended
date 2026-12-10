@@ -295,14 +295,13 @@ jobs:
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
             done
-            # Probe (probe/396-timing-10, not gated): hypothesis H, groups e0 (control), e1 (the
-            # ahead frame also blitted into the redirection surface) and e2 (the visual back only
-            # after one composition with the new rectangle), 16 states runs each, with the
-            # probe-9 per-composition watch on (DXC_TEST_COMMIT_WATCH).
-            for group in e0 e1 e2; do
+            # Probe (probe/396-timing-11, not gated): the ahead commit at a set phase of DWM's
+            # frame, p0 0.2 ms after a composition starts, p1 4 ms after, p2 8 ms before the next,
+            # 16 states runs each, with the per-composition watch on (DXC_TEST_COMMIT_WATCH).
+            for group in p0 p1 p2; do
               for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-                pwsh -NoProfile -File c/test/probe-clear-screen.ps1 > out/screen-$route-states-p10-$group-$run.log 2>&1 || true
-                DXC_TEST_PROBE10=$group DXC_TEST_COMMIT_WATCH=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-p10-$group-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-p10-$group-$run.log || true
+                pwsh -NoProfile -File c/test/probe-clear-screen.ps1 > out/screen-$route-states-p11-$group-$run.log 2>&1 || true
+                DXC_TEST_PROBE11=$group DXC_TEST_COMMIT_WATCH=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-p11-$group-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-p11-$group-$run.log || true
               done
             done
           done
@@ -388,15 +387,15 @@ jobs:
       # What a CPU resize frame costs to draw (README, "One path, no switches"): the frames
       # drawn ahead of a size change in the states runs, the 30 ms runs left out. Measured,
       # not a gate; one refresh is about 16.7 ms.
-      # Probe (probe/396-timing-10, measured, not gated): per group, size changes, faults and
-      # faults by phase of the p10 states runs.
-      - name: Probe 10 summary (hypothesis H groups)
+      # Probe (probe/396-timing-11, measured, not gated): per group, size changes, faults, wrong
+      # handoffs and the measured commit phases of the p11 states runs.
+      - name: Probe 11 summary (commit phase groups)
         if: always()
         shell: bash
         run: |
-          for group in e0 e1 e2; do
-            logs=$(ls out/probe-dcomp-states-p10-$group-*.log 2>/dev/null || true)
-            if [ -z "$logs" ]; then echo "probe10 $group: no logs"; continue; fi
+          for group in p0 p1 p2; do
+            logs=$(ls out/probe-dcomp-states-p11-$group-*.log 2>/dev/null || true)
+            if [ -z "$logs" ]; then echo "probe11 $group: no logs"; continue; fi
             runs=0; finished=0; changes=0; faulty=0
             for log in $logs; do
               runs=$((runs + 1))
@@ -407,10 +406,10 @@ jobs:
             by_phase=$(grep -h 'probe: phase .* composed' $logs |
               sed -nE 's/.*phase ([a-z-]+) composed ([0-9]+) frames, ([0-9]+) faulty.*/\1 \3/p' |
               awk '{f[$1] += $2} END {for (p in f) printf "%s=%d ", p, f[p]}' || true)
-            blits=$(grep -h 'probe10: e1 ahead' $logs | grep -c ' blitted' || true)
-            e2_new=$(grep -h 'probe10: e2 .* new rectangle composed' $logs | wc -l | tr -d ' ')
-            e2_none=$(grep -h 'probe10: e2 .* NO composition' $logs | wc -l | tr -d ' ')
-            echo "probe10 $group: $runs runs ($finished finished), $changes size changes, $faulty faulty frames; faulty by phase: $by_phase; e1 ahead blits $blits; e2 waits new-rect $e2_new none $e2_none"
+            wrong=$(grep -h 'handoff judge' $logs | sed -nE 's/.* ([0-9]+) wrong.*/\1/p' | awk '{w += $1} END {print w + 0}')
+            phases=$(grep -h 'probe11: ahead commit at' $logs | sed -nE 's/.*, ([0-9.]+) ms after a composition.*/\1/p' |
+              sort -n | awk '{a[NR]=$1} END {if (NR) printf "n=%d min=%.2f median=%.2f max=%.2f", NR, a[1], a[int((NR+1)/2)], a[NR]; else printf "n=0"}')
+            echo "probe11 $group: $runs runs ($finished finished), $changes size changes, $faulty faulty frames, $wrong wrong handoffs; faulty by phase: $by_phase; commit phase after composition: $phases"
           done
       - name: Resize frame draw time on the CPU (measured)
         shell: bash
