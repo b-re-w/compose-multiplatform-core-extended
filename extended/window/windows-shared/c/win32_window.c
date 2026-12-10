@@ -3126,6 +3126,89 @@ static void dxc_probe9_watch(HWND window, int32_t width, int32_t height) {
 }
 
 /*
+ * Probe experiment groups (probe/396-timing-10, DXC_TEST_PROBE10=<group>, not for merging): a
+ * test of hypothesis H, that on build 20348 DWM composes the window's new rectangle from its
+ * redirection surface one composition after it took our visual as the root.
+ *  - e0 (or unset): the one path, unchanged (the control).
+ *  - e1: at the ahead path, the same new-size frame is also blitted from the bitmap into the
+ *    redirection surface before the visual comes back (and again in WM_SIZE, the window then
+ *    having the new size), so either source DWM composes shows the new frame.
+ *  - e2: at the ahead path the frame is written into the composition surface but the visual is
+ *    not put back; WM_SIZE waits (up to 100 ms) for one DWM composition with the new rectangle,
+ *    logging each composition and the root committed then, before the visual comes back.
+ */
+static int dxc_probe10_group = -1;
+static int dxc_probe10(void) {
+    if (dxc_probe10_group < 0) {
+        const char *group = getenv("DXC_TEST_PROBE10");
+        dxc_probe10_group = group == NULL ? 0 : strcmp(group, "e1") == 0 ? 1 : strcmp(group, "e2") == 0 ? 2 : 0;
+        fprintf(stderr, "compose-rust: probe10: group e%d\n", dxc_probe10_group);
+    }
+    return dxc_probe10_group;
+}
+/* e1: the bitmap's top-left width x height into the window's redirection surface, logged. */
+static int dxc_probe10_blit(HWND window, int32_t width, int32_t height, const char *where) {
+    if (dxc_dib_dc == NULL || width > dxc_dib_width || height > dxc_dib_height) {
+        fprintf(stderr, "compose-rust: probe10: e1 %s %dx%d not blitted (no bitmap of that size)\n", where,
+                (int)width, (int)height);
+        return 0;
+    }
+    double began = dxc_now_ms();
+    int copied = 0;
+    HDC window_dc = GetDC(window);
+    if (window_dc != NULL) {
+        dxc_nv_exclude(dxc_w, window_dc);
+        copied = BitBlt(window_dc, 0, 0, width, height, dxc_dib_dc, 0, 0, SRCCOPY) != 0;
+        GdiFlush();
+        ReleaseDC(window, window_dc);
+    }
+    RECT client = {0, 0, 0, 0};
+    GetClientRect(window, &client);
+    fprintf(stderr,
+            "compose-rust: probe10: e1 %s %dx%d %s into the redirection surface at %.3f ms (%.3f ms), client %ldx%ld\n",
+            where, (int)width, (int)height, copied ? "blitted" : "NOT blitted", began, dxc_now_ms() - began,
+            client.right - client.left, client.bottom - client.top);
+    return copied;
+}
+/* e2: in WM_SIZE, before the visual comes back: one composition with the new rectangle. */
+static void dxc_probe10_wait_rect(HWND window, int32_t width, int32_t height) {
+    static dxc_dwm_attribute_fn attribute;
+    static dxc_dwm_timing_fn timing;
+    if (timing == NULL) {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) {
+            timing = (dxc_dwm_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+            attribute = (dxc_dwm_attribute_fn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+        }
+        if (timing == NULL || attribute == NULL) return;
+    }
+    UINT64 frame = dxc_probe9_line(window, "p10-e2-wait-start", width, height, 0);
+    double began = dxc_now_ms();
+    int index = 0, seen = 0;
+    while (dxc_now_ms() - began < 100.0) {
+        DWM_TIMING_INFO info;
+        memset(&info, 0, sizeof info);
+        info.cbSize = sizeof info;
+        if (FAILED(timing(NULL, &info)) || info.cFrame == frame) {
+            YieldProcessor();
+            continue;
+        }
+        RECT rect = {0, 0, 0, 0}, bounds = {0, 0, 0, 0};
+        GetWindowRect(window, &rect);
+        attribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof bounds);
+        seen = bounds.right - bounds.left == rect.right - rect.left && bounds.bottom - bounds.top == rect.bottom - rect.top;
+        // root 0 in this line: the composition took the window from its redirection surface.
+        frame = dxc_probe9_line(window, seen ? "p10-e2-composed-new-rect-root-off" : "p10-e2-composed-old-rect-root-off",
+                                width, height, ++index);
+        if (frame == 0) frame = info.cFrame;
+        if (seen) break;
+    }
+    fprintf(stderr, "compose-rust: probe10: e2 %dx%d %s after %d compositions, %.3f ms; the visual comes back now\n",
+            (int)width, (int)height, seen ? "new rectangle composed" : "NO composition with the new rectangle", index,
+            dxc_now_ms() - began);
+}
+
+/*
  * Probe experiment E3 (probe/396-timing-6, DXC_TEST_COMMIT_WATCH): after WM_SIZE, up to 60 ms
  * of polling, without waiting on anything, of the device's last batch taken by the composition
  * engine (IDCompositionDevice2::GetFrameStatistics lastFrameTime) and DWM's composition count,
@@ -4276,7 +4359,11 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         dxc_timing_note(window, "ahead: DwmFlush returned", width, height);
         dxc_commit_lead_wait();
         dxc_timing_note(window, "ahead: lead waited", width, height);
-        if (dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
+        if (dxc_probe10() == 1) dxc_probe10_blit(window, width, height, "ahead");
+        if (dxc_probe10() == 2) {
+            fprintf(stderr, "compose-rust: probe10: e2 ahead %dx%d written, the visual kept off at %.3f ms\n",
+                    (int)width, (int)height, dxc_now_ms());
+        } else if (dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
             dxc_comp_show("the frame written ahead, before the window takes its size");
             dxc_timing_note(window, "ahead: visual back, committed", width, height);
             dxc_probe9_ahead_committed(window, width, height);
@@ -4858,7 +4945,12 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             // Not when the visual came back ahead with this size's frame (WM_NCCALCSIZE).
             if (dxc_route_copy_on_size(&dxc_route_state, size_width, size_height)) {
                 dxc_draw_resize(size_width, size_height);
+            } else if (!dxc_sizing.dragging && dxc_probe10() == 1) {
+                dxc_probe10_blit(window, size_width, size_height, "WM_SIZE");
             }
+            if (!dxc_sizing.dragging && dxc_probe10() == 2 &&
+                dxc_route_sink_now(&dxc_route_state) == DXC_ROUTE_REDIRECTION)
+                dxc_probe10_wait_rect(window, size_width, size_height);
             // No frame was brought back ahead (restored from minimised, another size than the
             // one drawn ahead): the visual comes back now, with the frame painted for this size
             // (dxc_route_settle paints one when there is none). Nothing when it is back already.

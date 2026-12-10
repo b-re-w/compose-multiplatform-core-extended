@@ -37,7 +37,7 @@ jobs:
     # modes three runs, seven modes two runs) add their probe runs, the 200 % run
     # on windows-2025 22 more, and the lag probe script 8. 110: the states runs of the
     # composition route (16 and 3 at 30 ms).
-    timeout-minutes: 110
+    timeout-minutes: 130  # probe-10: 32 more states runs
     defaults:
       run:
         shell: cmd
@@ -294,11 +294,15 @@ jobs:
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
             done
-            # Probe (probe/396-timing-9, not gated): 16 states runs with DWM's takes of the commit
-            # watched after WM_SIZE (per-composition "comp" lines), with the lead by build in place.
-            for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
-              pwsh -NoProfile -File c/test/probe-clear-screen.ps1 > out/screen-$route-states-e3-$run.log 2>&1 || true
-              DXC_TEST_COMMIT_WATCH=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-e3-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-e3-$run.log || true
+            # Probe (probe/396-timing-10, not gated): hypothesis H, groups e0 (control), e1 (the
+            # ahead frame also blitted into the redirection surface) and e2 (the visual back only
+            # after one composition with the new rectangle), 16 states runs each, with the
+            # probe-9 per-composition watch on (DXC_TEST_COMMIT_WATCH).
+            for group in e0 e1 e2; do
+              for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+                pwsh -NoProfile -File c/test/probe-clear-screen.ps1 > out/screen-$route-states-p10-$group-$run.log 2>&1 || true
+                DXC_TEST_PROBE10=$group DXC_TEST_COMMIT_WATCH=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-p10-$group-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-p10-$group-$run.log || true
+              done
             done
           done
           status=0
@@ -383,6 +387,30 @@ jobs:
       # What a CPU resize frame costs to draw (README, "One path, no switches"): the frames
       # drawn ahead of a size change in the states runs, the 30 ms runs left out. Measured,
       # not a gate; one refresh is about 16.7 ms.
+      # Probe (probe/396-timing-10, measured, not gated): per group, size changes, faults and
+      # faults by phase of the p10 states runs.
+      - name: Probe 10 summary (hypothesis H groups)
+        if: always()
+        shell: bash
+        run: |
+          for group in e0 e1 e2; do
+            logs=$(ls out/probe-dcomp-states-p10-$group-*.log 2>/dev/null || true)
+            if [ -z "$logs" ]; then echo "probe10 $group: no logs"; continue; fi
+            runs=0; finished=0; changes=0; faulty=0
+            for log in $logs; do
+              runs=$((runs + 1))
+              grep -q 'probe: verdict' "$log" && finished=$((finished + 1))
+              changes=$((changes + $(grep -c 'resize-mode: frames gpu -> cpu' "$log" || true)))
+              faulty=$((faulty + $(grep -c 'probe: FAULT' "$log" || true)))
+            done
+            by_phase=$(grep -h 'probe: phase .* composed' $logs |
+              sed -nE 's/.*phase ([a-z-]+) composed ([0-9]+) frames, ([0-9]+) faulty.*/\1 \3/p' |
+              awk '{f[$1] += $2} END {for (p in f) printf "%s=%d ", p, f[p]}' || true)
+            blits=$(grep -h 'probe10: e1 ahead' $logs | grep -c ' blitted' || true)
+            e2_new=$(grep -h 'probe10: e2 .* new rectangle composed' $logs | wc -l | tr -d ' ')
+            e2_none=$(grep -h 'probe10: e2 .* NO composition' $logs | wc -l | tr -d ' ')
+            echo "probe10 $group: $runs runs ($finished finished), $changes size changes, $faulty faulty frames; faulty by phase: $by_phase; e1 ahead blits $blits; e2 waits new-rect $e2_new none $e2_none"
+          done
       - name: Resize frame draw time on the CPU (measured)
         shell: bash
         run: bash c/test/resize-draw-time.test.sh && bash c/test/resize-draw-time.sh out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log
