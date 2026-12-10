@@ -210,4 +210,27 @@ static void dxc_route_drag(struct dxc_route *route, int dragging) {
     route->dragging = dragging != 0;
 }
 
+/**
+ * How long before DWM's next composition the ahead commit is issued, by Windows build (the
+ * header comment, run 48247728480): 8 ms from build 22000, 0 (right after the DwmFlush) below
+ * it and where the build is unknown (0).
+ */
+static double dxc_route_commit_lead_ms(uint32_t build) {
+    return build >= 22000 ? 8.0 : 0.0;
+}
+
+/**
+ * How long to wait, at [now], before issuing a commit [lead] ms before DWM's next composition,
+ * given its last composition at [composed] and its refresh [period] (all ms). Zero for no lead
+ * or no timing; less than one period otherwise.
+ */
+static double dxc_route_commit_wait_ms(double now, double composed, double period, double lead) {
+    if (lead <= 0.0 || period <= 0.0) return 0.0;
+    double next = composed + period;
+    while (next <= now) next += period;
+    double from = next - lead;
+    if (from < now) from += period;
+    return from - now;
+}
+
 #endif
