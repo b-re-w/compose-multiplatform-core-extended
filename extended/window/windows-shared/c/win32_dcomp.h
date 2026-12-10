@@ -75,6 +75,26 @@ int dxc_dcomp_set_shown(dxc_dcomp *comp, int shown);
  * composition engine and the time now (GetFrameStatistics), in QPC ms. Zero on success.
  */
 int dxc_dcomp_frame_statistics(dxc_dcomp *comp, double *last_taken_ms, double *now_ms);
+/**
+ * Probe instrument (probe/396-timing-9, not for merging): the surface's own sequence (EndDraw
+ * count, and the EndDraw count the last commit carried), the commit count, whether the last
+ * commit carried the visual as the target's root, and the device's frame statistics in QPC ms.
+ */
+typedef struct dxc_dcomp_probe {
+    unsigned long long draws;
+    unsigned long long committed_draw;
+    unsigned long long commits;
+    int committed_root;
+    int root_set;
+    int shown_surface;
+    int have_statistics;
+    double last_frame_ms;
+    double current_ms;
+    double next_estimated_ms;
+    unsigned int rate_numerator;
+    unsigned int rate_denominator;
+} dxc_dcomp_probe;
+int dxc_dcomp_probe_state(dxc_dcomp *comp, dxc_dcomp_probe *out);
 /** Waits until DWM has taken the last commit (IDCompositionDevice::WaitForCommitCompletion). */
 void dxc_dcomp_wait(dxc_dcomp *comp);
 

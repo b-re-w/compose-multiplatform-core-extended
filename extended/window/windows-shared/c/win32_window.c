@@ -2994,6 +2994,138 @@ static void dxc_timing_note(HWND window, const char *what, int32_t width, int32_
 }
 
 /*
+ * Probe instrument (probe/396-timing-9, DXC_TEST_COMMIT_WATCH only): one "comp" line with DWM's
+ * view of the latest composition and our visual's own state, so a composition that shows the
+ * new rectangle can be checked against which of our surface frames was in the batch it took.
+ * Fields: dwm cFrame/cRefresh/qpcCompose (QPC ms), cFramesDisplayed/Complete/Pending/Dropped,
+ * cFrameSubmitted/Confirmed; device lastFrameTime/currentTime/nextEstimatedFrameTime (QPC ms)
+ * and composition rate; surface draw (EndDraw count), committed draw (EndDraw count carried by
+ * the last commit), commits, root (the last commit set our visual as the root) and root-set
+ * (the root as set now, maybe not committed); the ahead commit's own snapshot (draw, commit,
+ * cFrame at the commit); GetWindowRect and DWMWA_EXTENDED_FRAME_BOUNDS.
+ */
+static int dxc_probe9_on = -1;
+static struct {
+    int valid;
+    int32_t width, height;
+    unsigned long long draw, commit;
+    UINT64 frame_at_commit;
+    double at_ms, device_last_at_commit_ms;
+} dxc_probe9_ahead;
+static int dxc_probe9_enabled(void) {
+    if (dxc_probe9_on < 0) dxc_probe9_on = getenv("DXC_TEST_COMMIT_WATCH") != NULL;
+    return dxc_probe9_on;
+}
+static UINT64 dxc_probe9_line(HWND window, const char *what, int32_t width, int32_t height, int index) {
+    static int looked_up;
+    static dxc_dwm_timing_fn timing;
+    static dxc_dwm_attribute_fn attribute;
+    if (!looked_up) {
+        looked_up = 1;
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) {
+            timing = (dxc_dwm_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+            attribute = (dxc_dwm_attribute_fn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+        }
+    }
+    double at = dxc_now_ms();
+    DWM_TIMING_INFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    int have = timing != NULL && SUCCEEDED(timing(NULL, &info));
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    dxc_dcomp_probe probe;
+    memset(&probe, 0, sizeof probe);
+    if (dxc_comp != NULL) dxc_dcomp_probe_state(dxc_comp, &probe);
+    RECT rect = {0, 0, 0, 0}, frame = {0, 0, 0, 0};
+    if (window != NULL) GetWindowRect(window, &rect);
+    if (window != NULL && attribute != NULL) attribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &frame, sizeof frame);
+    fprintf(stderr,
+            "compose-rust: timing: comp %s #%d %dx%d at %.3f ms; dwm cFrame %llu cRefresh %llu qpcCompose %.3f ms "
+            "displayed %llu complete %llu pending %llu dropped %llu submitted %llu confirmed %llu; device last %.3f ms "
+            "now %.3f ms next %.3f ms rate %u/%u stats %d; surface draw %llu committed draw %llu commits %llu "
+            "root %d root-set %d shown-surface %d; ahead valid %d %dx%d draw %llu commit %llu cFrame-at-commit %llu "
+            "at %.3f ms device-last-at-commit %.3f ms; rect %ld,%ld-%ld,%ld dwm frame bounds %ld,%ld-%ld,%ld\n",
+            what, index, (int)width, (int)height, at, have ? (unsigned long long)info.cFrame : 0ULL,
+            have ? (unsigned long long)info.cRefresh : 0ULL,
+            have ? (double)info.qpcCompose * 1000.0 / (double)frequency.QuadPart : 0.0,
+            have ? (unsigned long long)info.cFramesDisplayed : 0ULL,
+            have ? (unsigned long long)info.cFramesComplete : 0ULL,
+            have ? (unsigned long long)info.cFramesPending : 0ULL,
+            have ? (unsigned long long)info.cFramesDropped : 0ULL,
+            have ? (unsigned long long)info.cFrameSubmitted : 0ULL,
+            have ? (unsigned long long)info.cFrameConfirmed : 0ULL, probe.last_frame_ms, probe.current_ms,
+            probe.next_estimated_ms, probe.rate_numerator, probe.rate_denominator, probe.have_statistics,
+            probe.draws, probe.committed_draw, probe.commits, probe.committed_root, probe.root_set,
+            probe.shown_surface, dxc_probe9_ahead.valid, (int)dxc_probe9_ahead.width, (int)dxc_probe9_ahead.height,
+            dxc_probe9_ahead.draw, dxc_probe9_ahead.commit, (unsigned long long)dxc_probe9_ahead.frame_at_commit,
+            dxc_probe9_ahead.at_ms, dxc_probe9_ahead.device_last_at_commit_ms, rect.left, rect.top, rect.right,
+            rect.bottom, frame.left, frame.top, frame.right, frame.bottom);
+    return have ? info.cFrame : 0;
+}
+/* Right after the ahead commit: the snapshot later lines compare against. */
+static void dxc_probe9_ahead_committed(HWND window, int32_t width, int32_t height) {
+    if (!dxc_probe9_enabled() || dxc_comp == NULL) return;
+    dxc_dcomp_probe probe;
+    memset(&probe, 0, sizeof probe);
+    dxc_dcomp_probe_state(dxc_comp, &probe);
+    dxc_probe9_ahead.valid = 1;
+    dxc_probe9_ahead.width = width;
+    dxc_probe9_ahead.height = height;
+    dxc_probe9_ahead.draw = probe.committed_draw;
+    dxc_probe9_ahead.commit = probe.commits;
+    dxc_probe9_ahead.at_ms = dxc_now_ms();
+    dxc_probe9_ahead.device_last_at_commit_ms = probe.last_frame_ms;
+    dxc_probe9_ahead.frame_at_commit = dxc_probe9_line(window, "ahead-commit", width, height, 0);
+}
+/*
+ * From WM_SIZE (outside a drag, ahead or not): one line per DWM composition (cFrame change)
+ * until 3 compositions after the first one whose DWM frame bounds have the window's rectangle,
+ * or 150 ms. Compositions between the ahead commit and this start are only counted ("start"
+ * line: cFrame minus cFrame-at-commit); DwmGetCompositionTimingInfo gives only the latest.
+ */
+static void dxc_probe9_watch(HWND window, int32_t width, int32_t height) {
+    if (!dxc_probe9_enabled() || dxc_comp == NULL) return;
+    UINT64 frame = dxc_probe9_line(window, "start", width, height, 0);
+    static dxc_dwm_attribute_fn attribute;
+    if (attribute == NULL) {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) attribute = (dxc_dwm_attribute_fn)(void *)GetProcAddress(dwm, "DwmGetWindowAttribute");
+    }
+    static dxc_dwm_timing_fn timing;
+    if (timing == NULL) {
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) timing = (dxc_dwm_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+        if (timing == NULL) return;
+    }
+    int index = 0, after = -1;
+    double began = dxc_now_ms();
+    while (dxc_now_ms() - began < 150.0) {
+        DWM_TIMING_INFO info;
+        memset(&info, 0, sizeof info);
+        info.cbSize = sizeof info;
+        if (FAILED(timing(NULL, &info)) || info.cFrame == frame) {
+            YieldProcessor();
+            continue;
+        }
+        frame = dxc_probe9_line(window, after < 0 ? "composed" : "composed-after-rect", width, height, ++index);
+        if (frame == 0) frame = info.cFrame;
+        RECT rect = {0, 0, 0, 0}, bounds = {0, 0, 0, 0};
+        GetWindowRect(window, &rect);
+        if (attribute != NULL) attribute(window, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof bounds);
+        if (after < 0 && bounds.right - bounds.left == rect.right - rect.left &&
+            bounds.bottom - bounds.top == rect.bottom - rect.top)
+            after = 0;
+        else if (after >= 0)
+            after++;
+        if (after >= 3) break;
+    }
+    dxc_probe9_line(window, "end", width, height, index);
+    dxc_probe9_ahead.valid = 0;
+}
+
+/*
  * Probe experiment E3 (probe/396-timing-6, DXC_TEST_COMMIT_WATCH): after WM_SIZE, up to 60 ms
  * of polling, without waiting on anything, of the device's last batch taken by the composition
  * engine (IDCompositionDevice2::GetFrameStatistics lastFrameTime) and DWM's composition count,
@@ -4147,6 +4279,7 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         if (dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
             dxc_comp_show("the frame written ahead, before the window takes its size");
             dxc_timing_note(window, "ahead: visual back, committed", width, height);
+            dxc_probe9_ahead_committed(window, width, height);
             dxc_route_back_ahead(&dxc_route_state, width, height);
             dxc_presented_width = width;
             dxc_presented_height = height;
@@ -4267,6 +4400,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
                                                : requested_top;
         // rgrc[0] is now the client rectangle the window is about to have.
         dxc_predraw_resize(window, &params->rgrc[0]);
+        if (dxc_probe9_enabled()) dxc_probe9_line(window, "WM_NCCALCSIZE-returning", 0, 0, 0);
         dxc_timing_note(window, "WM_NCCALCSIZE returning", (int32_t)(params->rgrc[0].right - params->rgrc[0].left),
                         (int32_t)(params->rgrc[0].bottom - params->rgrc[0].top));
         return 0;
@@ -4672,6 +4806,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
     case WM_WINDOWPOSCHANGED:
         // Moved or resized, by the user or by SetWindowPos. The default handler turns it into
         // WM_MOVE and WM_SIZE.
+        if (dxc_probe9_enabled())
+            dxc_probe9_line(window, "WM_WINDOWPOSCHANGED", ((WINDOWPOS *)lparam)->cx, ((WINDOWPOS *)lparam)->cy, 0);
         dxc_timing_note(window, "WM_WINDOWPOSCHANGED", ((WINDOWPOS *)lparam)->cx, ((WINDOWPOS *)lparam)->cy);
         dxc_w->moved_pending = 1;
         dxc_state_marks[DXC_STATE_CHANGED] = dxc_now_ms();
@@ -4727,6 +4863,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             // one drawn ahead): the visual comes back now, with the frame painted for this size
             // (dxc_route_settle paints one when there is none). Nothing when it is back already.
             if (!dxc_sizing.dragging) dxc_route_settle(window, "the size changed with no frame ahead");
+            if (!dxc_sizing.dragging) dxc_probe9_watch(window, size_width, size_height);
             if (!dxc_sizing.dragging) dxc_commit_watch(window, size_width, size_height);
             dxc_post_gpu_return();
         }

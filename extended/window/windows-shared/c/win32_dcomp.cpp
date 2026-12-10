@@ -52,6 +52,12 @@ struct dxc_dcomp {
     // 1 while the visual is taken off the window (dxc_dcomp_set_shown), so the window shows its
     // redirection surface; a tree made again keeps it off.
     int off;
+    // Probe instrument (probe/396-timing-9, not for merging): EndDraw count, the EndDraw count
+    // and root the last successful commit carried, and the commit count.
+    unsigned long long probe_draws;
+    unsigned long long probe_committed_draw;
+    unsigned long long probe_commits;
+    int probe_committed_root;
 };
 
 namespace {
@@ -271,6 +277,7 @@ extern "C" int dxc_dcomp_end_draw(dxc_dcomp *comp, void *texture) {
         fprintf(stderr, "compose-rust: dcomp: EndDraw failed with 0x%08lx\n", static_cast<unsigned long>(ended));
         return 2;
     }
+    comp->probe_draws++;
     // The visual shows this surface from the next commit, with the clip set above.
     if (comp->next != comp->shown) {
         HRESULT content = comp->visual->SetContent(comp->surfaces[comp->next]);
@@ -290,6 +297,9 @@ extern "C" int dxc_dcomp_commit(dxc_dcomp *comp) {
     HRESULT committed = comp->device != nullptr && comp->visual != nullptr ? comp->device->Commit() : E_POINTER;
     if (SUCCEEDED(committed)) {
         comp->shown = comp->next;
+        comp->probe_commits++;
+        comp->probe_committed_draw = comp->probe_draws;
+        comp->probe_committed_root = comp->off ? 0 : 1;
         return 0;
     }
     fprintf(stderr, "compose-rust: dcomp: Commit failed with 0x%08lx, making the device again\n",
@@ -330,6 +340,28 @@ extern "C" int dxc_dcomp_frame_statistics(dxc_dcomp *comp, double *last_taken_ms
     double frequency = (double)statistics.timeFrequency.QuadPart;
     *last_taken_ms = (double)statistics.lastFrameTime.QuadPart * 1000.0 / frequency;
     *now_ms = (double)statistics.currentTime.QuadPart * 1000.0 / frequency;
+    return 0;
+}
+
+extern "C" int dxc_dcomp_probe_state(dxc_dcomp *comp, dxc_dcomp_probe *out) {
+    if (comp == nullptr || out == nullptr) return -1;
+    memset(out, 0, sizeof *out);
+    out->draws = comp->probe_draws;
+    out->committed_draw = comp->probe_committed_draw;
+    out->commits = comp->probe_commits;
+    out->committed_root = comp->probe_committed_root;
+    out->root_set = comp->off ? 0 : 1;
+    out->shown_surface = comp->shown;
+    if (comp->device == nullptr) return -1;
+    DCOMPOSITION_FRAME_STATISTICS statistics = {};
+    if (FAILED(comp->device->GetFrameStatistics(&statistics)) || statistics.timeFrequency.QuadPart == 0) return -1;
+    double frequency = (double)statistics.timeFrequency.QuadPart;
+    out->last_frame_ms = (double)statistics.lastFrameTime.QuadPart * 1000.0 / frequency;
+    out->current_ms = (double)statistics.currentTime.QuadPart * 1000.0 / frequency;
+    out->next_estimated_ms = (double)statistics.nextEstimatedFrameTime.QuadPart * 1000.0 / frequency;
+    out->rate_numerator = statistics.currentCompositionRate.Numerator;
+    out->rate_denominator = statistics.currentCompositionRate.Denominator;
+    out->have_statistics = 1;
     return 0;
 }
 

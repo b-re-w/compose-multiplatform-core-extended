@@ -294,9 +294,9 @@ jobs:
             for run in 1 2 3; do
               PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
             done
-            # Probe (probe/396-timing-8, not gated): 8 states runs with DWM's takes of the commit
-            # watched after WM_SIZE, with the lead by build in place.
-            for run in 1 2 3 4 5 6 7 8; do
+            # Probe (probe/396-timing-9, not gated): 16 states runs with DWM's takes of the commit
+            # watched after WM_SIZE (per-composition "comp" lines), with the lead by build in place.
+            for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
               pwsh -NoProfile -File c/test/probe-clear-screen.ps1 > out/screen-$route-states-e3-$run.log 2>&1 || true
               DXC_TEST_COMMIT_WATCH=1 PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-e3-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-e3-$run.log || true
             done
@@ -757,6 +757,7 @@ jobs:
             extended/window/windows-shared/out/probe-*.log
             extended/window/windows-shared/out/judge-*.log
             extended/window/windows-shared/out/judge2x-*.log
+            extended/window/windows-shared/out/*.log
             extended/window/windows-shared/out/screen-*.log
             extended/window/windows-shared/out/set-display-scale.log
             extended/window/windows-shared/out/frames-*/
