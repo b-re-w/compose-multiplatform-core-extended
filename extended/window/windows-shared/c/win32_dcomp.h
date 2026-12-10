@@ -70,6 +70,11 @@ int dxc_dcomp_commit(dxc_dcomp *comp);
  * redirection surface (#319). Takes effect at the next commit. Zero on success.
  */
 int dxc_dcomp_set_shown(dxc_dcomp *comp, int shown);
+/**
+ * Probe instrument (probe/396-timing-6, not for merging): the device's last batch taken by the
+ * composition engine and the time now (GetFrameStatistics), in QPC ms. Zero on success.
+ */
+int dxc_dcomp_frame_statistics(dxc_dcomp *comp, double *last_taken_ms, double *now_ms);
 /** Waits until DWM has taken the last commit (IDCompositionDevice::WaitForCommitCompletion). */
 void dxc_dcomp_wait(dxc_dcomp *comp);
 
