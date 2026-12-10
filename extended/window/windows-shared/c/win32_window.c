@@ -3157,8 +3157,9 @@ static void dxc_trace_message(HWND window, UINT message, WPARAM wparam, LPARAM l
  * WM_SIZE returns; nothing waits on a GPU queue. Once the size stops changing the GPU path
  * takes over again.
  *
- * Opt in from the renderer (dxc_native_set_raster_resize), because the renderer has to
- * draw the frame into the pixels this hands it rather than into the swapchain.
+ * Always: the renderer draws a resize frame into the pixels this hands it (dxc_native_frame_mode,
+ * dxc_native_raster_begin), never into the swapchain. Drawn on the GPU instead, DWM showed the
+ * old picture cut by the new rectangle (probe-8, run 48623975010; README, "One path").
  */
 static void dxc_wait_for_gpu(void);
 static void dxc_release_buffers(void);
@@ -3173,14 +3174,7 @@ static int dxc_capture_steps;
 static int dxc_capture_failures;
 static void dxc_capture_step(HWND window);
 // When the last CPU frame was copied into the window.
-static int dxc_raster_enabled;
 #define DXC_WM_GPU_RETURN (WM_APP + 2)
-
-void dxc_native_set_raster_resize(int32_t enabled) {
-    dxc_raster_enabled = enabled != 0;
-    fprintf(stderr, "compose-rust: resize-mode: resize frames %s\n",
-            dxc_raster_enabled ? "on the CPU (Skia raster, written into the composition surface)" : "on the GPU");
-}
 
 /** 1 while resize frames are drawn on the CPU, so the renderer asks for raster pixels. */
 int32_t dxc_native_frame_mode(void) {
@@ -3714,7 +3708,7 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
         fprintf(stderr, "compose-rust: resize-mode: skipped present %dx%d because a frame was already being drawn\n",
                 (int)width, (int)height);
     }
-    if (dxc_raster_enabled && dxc_draw_frame != NULL && !dxc_drawing) {
+    if (dxc_draw_frame != NULL && !dxc_drawing) {
         dxc_switch_frames(1, width, height, dxc_sizing.dragging ? "the edge is being dragged" : "the size changed");
     }
     dxc_resizing = 1;
@@ -3857,13 +3851,13 @@ int32_t dxc_native_route_handoffs(double *began, double *ended, int32_t *to_redi
 
 /**
  * Draws a frame of width x height now and puts it where frames go (dxc_raster_copy, or the GPU
- * frame's sink in dxc_native_frame_end). On the CPU when resize frames are.
+ * frame's sink in dxc_native_frame_end). On the CPU, as every resize frame.
  */
 static void dxc_paint_now(int32_t width, int32_t height, const char *why) {
     if (dxc_draw_frame == NULL || dxc_drawing || width <= 0 || height <= 0) {
         return;
     }
-    if (dxc_raster_enabled) dxc_switch_frames(1, width, height, why);
+    dxc_switch_frames(1, width, height, why);
     dxc_predrawn_set(&dxc_predrawn, 0, 0);
     // A size already presented to the visual is not one painted into the redirection surface.
     dxc_presented_width = 0;
@@ -4001,11 +3995,11 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     }
     int dragging = dxc_sizing.dragging;
     if (dragging) {
-        if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, 1,
+        if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_drawing, 1,
                                             width, height, now_width, now_height)) {
             return;
         }
-    } else if (!dxc_resize_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, width, height,
+    } else if (!dxc_resize_predraw_wanted(&dxc_sizing, dxc_drawing, width, height,
                                           now_width, now_height, dxc_presented_width, dxc_presented_height)) {
         return;
     }

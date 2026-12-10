@@ -45,7 +45,6 @@
 // judge nothing; the exit status does not change. Their modes exit 0 unless the capture
 // failed, as drag does.
 // PROBE_DRAW_MS=<n> makes every frame take n ms longer, for a renderer that is slow to draw.
-// PROBE_RASTER=0 draws resize frames on the GPU (the window's DXGI path) instead of the CPU.
 // PROBE_SAVE=<dir> writes the first faulty frames there as BMP files.
 // PROBE_SAVE_PHASE=<phase> (with PROBE_SAVE) also writes every composed frame of that phase,
 // faulty or not, as phase-NNN-<phase>.bmp, the first PROBE_SAVE_LIMIT (default 16) of them.
@@ -1489,7 +1488,6 @@ int main(int argc, char **argv) {
     if (getenv("PROBE_SAVE_LIMIT") != NULL) capture_save_limit = atoi(getenv("PROBE_SAVE_LIMIT"));
     capture_verbose = getenv("PROBE_VERBOSE") != NULL && strcmp(getenv("PROBE_VERBOSE"), "0") != 0;
     if (capture_save_dir != NULL) CreateDirectoryA(capture_save_dir, NULL);
-    int raster = getenv("PROBE_RASTER") == NULL || strcmp(getenv("PROBE_RASTER"), "0") != 0;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // No minimise and maximise animation: it would be composed frames of a window being
     // scaled, which are not what is judged here.
@@ -1522,14 +1520,13 @@ int main(int argc, char **argv) {
         judge_setup(window);
         if (!judge_available) fprintf(stderr, "probe: judges not available on this build (%s)\n", judge_unavailable);
     }
-    fprintf(stderr, "probe: mode %s, draw +%d ms, resize frames on the %s, work area %ld,%ld-%ld,%ld\n", mode,
-            probe_draw_ms, raster ? "CPU" : "GPU", probe_work.left, probe_work.top, probe_work.right,
+    fprintf(stderr, "probe: mode %s, draw +%d ms, work area %ld,%ld-%ld,%ld\n", mode,
+            probe_draw_ms, probe_work.left, probe_work.top, probe_work.right,
             probe_work.bottom);
     if (gpu_setup((ID3D12Device *)probe_window.device) != 0) {
         fprintf(stderr, "probe: GPU frames could not be set up; they are left unpainted\n");
         gpu_broken = 1;
     }
-    dxc_native_set_raster_resize(raster);
     dxc_native_set_draw_callback(probe_draw, NULL);
     SetWindowPos(window, NULL, probe_work.left, probe_work.top, 640, 480, SWP_NOZORDER);
     SetForegroundWindow(window);

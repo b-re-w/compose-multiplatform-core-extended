@@ -139,17 +139,17 @@ static int dxc_resize_draw_here(const struct dxc_resize *resize) {
  * before the rectangle changes, leaves WM_SIZE only the commit, which is short enough to
  * land before DWM composes again.
  *
- * Only where the frame can be drawn on the CPU (raster: the renderer draws resize frames
- * into the bitmap the window writes into its composition surface), only outside a drag (the drag draws in WM_SIZE, and
+ * Resize frames are drawn on the CPU (the renderer draws them into the bitmap the window
+ * writes into its composition surface). Only outside a drag (the drag draws in WM_SIZE, and
  * a draw here would wait one composition per step), never while a frame is already being
  * drawn, never for an empty client area (minimised), and only for a size that differs
  * from the one the window has now and from the one last shown.
  */
-static int dxc_resize_predraw_wanted(const struct dxc_resize *resize, int raster, int drawing,
+static int dxc_resize_predraw_wanted(const struct dxc_resize *resize, int drawing,
                                      int32_t width, int32_t height, int32_t current_width,
                                      int32_t current_height, int32_t shown_width,
                                      int32_t shown_height) {
-    if (!raster || drawing || resize->dragging || width <= 0 || height <= 0) {
+    if (drawing || resize->dragging || width <= 0 || height <= 0) {
         return 0;
     }
     if (width == current_width && height == current_height) {
@@ -170,14 +170,14 @@ static int dxc_resize_predraw_wanted(const struct dxc_resize *resize, int raster
  * while the window still has the old rectangle and the old picture, the step leaves WM_SIZE
  * only the copy, a fraction of a millisecond.
  *
- * Only inside a drag, only with CPU frames, never while a frame is being drawn, never for
+ * Only inside a drag, never while a frame is being drawn, never for
  * an empty client area, only for a size that differs from the one the window has, and not
  * where [enabled] is 0 (the window always passes 1; the tests pass 0).
  */
-static int dxc_resize_drag_predraw_wanted(const struct dxc_resize *resize, int raster, int drawing,
+static int dxc_resize_drag_predraw_wanted(const struct dxc_resize *resize, int drawing,
                                           int enabled, int32_t width, int32_t height,
                                           int32_t current_width, int32_t current_height) {
-    if (!enabled || !raster || drawing || !resize->dragging || width <= 0 || height <= 0) {
+    if (!enabled || drawing || !resize->dragging || width <= 0 || height <= 0) {
         return 0;
     }
     return width != current_width || height != current_height;

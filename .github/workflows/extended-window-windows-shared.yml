@@ -159,16 +159,6 @@ jobs:
         run: |
           cl /nologo /std:c11 /W3 /Ic /Icinterop\include /Foout\ c\test\win32_resize_probe.c /Feout\win32_resize_probe.exe /link out\dxc_win32_window.lib d3d12.lib d3d11.lib dxgi.lib dxguid.lib dcomp.lib dwmapi.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib || exit /b 1
 
-      # For comparison, not a gate: resize frames on the GPU, where the frame cannot be drawn
-      # ahead. (The way that drew in WM_SIZE is deleted: one path.)
-      - name: Resize probe, maximise, restore and snap, resize frames on the GPU (comparison)
-        shell: bash
-        run: |
-          for route in dcomp; do
-            PROBE_RASTER=0 PROBE_SAVE="out\\frames-$route-states-gpu" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-gpu.log || true
-            PROBE_RASTER=0 PROBE_DRAW_MS=30 ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-gpu-30ms.log || true
-          done
-
       # How far the edge lags the pointer in a right-edge drag, with a frame that costs
       # nothing and with one that costs 30 ms (about what Skia's raster backend takes on this
       # runner). Measured, not a gate.
@@ -383,6 +373,18 @@ jobs:
           exit $status
 
       # #319: a maximise, measured by the bounds judge.
+      # What a CPU resize frame costs to draw (README, "One path, no switches"): the frames
+      # drawn ahead of a size change in the states runs, the 30 ms runs left out. Measured,
+      # not a gate; one refresh is about 16.7 ms.
+      - name: Resize frame draw time on the CPU (measured)
+        shell: bash
+        run: |
+          cat out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log 2>/dev/null |
+            sed -nE 's/.*resize-mode: drew .* draw ([0-9.]+) ms.*/\1/p' | sort -n |
+            awk '{a[NR] = $1} END { if (NR == 0) { print "resize frame draw: none drawn ahead"; exit }
+              printf "resize frame draw on the CPU: %d frames, median %.2f ms, 95th percentile %.2f ms, longest %.2f ms\n",
+                NR, a[int(NR / 2) + 1], a[int(NR * 0.95) > 0 ? int(NR * 0.95) : 1], a[NR] }'
+
       - name: Nothing in the composition reaches past the frame; a maximise shows at most 5 % wrong frames
         if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
         shell: bash
