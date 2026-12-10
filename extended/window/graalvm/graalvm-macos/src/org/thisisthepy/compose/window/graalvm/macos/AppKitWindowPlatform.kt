@@ -250,6 +250,8 @@ class AppKitWindowPlatform : WindowPlatform {
 
     override fun endComposition() = endNativeComposition()
 
+    override fun setMaskedTextInput(masked: Boolean) = setNativeSecureTextInput(masked)
+
     /**
      * Compose's context menus are the system's here: the scene hands [showContextMenu] what a
      * field's menu holds, and draws none of its own.

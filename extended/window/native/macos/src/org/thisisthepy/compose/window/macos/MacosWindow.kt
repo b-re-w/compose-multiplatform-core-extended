@@ -41,6 +41,7 @@ import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.scene.ComposeWindowHost
+import platform.AppKit.NSAllRomanInputSourcesLocaleIdentifier
 import platform.AppKit.NSApplication
 import platform.AppKit.NSBackingStoreBuffered
 import platform.AppKit.NSColor
@@ -948,6 +949,29 @@ class MacosWindow(
         if (marked.isEmpty()) return
         marked = ""
         view.inputContext?.discardMarkedText()
+    }
+
+    /** What [setMaskedTextInput] last said. */
+    var maskedTextInput: Boolean = false
+        private set
+
+    /**
+     * Whether the focused field is masked, a password (#416). On: secure event input on, so no
+     * other process reads the keys, and the input method let go of and held to ASCII-capable
+     * sources, so nothing is composed. Off undoes both. Said twice it counts once, which keeps
+     * Enable and DisableSecureEventInput paired.
+     */
+    fun setMaskedTextInput(masked: Boolean) {
+        if (masked == maskedTextInput) return
+        maskedTextInput = masked
+        if (masked) {
+            org.thisisthepy.compose.window.macos.secureinput.EnableSecureEventInput()
+            endComposition()
+        } else {
+            org.thisisthepy.compose.window.macos.secureinput.DisableSecureEventInput()
+        }
+        view.inputContext?.allowedInputSourceLocales =
+            if (masked) listOf(NSAllRomanInputSourcesLocaleIdentifier) else null
     }
 
     private var windowInitialized = false
