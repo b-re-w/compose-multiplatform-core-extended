@@ -65,6 +65,14 @@
 // The window is on DirectComposition, its only route (compose-rust #1175); it says so
 // ("compose-rust: dcomp: route"), and the memory lines the probe asks for at rest and at the
 // end carry it too ("route=").
+// PROBE_TRIPLE=1 (probe/396-timing-10, not for merging): three sources judged alike for a VM run
+// recorded on screen. Every frame carries a stamp (win32_probe_stamp.h: yellow, 16 bit blocks of
+// its draw sequence number, cyan, 16 px blocks at client 8,8), logged "probe: triple stamp N WxH
+// drawn at T ms"; before the driver starts, the window flashes red, blue, white, black, red,
+// white, blue, black (held 300/200/400/250/350/200/300/400 ms) to lock a recording's clock to QPC;
+// desktop duplication and Windows.Graphics.Capture of the window (c/test/win32_probe_wgc.cpp)
+// judge every frame by its stamp and strips ("probe: triple dd|wgc frame ..."), saving cut or
+// padded ones under PROBE_SAVE. c/test/vm-align.py adds the recording and prints the three.
 // Exit status: 0 when no composed frame was faulty (states) or always (the drag modes, unless
 // the capture failed), 1 otherwise.
 #define COBJMACROS
@@ -81,6 +89,8 @@
 
 #include "win32_window.h"
 #include "win32_probe_judge.h"
+#include "win32_probe_stamp.h"
+#include "win32_probe_wgc.h"
 
 static struct dxc_native_window probe_window;
 static int probe_draw_ms;
@@ -96,7 +106,36 @@ static double probe_now_ms(void) {
 // The modes judged by the border (probe_marked) draw the marked picture of
 // win32_probe_judge.h instead: the same, with the four markers and the size code.
 static int probe_marked;
+// PROBE_TRIPLE=1 (probe/396-timing-10, not for merging): every frame carries the stamp of
+// win32_probe_stamp.h with its draw sequence number, logged with the size and the QPC time it
+// was drawn; while probe_flash_color is not zero, frames are that colour only (the flash
+// sequence that locks a screen recording's clock to QPC).
+static int probe_triple;
+static volatile LONG probe_stamp_seq;
+static volatile LONG probe_flash_color;
+static double probe_now_ms(void);
+static void probe_fill_plain(uint8_t *pixels, int32_t row_bytes, int32_t width, int32_t height);
 static void probe_fill(uint8_t *pixels, int32_t row_bytes, int32_t width, int32_t height) {
+    if (probe_triple && probe_flash_color != 0) {
+        uint32_t color = 0xFF000000u | (uint32_t)probe_flash_color;
+        if (probe_flash_color == 1) color = 0xFF000000u;  // 1 stands for black
+        for (int32_t y = 0; y < height; y++) {
+            uint32_t *row = (uint32_t *)(pixels + (size_t)y * (size_t)row_bytes);
+            for (int32_t x = 0; x < width; x++) row[x] = color;
+        }
+        fprintf(stderr, "probe: triple flash frame %06lx %dx%d drawn at %.3f ms\n",
+                (unsigned long)(color & 0xFFFFFFu), (int)width, (int)height, probe_now_ms());
+        return;
+    }
+    probe_fill_plain(pixels, row_bytes, width, height);
+    if (probe_triple) {
+        unsigned value = (unsigned)InterlockedIncrement(&probe_stamp_seq) & 0xFFFFu;
+        probe_stamp_draw(pixels, row_bytes, width, height, value);
+        fprintf(stderr, "probe: triple stamp %u %dx%d drawn at %.3f ms\n", value, (int)width, (int)height,
+                probe_now_ms());
+    }
+}
+static void probe_fill_plain(uint8_t *pixels, int32_t row_bytes, int32_t width, int32_t height) {
     if (probe_marked) {
         probe_fill_marked(pixels, row_bytes, width, height);
         return;
@@ -637,6 +676,53 @@ static void judge_capture(ID3D11DeviceContext *context, ID3D11Texture2D *area_co
     ID3D11Texture2D_Release(texture);
 }
 
+// PROBE_TRIPLE: one frame of a source ("dd": desktop duplication, the whole output; "wgc":
+// Windows.Graphics.Capture, the window) judged by win32_probe_stamp.h, one line each:
+// "probe: triple <src> frame N qpc T ms phase P stamp S verdict V at X,Y pitch B". Frames whose
+// stamp was found and whose picture is cut or padded are saved (PROBE_SAVE, 16 a source).
+// The flash colour at (flash_x, flash_y) of the frame (the window's centre; -1 for the frame's own
+// centre) is logged when it changes: "probe: triple <src> flash colour RRGGBB at T ms".
+static LONG triple_flash_x = -1, triple_flash_y = -1;
+static void triple_judge(const char *source, const uint8_t *bits, int pitch, int width, int height, double qpc_ms,
+                         LONG phase, LONG flash_x, LONG flash_y) {
+    static int frames[2], saved[2];
+    static uint32_t last_flash[2] = {0xFFFFFFFFu, 0xFFFFFFFFu};
+    int which = strcmp(source, "dd") == 0 ? 0 : 1;
+    frames[which]++;
+    LONG fx = flash_x < 0 ? width / 2 : flash_x, fy = flash_y < 0 ? height / 2 : flash_y;
+    if (fx >= 0 && fy >= 0 && fx < width && fy < height) {
+        const uint8_t *p = bits + (size_t)fy * (size_t)pitch + (size_t)fx * 4;
+        uint32_t rgb = ((uint32_t)p[2] << 16) | ((uint32_t)p[1] << 8) | p[0];
+        if (rgb != last_flash[which]) {
+            last_flash[which] = rgb;
+            fprintf(stderr, "probe: triple %s flash colour %06lx at %.3f ms\n", source, (unsigned long)rgb, qpc_ms);
+        }
+    }
+    struct probe_stamp_found stamp;
+    int verdict = probe_stamp_judge(bits, (int32_t)pitch, (int32_t)width, (int32_t)height, &stamp);
+    char kept[MAX_PATH] = "";
+    if (stamp.found && verdict != PROBE_PICTURE_INTACT && capture_save_dir != NULL && saved[which] < 16) {
+        snprintf(kept, sizeof kept, "%s\\triple-%s-%03d-%s-%s.bmp", capture_save_dir, source, saved[which],
+                 probe_phase_names[phase], probe_picture_names[verdict]);
+        save_bmp(kept, bits, (UINT)pitch, (UINT)width, (UINT)height);
+        saved[which]++;
+    }
+    fprintf(stderr, "probe: triple %s frame %d qpc %.3f ms phase %s stamp %ld verdict %s at %ld,%ld pitch %ld %s\n",
+            source, frames[which], qpc_ms, probe_phase_names[phase], stamp.found ? (long)stamp.value : -1L,
+            probe_picture_names[verdict], (long)stamp.x, (long)stamp.y, (long)stamp.pitch, kept);
+}
+
+static void triple_wgc_frame(const uint8_t *bgra, int pitch, int width, int height, double qpc_ms, void *unused) {
+    (void)unused;
+    triple_judge("wgc", bgra, pitch, width, height, qpc_ms, probe_phase, -1, -1);
+}
+
+static DWORD WINAPI triple_wgc_thread(LPVOID window) {
+    if (probe_wgc_run(window, &probe_capture_stop, triple_wgc_frame, NULL) != 0)
+        fprintf(stderr, "probe: triple: no Windows.Graphics.Capture source on this machine\n");
+    return 0;
+}
+
 static DWORD WINAPI capture_thread(LPVOID unused) {
     (void)unused;
     IDXGIFactory1 *factory = NULL;
@@ -884,6 +970,17 @@ static DWORD WINAPI capture_thread(LPVOID unused) {
                     (double)captured.QuadPart * 1000.0 / (double)probe_frequency.QuadPart,
                     (unsigned)info.AccumulatedFrames, have ? (unsigned long long)dwm_info.cFrame : 0ULL,
                     have ? (double)dwm_info.qpcCompose * 1000.0 / (double)probe_frequency.QuadPart : 0.0);
+        }
+        if (probe_triple) {
+            ID3D11DeviceContext_CopyResource(context, (ID3D11Resource *)full_copy, (ID3D11Resource *)frame);
+            D3D11_MAPPED_SUBRESOURCE whole;
+            if (SUCCEEDED(ID3D11DeviceContext_Map(context, (ID3D11Resource *)full_copy, 0, D3D11_MAP_READ, 0, &whole))) {
+                triple_judge("dd", (const uint8_t *)whole.pData, (int)whole.RowPitch, (int)screen_width,
+                             (int)screen_height, (double)info.LastPresentTime.QuadPart * 1000.0 /
+                                                     (double)probe_frequency.QuadPart,
+                             phase, triple_flash_x, triple_flash_y);
+                ID3D11DeviceContext_Unmap(context, (ID3D11Resource *)full_copy, 0);
+            }
         }
         if (area_copy != NULL) {
             judge_capture(context, area_copy, &area_box, resource, phase, 1, capture_frames,
@@ -1500,6 +1597,7 @@ int main(int argc, char **argv) {
         if (strcmp(mode, probe_phase_names[named]) == 0) judge_mode = 1;
     }
     probe_marked = judge_mode;
+    probe_triple = getenv("PROBE_TRIPLE") != NULL && strcmp(getenv("PROBE_TRIPLE"), "0") != 0;
     QueryPerformanceFrequency(&probe_frequency);
     probe_draw_ms = getenv("PROBE_DRAW_MS") != NULL ? atoi(getenv("PROBE_DRAW_MS")) : 0;
     capture_save_dir = getenv("PROBE_SAVE");
@@ -1562,8 +1660,41 @@ int main(int argc, char **argv) {
     // What the window holds at rest, before anything resizes it, to compare the two routes.
     dxc_native_report_metrics("probe-idle");
 
+    HANDLE wgc = NULL;
+    if (probe_triple) {
+        RECT outer;
+        GetWindowRect(window, &outer);
+        // The flash is read at the window's centre on the output (desktop duplication).
+        triple_flash_x = (outer.left + outer.right) / 2 - GetSystemMetrics(SM_XVIRTUALSCREEN);
+        triple_flash_y = (outer.top + outer.bottom) / 2 - GetSystemMetrics(SM_YVIRTUALSCREEN);
+        fprintf(stderr, "probe: triple on: window %ld,%ld-%ld,%ld, screen %dx%d, stamp %d px blocks at client %d,%d\n",
+                outer.left, outer.top, outer.right, outer.bottom, GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN), PROBE_STAMP_BLOCK, PROBE_STAMP_X, PROBE_STAMP_Y);
+    }
     HANDLE capture = CreateThread(NULL, 0, capture_thread, NULL, 0, NULL);
+    if (probe_triple) wgc = CreateThread(NULL, 0, triple_wgc_thread, window, 0, NULL);
     Sleep(300);
+    if (probe_triple) {
+        // The flash sequence: colours and holds chosen so the pattern of changes is unique in time
+        // (c/test/vm-align.py finds it in the recording and fits the recording's clock to QPC).
+        static const LONG colors[] = {0xFF0000, 0x0000FF, 0xFFFFFF, 1, 0xFF0000, 0xFFFFFF, 0x0000FF, 1};
+        static const int holds[] = {300, 200, 400, 250, 350, 200, 300, 400};
+        for (int i = 0; i < (int)(sizeof colors / sizeof colors[0]); i++) {
+            InterlockedExchange(&probe_flash_color, colors[i]);
+            fprintf(stderr, "probe: triple flash %d colour %06lx requested at %.3f ms\n", i,
+                    (unsigned long)(colors[i] == 1 ? 0 : colors[i]), probe_now_ms());
+            InvalidateRect(window, NULL, FALSE);
+            UpdateWindow(window);
+            double hold_until = probe_now_ms() + holds[i];
+            while (probe_now_ms() < hold_until) dxc_native_pump(0.004);
+        }
+        InterlockedExchange(&probe_flash_color, 0);
+        fprintf(stderr, "probe: triple flash end requested at %.3f ms\n", probe_now_ms());
+        InvalidateRect(window, NULL, FALSE);
+        UpdateWindow(window);
+        double rest_until = probe_now_ms() + 500.0;
+        while (probe_now_ms() < rest_until) dxc_native_pump(0.016);
+    }
     CloseHandle(CreateThread(NULL, 0, judge_mode ? edge_thread : strcmp(mode, "drag") == 0 ? drag_thread : states_thread,
                              NULL, 0, NULL));
     struct dxc_event event;
@@ -1577,6 +1708,7 @@ int main(int argc, char **argv) {
     dxc_native_report_metrics("probe-end");
     InterlockedExchange(&probe_capture_stop, 1);
     WaitForSingleObject(capture, 5000);
+    if (wgc != NULL) WaitForSingleObject(wgc, 5000);
 
     fprintf(stderr, "probe: frames drawn cpu=%d gpu=%d\n", probe_frames_cpu, probe_frames_gpu);
     for (int i = 0; i <= PHASE_DONE; i++) {

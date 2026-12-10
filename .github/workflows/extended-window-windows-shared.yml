@@ -157,7 +157,8 @@ jobs:
       - name: Build the resize probe
         id: build_probe
         run: |
-          cl /nologo /std:c11 /W3 /Ic /Icinterop\include /Foout\ c\test\win32_resize_probe.c /Feout\win32_resize_probe.exe /link out\dxc_win32_window.lib d3d12.lib d3d11.lib dxgi.lib dxguid.lib dcomp.lib dwmapi.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib || exit /b 1
+          cl /nologo /c /std:c++17 /W3 /EHsc /Ic /Foout\win32_probe_wgc.obj c\test\win32_probe_wgc.cpp || exit /b 1
+          cl /nologo /std:c11 /W3 /Ic /Icinterop\include /Foout\ c\test\win32_resize_probe.c out\win32_probe_wgc.obj /Feout\win32_resize_probe.exe /link out\dxc_win32_window.lib d3d12.lib d3d11.lib dxgi.lib dxguid.lib dcomp.lib dwmapi.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib || exit /b 1
 
       # How far the edge lags the pointer in a right-edge drag, with a frame that costs
       # nothing and with one that costs 30 ms (about what Skia's raster backend takes on this
