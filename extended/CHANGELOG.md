@@ -55,6 +55,12 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   window that set none of them draws as before. The window logs the path once it opens
   (`compose-rust: dcomp: one path:`). The remaining
   variables only log, measure or drive the probe (README, "One path, no switches").
+  Resize frames are always drawn on the CPU: `dxc_native_set_raster_resize` and Kotlin's
+  `Win32Loop.setRasterResize` (and the GraalVM window's `setRasterResize`) are deleted with the
+  GPU way of drawing a size change, which a renderer that never called them took. On probe-8
+  (run 48623975010) that way showed the old picture in 7 of 47 and 18 of 58 frames on
+  windows-2025 and 11 of 40 and 20 of 61 on windows-2022; the CPU frames, gated in the same run,
+  took a median 0.9 ms and at most 16.4 ms to draw (README, "One path, no switches").
   The Direct3D 12 adapter is chosen on its own: a hardware one where any makes a device, WARP
   otherwise (a VM or a machine with no GPU, which before needed `DXC_D3D12_WARP=1` and
   otherwise failed to open), logged as `compose-rust: d3d12: adapter: ...`. The Microsoft

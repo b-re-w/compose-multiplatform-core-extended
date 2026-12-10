@@ -178,12 +178,29 @@ once it opens (`compose-rust: dcomp: one path:`), and `c/test/one-path-check.sh`
 a deleted name is in the window's C or the workflows, or the window reads a variable that is not
 one of the instruments below.
 
+Resize frames are always drawn on the CPU. A renderer no longer chooses: the size changes,
+drag steps included, are drawn by the application's draw callback with Skia's raster backend
+into the window's bitmap, and the GPU swapchain only draws frames at rest.
+`dxc_native_set_raster_resize` and Kotlin's `setRasterResize` are deleted, and so is the GPU way
+of drawing a size change (a renderer that never called it took that way, so it was a path an
+application could ship on). Why: probe-8 (run 48623975010) drew the same states with GPU resize
+frames, ungated, and DWM showed the old picture cut by the new rectangle in every phase (restore,
+left-half, back): windows-2025 7 of 47 and 18 of 58 composed frames faulty, windows-2022 11 of
+40 and 20 of 61, where the CPU frames gated in the same run had 0 of 247 and 1 of 247. What the
+CPU frames cost, the probe's draw callback on the runners' WARP device, frames drawn ahead of a
+size change (321 per runner, the 30 ms runs left out): windows-2025 median 0.89 ms, 95th
+percentile 2.10 ms, longest 16.30 ms; windows-2022 median 0.84 ms, 95th percentile 2.00 ms,
+longest 16.39 ms; all within one 16.7 ms refresh. The probe draws a test pattern, not an
+application, so an application's cost is its own scene on Skia raster.
+
 Deleted: `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`, `DXC_DCOMP_SURFACES`,
 `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`,
 `DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`, `DXC_RESIZE_PREDRAW` and
 `DXC_RESIZE_PRIORITY`, and `DXC_D3D12_WARP` (the window takes a hardware adapter where one
 makes a device and WARP otherwise, and logs `compose-rust: d3d12: adapter: ...`), and before them `DXC_DCOMP`, `DXC_DCOMP_GROW`, `DXC_DCOMP_TRANSITIONS`,
-`DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`.
+`DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`. compose-rust's
+`DXC_RASTER_RESIZE` has nothing left to choose; it is dropped from compose-rust when it pins the
+release with this change.
 
 Instruments that remain. They log, measure or drive the probe, and do not change how a frame
 reaches the screen:
