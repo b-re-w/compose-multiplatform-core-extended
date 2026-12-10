@@ -385,12 +385,7 @@ jobs:
       # not a gate; one refresh is about 16.7 ms.
       - name: Resize frame draw time on the CPU (measured)
         shell: bash
-        run: |
-          cat out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log 2>/dev/null |
-            sed -nE 's/.*resize-mode: drew .* draw ([0-9.]+) ms.*/\1/p' | sort -n |
-            awk '{a[NR] = $1} END { if (NR == 0) { print "resize frame draw: none drawn ahead"; exit }
-              printf "resize frame draw on the CPU: %d frames, median %.2f ms, 95th percentile %.2f ms, longest %.2f ms\n",
-                NR, a[int(NR / 2) + 1], a[int(NR * 0.95) > 0 ? int(NR * 0.95) : 1], a[NR] }'
+        run: bash c/test/resize-draw-time.test.sh && bash c/test/resize-draw-time.sh out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log
 
       - name: Nothing in the composition reaches past the frame; a maximise shows at most 5 % wrong frames
         if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
