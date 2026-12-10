@@ -36,7 +36,7 @@ fi
 
 # Every getenv in the window's sources must be one of the known instruments: logging,
 # measuring, and the probe's own hooks. A new name fails here until it is reviewed.
-allowed='DXC_FILE_DIALOG_TRACE|DXC_RESIZE_TRACE|DXC_CAPTURE_CHECK|DXC_CAPTURE_PACE|DXC_REAL_DRAG|DXC_METRICS|DXC_REPORT_LATENCY'
+allowed='DXC_TEST_COMMIT_WATCH|DXC_FILE_DIALOG_TRACE|DXC_RESIZE_TRACE|DXC_CAPTURE_CHECK|DXC_CAPTURE_PACE|DXC_REAL_DRAG|DXC_METRICS|DXC_REPORT_LATENCY'
 read_names=$(grep -rhoE '(getenv|GetEnvironmentVariable[AW]?)\("[A-Z0-9_]+"' "$shared/c" --include='*.c' --include='*.cpp' --include='*.h' 2>/dev/null |
   grep -v '^$' | sed -E 's/.*\("([A-Z0-9_]+)"/\1/' | sort -u)
 for name in $read_names; do
