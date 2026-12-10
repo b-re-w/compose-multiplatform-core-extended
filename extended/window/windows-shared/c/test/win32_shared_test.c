@@ -1944,6 +1944,12 @@ static void edit_menu_entries(void) {
     // An empty field: only Paste, and only with something to paste.
     dxc_edit_menu_entries(DXC_EDIT_MENU_ON | DXC_EDIT_MENU_KNOWN | DXC_EDIT_MENU_EDITABLE, 0, e);
     CHECK(!e[0].enabled && !e[1].enabled && !e[2].enabled && !e[3].enabled);
+    // A masked field (#416): Cut and Copy greyed even with a selection, the rest as before.
+    dxc_edit_menu_entries(editing | DXC_EDIT_MENU_SELECTION | DXC_EDIT_MENU_MASKED, 1, e);
+    CHECK(entry_is(e[0], DXC_EDIT_CUT, 0, 0) && entry_is(e[1], DXC_EDIT_COPY, 0, 0));
+    CHECK(e[2].enabled && e[3].enabled);
+    dxc_edit_menu_entries(DXC_EDIT_MENU_ON | DXC_EDIT_MENU_MASKED, 1, e);
+    CHECK(!e[0].enabled && !e[1].enabled && e[2].enabled && e[3].enabled);
 
     // A choice presses Control and the entry's letter; a dismissed menu (0) presses nothing.
     CHECK(dxc_edit_menu_key(DXC_EDIT_CUT) == 'X' && dxc_edit_menu_key(DXC_EDIT_COPY) == 'C');

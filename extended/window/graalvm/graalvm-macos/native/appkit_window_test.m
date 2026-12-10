@@ -436,6 +436,41 @@ static void check_editing_shortcuts(NSWindow *window, void *view_pointer) {
     while (dxc_native_poll_event(&event)) {}
 }
 
+// A masked field has focus (#416): secure input on, the input method held to ASCII-capable
+// sources with nothing marked, and Edit > Cut and Copy disabled. All of it back on blur.
+static BOOL validates(DxcView *view, NSMenuItem *item) {
+    return [(id<NSMenuItemValidation>)view validateMenuItem:item];
+}
+
+static void check_secure_text_input(NSWindow *window, void *view_pointer) {
+    DxcView *view = (__bridge DxcView *)view_pointer;
+    [window makeFirstResponder:view];
+    NSMenuItem *copy = [[NSMenuItem alloc] initWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    NSMenuItem *cut = [[NSMenuItem alloc] initWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    NSMenuItem *paste = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    CHECK(validates(view, copy) && validates(view, cut), "Copy and Cut start enabled");
+    CHECK(dxc_native_secure_text_input() == 0, "secure input starts off");
+
+    [view setMarkedText:@"\u3131" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    dxc_native_set_secure_text_input(1);
+    CHECK(dxc_native_secure_text_input() == 1, "a masked field turns secure input on");
+    CHECK(IsSecureEventInputEnabled(), "the system reports secure event input on");
+    CHECK(![view hasMarkedText], "what was being composed is let go");
+    NSArray *allowed = view.inputContext.allowedInputSourceLocales;
+    CHECK(allowed.count == 1 && [allowed[0] isEqual:NSAllRomanInputSourcesLocaleIdentifier],
+          "only ASCII-capable input sources are allowed");
+    CHECK(!validates(view, copy) && !validates(view, cut), "Copy and Cut are disabled");
+    CHECK(validates(view, paste), "Paste stays");
+    dxc_native_set_secure_text_input(1);
+    dxc_native_set_secure_text_input(0);
+    CHECK(dxc_native_secure_text_input() == 0, "blur turns secure input off");
+    CHECK(!IsSecureEventInputEnabled(), "a second on was not counted twice: the system reports it off");
+    CHECK(view.inputContext.allowedInputSourceLocales == nil, "every input source is allowed again");
+    CHECK(validates(view, copy) && validates(view, cut), "Copy and Cut are enabled again");
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+}
+
 static int menus_tracked;
 
 // A right click puts up no menu of the window's own while no text menu is set, which is how
@@ -744,6 +779,7 @@ int main(void) {
         check_editing_shortcuts(windows[0], opened[0].view);
         check_modifier_keys(windows[0], opened[0].view);
         check_right_click_menus(windows[0], opened[0].view);
+        check_secure_text_input(windows[0], opened[0].view);
         check_popup_menu();
         check_layer_resize_sync(opened[0].view);
         check_one_step_vertical_resize_title_bar(windows[0], opened[0].view);
