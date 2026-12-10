@@ -1,6 +1,7 @@
 #ifndef DXC_WIN32_PROBE_STAMP_H
 #define DXC_WIN32_PROBE_STAMP_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 // Probe instrument (probe/396-timing-10, PROBE_TRIPLE=1, not for merging): a frame stamp and the
