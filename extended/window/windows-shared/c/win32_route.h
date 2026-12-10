@@ -16,11 +16,11 @@
 //
 // A paint into the redirection surface does not bring the new rectangle onto the screen by
 // itself: DWM composes the new rectangle at its first composition after the window took it,
-// with what user32 copied of the old picture (a shrink shows the old picture cut and the new
-// area see-through), unless the visual's commit of the new frame has been taken by then. DWM
-// mostly holds the new rectangle until the window's commit is taken, not always; a commit is
-// taken 11 ms or more after it is issued (run 48228738814), while the rectangle follows the end
-// of WM_NCCALCSIZE by about 1.5 ms. So outside a drag the visual comes back before the window
+// with the old picture (a shrink shows the old picture cut and the new area see-through; DWM's
+// own, not user32's copy: neither WVR_VALIDRECTS nor SWP_NOCOPYBITS changed it, run
+// 48244763761), unless the visual's commit of the new frame has been taken by then. DWM mostly
+// holds the new rectangle until the window's commit is taken, not always; the rectangle follows
+// the end of WM_NCCALCSIZE by about 1.5 ms. So outside a drag the visual comes back before the window
 // takes the size: in WM_NCCALCSIZE the frame of the new size is drawn, written into the
 // composition surface, DWM is waited for once (DwmFlush, as before every drag step), and the
 // visual is put back with that frame in a commit that is not waited for. It cannot be taken
@@ -30,6 +30,24 @@
 // DwmFlush and the visual back after WM_SIZE, 5 and 5 of 96; with neither, 5 and 19 of 192.
 // Earlier, writing the frame into the composition surface after WM_SIZE (a composition or two)
 // made the commit late for nearly half of all size changes (run 48211093663: 295 of 505).
+//
+// When the commit is issued, after that DwmFlush, depends on the Windows build: the two desktop
+// compositors the CI runners have treat a commit taken next to the new rectangle differently.
+// Run 48247728480, 8 states runs a way (96 size changes) on each runner, every way with DWM's
+// takes of the commit watched:
+// - issued right after the DwmFlush returns: 0 wrong on windows-2022 (Server 2022, build
+//   20348), 5 on windows-2025 (Server 2025, build 26100), each wrong one a commit DWM took in
+//   about the composition that first showed the new rectangle;
+// - issued 8 ms before DWM's next composition: 0 on windows-2025, 9 on windows-2022, where the
+//   commit was then taken in the very first composition after it was issued (7.6 ms), together
+//   with the new rectangle; 4 ms before: 0 and 7.
+// So the commit lead is chosen by build: from build 22000 (the Windows 11 generation of the
+// compositor, Server 2025 included) the commit is issued 8 ms before DWM's next composition
+// (its last composition plus its refresh period, DwmGetCompositionTimingInfo), waited for at
+// most one refresh period; below it, or where the build cannot be read, right after the
+// DwmFlush. On a real screen (the Windows 11 ARM VM, build 26100, 2026-12-11) the old picture
+// in the new rectangle was seen for one recorded frame (about 27 ms) at a left-half snap by
+// keyboard with the commit issued right after the DwmFlush.
 //
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
