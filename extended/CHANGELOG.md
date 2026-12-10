@@ -14,6 +14,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `aria-expanded` and `aria-activedescendant`, and macOS `AXSelectedChildren` and
   `AXLinkedUIElements` in both macOS windows. One rule in common (`activeOptionIndex`) decides the option from the
   combobox's value; see `window/docs/combobox-accessibility.md` (#419, DarkPyonix/compose-rust#942).
+  On Windows a UI Automation client reads a real window's combobox, list box and options and
+  the `SelectionItem_ElementSelected` event in CI (`win32_uia_combobox_gate`).
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 

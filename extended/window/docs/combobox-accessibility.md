@@ -47,6 +47,33 @@ https://gitlab.gnome.org/GNOME/at-spi2-core/-/raw/main/atspi/atspi-constants.h.
 CI: `extended-pointericon-test.yml` (the `compose:ui:ui` suite) has a `web-a11y` job that runs
 `WebComboboxAriaTest` in `wasmJsBrowserTest` and fails if its result XML is missing.
 
+## The Windows gate: a real window read by a UI Automation client
+
+Narrator reads what a UI Automation client reads, so the automated gate for Windows is a client
+reading a real window. `c/test/win32_uia_combobox_gate.c` opens a window with
+`dxc_native_window_open` and pushes the combobox, list box and options through
+`dxc_native_set_accessibility`, so the provider under test is `win32_window.c`'s own, not a copy.
+A client thread (`win32_uia_combobox_client.cpp`, `IUIAutomation`) then checks, and the program
+prints `combobox gate: PASS` or `combobox gate: FAIL <what>` and exits 0 or 1:
+
+1. `ElementFromHandle` on the window, then `FindAll` over its descendants: the combobox is a
+   `ComboBox` named "Fruit", the list box a `List`, and its three options `ListItem`s (Apple,
+   Banana, Cherry) whose parent is the list box.
+2. The combobox offers ExpandCollapse and reads `ExpandCollapseState_Expanded`, and offers Value
+   and reads "Banana", the active option's name.
+3. Each option offers SelectionItem; only the option marked selected reads `IsSelected`.
+4. With a `SelectionItem_ElementSelected` handler registered, the window pushes the combobox
+   again with the value "Cherry" while focus stays in it: the handler is told about the Cherry
+   option (its AutomationId is its scene id) within 5 s, and about no other element.
+5. The window pushes the combobox collapsed: it reads `ExpandCollapseState_Collapsed`.
+
+`win32_uia_combobox_gate.exe --hold <seconds>` keeps the window up after the checks with the
+combobox focused, for a person to listen to it with Narrator. Runs that hold are not the gate.
+The real-app Narrator check (Ember on the Windows VM) follows when Ember runs there.
+
+CI: the `windows-shared C (MSVC compile and test)` job in `extended-window-windows-shared.yml`
+builds and runs the gate on windows-2022 and windows-2025 after the shared test.
+
 ## Tests (written first)
 
 - **common:** `declaredDescriptionOf` reads role, open state and option name;
@@ -63,3 +90,4 @@ CI: `extended-pointericon-test.yml` (the `compose:ui:ui` suite) has a `web-a11y`
   `AXSelectedChildren` read back from AppKit).
 - **Web (`webTest`):** a combobox, list box and options from their state descriptions get
   `role`, `aria-expanded` and an `aria-activedescendant` that names the option element.
+- **Windows (UI Automation gate):** `win32_uia_combobox_gate.exe`, above.
