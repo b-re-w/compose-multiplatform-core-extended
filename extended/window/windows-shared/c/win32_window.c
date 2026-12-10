@@ -3809,6 +3809,40 @@ static uint32_t dxc_windows_build(void) {
     return (uint32_t)version.dwBuildNumber;
 }
 
+/**
+ * Waits, after the ahead DwmFlush, until the ahead commit's lead before DWM's next composition
+ * (dxc_route_commit_lead_ms by this Windows build, dxc_route_commit_wait_ms from
+ * DwmGetCompositionTimingInfo); at most one refresh period, nothing where there is no lead or
+ * no timing.
+ */
+static void dxc_commit_lead_wait(void) {
+    static int looked_up;
+    static double lead;
+    typedef HRESULT(WINAPI * dxc_composition_timing_fn)(HWND, DWM_TIMING_INFO *);
+    static dxc_composition_timing_fn timing;
+    if (!looked_up) {
+        looked_up = 1;
+        uint32_t build = dxc_windows_build();
+        lead = dxc_route_commit_lead_ms(build);
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) timing = (dxc_composition_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+        fprintf(stderr, "compose-rust: dcomp: ahead commit lead %.0f ms before the next composition (build %u)\n",
+                lead, (unsigned)build);
+    }
+    if (lead <= 0.0 || timing == NULL) return;
+    DWM_TIMING_INFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    if (FAILED(timing(NULL, &info)) || info.qpcRefreshPeriod == 0) return;
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    double unit = 1000.0 / (double)frequency.QuadPart;
+    double now = dxc_now_ms();
+    double until = now + dxc_route_commit_wait_ms(now, (double)info.qpcCompose * unit,
+                                                  (double)info.qpcRefreshPeriod * unit, lead);
+    while (dxc_now_ms() < until) YieldProcessor();
+}
+
 // The handoffs between the visual and the redirection surface since the window opened, for the
 // resize probe's handoff judge (dxc_native_route_handoffs).
 #define DXC_HANDOFFS_MAX 1024
@@ -4034,12 +4068,13 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
                 dxc_comp_upload_bitmap(width, height);
     if (ahead) dxc_route_written(&dxc_route_state, width, height);
     // Then DWM is waited for once, as before every drag step, and the visual comes back with that
-    // frame in a commit not waited for: taken 11 ms or more after it is issued, it cannot land
-    // before the window takes the size, about 1.5 ms after this (win32_route.h).
+    // frame in a commit not waited for, issued with the lead this Windows build needs, before
+    // the window takes the size about 1.5 ms after this (win32_route.h).
     int back = 0;
     if (ahead) {
         double began = dxc_now_ms();
         dxc_dwm_flush();
+        dxc_commit_lead_wait();
         if (dxc_dcomp_set_shown(dxc_comp, 1) == 0) {
             dxc_comp_show("the frame written ahead, before the window takes its size");
             dxc_route_back_ahead(&dxc_route_state, width, height);
