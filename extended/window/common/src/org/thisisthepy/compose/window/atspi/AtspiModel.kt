@@ -4,6 +4,8 @@ import org.thisisthepy.compose.window.AccessibleAction
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.AccessibleState
 import org.thisisthepy.compose.window.ElementRole
+import org.thisisthepy.compose.window.activeOptions
+import org.thisisthepy.compose.window.isListBox
 import org.thisisthepy.compose.window.codePointsOf
 
 // What the window tells a reader who cannot see it, in the words AT-SPI uses.
@@ -46,6 +48,7 @@ object AtspiRole {
     const val HEADING = 83
     const val LINK = 88
     const val TREE_ITEM = 91
+    const val LIST_BOX = 98
     const val LANDMARK = 110
 
     /** The name a reader speaks for a role, which is `atspi_role_get_name`'s. */
@@ -58,6 +61,7 @@ object AtspiRole {
         LABEL -> "label"
         LIST -> "list"
         LIST_ITEM -> "list item"
+        LIST_BOX -> "list box"
         MENU -> "menu"
         MENU_ITEM -> "menu item"
         PAGE_TAB -> "page tab"
@@ -214,7 +218,9 @@ fun describeElement(element: AccessibleElement): Description {
         atspi = atspi or AtspiState.bit(AtspiState.EXPANDABLE)
         if (has(AccessibleState.EXPANDED)) atspi = atspi or AtspiState.bit(AtspiState.EXPANDED)
     }
-    if (has(AccessibleState.SELECTED) || element.role == ElementRole.TAB || element.role == ElementRole.RADIO_BUTTON) {
+    if (has(AccessibleState.SELECTED) || element.role == ElementRole.TAB || element.role == ElementRole.RADIO_BUTTON ||
+        element.role == ElementRole.LIST_ITEM
+    ) {
         atspi = atspi or AtspiState.bit(AtspiState.SELECTABLE)
         if (has(AccessibleState.SELECTED)) atspi = atspi or AtspiState.bit(AtspiState.SELECTED)
     }
@@ -275,8 +281,12 @@ fun atspiTreeOf(
     }
     val nodes = LinkedHashMap<Int, AtspiNode>(elements.size * 2)
     var focused: Int? = null
+    // A combobox's active option (#419), and the list holding one is a list box.
+    val active = activeOptions(elements)
     for ((index, element) in elements.withIndex()) {
-        val described = describeElement(element)
+        val described = describeElement(element).let {
+            if (it.role == AtspiRole.LIST && isListBox(elements, index, active)) it.copy(role = AtspiRole.LIST_BOX) else it
+        }
         val id = ids[index]
         if (focused == null && element.states and AccessibleState.FOCUSED != 0) focused = id
         val isField = element.role == ElementRole.FIELD || element.states and AccessibleState.EDITABLE != 0
@@ -312,6 +322,7 @@ fun atspiTreeOf(
             range = range,
             focusable = element.actions and AccessibleAction.FOCUS != 0 ||
                 element.states and AccessibleState.FOCUSABLE != 0,
+            activeDescendant = active[index].takeIf { it >= 0 }?.let { ids[it] },
         )
     }
     return AtspiTree(title, nodes, roots, focused, width, height)
@@ -357,6 +368,8 @@ data class AtspiNode(
     val range: AtspiRange? = null,
     /** Whether a reader may give it the keyboard. */
     val focusable: Boolean = false,
+    /** For a combobox, the id of the option it points at while focus stays in it (#419); else null. */
+    val activeDescendant: Int? = null,
 )
 
 /**
