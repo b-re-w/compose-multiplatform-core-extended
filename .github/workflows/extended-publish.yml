@@ -127,10 +127,14 @@ env:
     org.thisisthepy.compose.window:common
     org.thisisthepy.compose.window:scene
     org.thisisthepy.compose.window:native-macos
+    org.thisisthepy.compose.window:apple-webview
+    org.thisisthepy.compose.window:linux-webview
+    org.thisisthepy.compose.window:android-webview
     org.thisisthepy.compose.window:native-linux
     org.thisisthepy.compose.window:graalvm-macos
     org.thisisthepy.compose.window:graalvm-linux
     org.thisisthepy.compose.window:graalvm-windows
+    org.thisisthepy.compose.window:graalvm-webview
     org.thisisthepy.compose.skiko:skiko-awt
     org.thisisthepy.compose.designsystem:designsystem
     org.thisisthepy.compose.designsystem:designsystem-liquid-glass
@@ -256,7 +260,7 @@ jobs:
           # release, 47101633613; extended/compose/tests/macos_runners_test.py).
           - os: macos-15-intel
             name: macos
-            modules: "common scene native/macos graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
+            modules: "common scene native/macos apple-webview linux-webview android-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview"
             compose: "desktop macosArm64 iosArm64 iosSimulatorArm64 tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64 mingwX64"
             all-roots: true
             timeout: 360

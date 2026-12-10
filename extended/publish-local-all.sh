@@ -5,7 +5,7 @@
 #
 # Usage: extended/publish-local-all.sh <work-dir> [--targets "<publish-local.sh targets>"] [--dev]
 #
-# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-rc01-ext.1), and
+# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-rc01-ext.2), and
 # every artifact below is published at it, so a consumer pins one set:
 #
 #   org.thisisthepy.compose.<group>:<artifact>        extended/compose/publish-local.sh
@@ -24,15 +24,16 @@
 # every desktop target from macOS, so a Mac publishes everything with a root: Compose for the
 # desktop JVM, macosArm64, linuxX64, linuxArm64 and mingwX64 (with skiko for mingwX64, which
 # skiko does not publish: its Kotlin half and, as an msvc zip, its C++ half), skiko-awt,
-# the window modules but two, and the plugin. The two that need their own system:
+# the window modules but three, and the plugin. The three that need their own system:
 #
 #   native/linux     its cinterop reads the system's X11, GL and XIM headers; on Linux x86-64
 #                    (Kotlin/Native has no arm64 Linux host), against the Compose a Mac published
 #   windows-shared   its C half is compiled and tested with MSVC; on Windows (Git Bash)
+#   windows-webview  likewise, its C++ half against the WebView2 SDK; with windows-shared
 #
 # --targets overrides the Compose targets on any host, for a local build of fewer of them.
 #
-# --dev publishes every part as <version>-dev (1.13.0-rc01-ext.1-dev), a build that is not the
+# --dev publishes every part as <version>-dev (1.13.0-rc01-ext.2-dev), a build that is not the
 # release and so can never stand in for it in a local repository (extended/COORDINATES.md):
 # Compose with -Pextended.publication.dev=true, and the Amper projects and skiko scripts, which
 # name the version in their own files, with those files reading -dev until the run ends
@@ -118,7 +119,7 @@ case "$os" in
                 "'xwin --accept-license splat --output $xwin' (or set XWIN_DIR), or pass --targets" \
                 "without mingwX64 for a local build of fewer targets."
         fi
-        window_modules=(common graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows native/macos scene) ;;
+        window_modules=(common graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview native/macos apple-webview linux-webview android-webview scene) ;;
     Linux)
         [[ "$arch" == x86_64 ]] || die "native/linux is built on Linux x86-64; Kotlin/Native has no arm64 Linux host"
         native_linux=1
@@ -130,9 +131,9 @@ case "$os" in
         fi ;;
     MINGW*|MSYS*|CYGWIN*)
         windows_host=1
-        # windows-shared names ../common, so common is in the build; only windows-shared is
-        # this host's to ship, and the workflow takes nothing else from here.
-        window_modules=(common windows-shared) ;;
+        # windows-shared and windows-webview name ../common, so common is in the build; only
+        # the two Windows modules are this host's to ship, and the workflow takes nothing else.
+        window_modules=(common windows-shared windows-webview) ;;
     *) die "this script publishes from macOS, Linux or Windows (Git Bash); this is $os" ;;
 esac
 mkdir -p "$work"

@@ -5,8 +5,11 @@ application for Windows without a JVM.
 
 - `c/win32_window.c`: Win32, Direct3D 12 frames shown through DirectComposition, IMM32
   composition, UI Automation, the clipboard, file drops and the live resize.
-  `c/win32_dcomp.cpp` (with `c/win32_dcomp.h`) is its DirectComposition half, the one C++ file. `c/win32_file_dialog.c`: the file open and save
-  dialogs. `c/win32_notifications.c`: toasts.
+  `c/win32_dcomp.cpp` (with `c/win32_dcomp.h`) is its DirectComposition half, and
+  `c/win32_direct_manipulation.cpp` (with `.h`) its DirectManipulation half, the C++ files. `c/win32_file_dialog.c`: the file open and save
+  dialogs. `c/win32_notifications.c`: toasts. `c/win32_media_controls.c`: the media keys and
+  the Now Playing flyout (see "Media transport controls" below), with its press queue in
+  `c/win32_media_queue.h`.
   `c/win32_resize.h`, `c/win32_ime_text.h`, `c/win32_buttons.h`, `c/win32_wheel.h` (the wheel's scroll
   direction), `c/win32_dpi.h` (the size a window keeps across a change of DPI) and
   `c/win32_file_dialog_spec.h` (a dialog's type list) and `c/win32_native_views.h` (where a native
@@ -31,7 +34,8 @@ application for Windows without a JVM.
 ## Linking
 
 The C is compiled with MSVC (`cl /c /std:c11`) and linked by MSVC, for both consumers.
-`c/win32_dcomp.cpp`, the window's DirectComposition calls, is the one C++ file: it is
+`c/win32_dcomp.cpp`, the window's DirectComposition calls, and `c/win32_direct_manipulation.cpp`,
+its DirectManipulation calls (a precision touchpad's pan, #401), are the C++ files: each is
 compiled with `cl /c /std:c++17 /GR- /EHs-c-` and its object goes beside the others.
 
 - GraalVM native image: the objects are passed to the image's link, and the image's Kotlin
@@ -45,6 +49,46 @@ The application links `user32`, `gdi32`, `ole32`, `oleaut32`, `imm32`, `uiautoma
 `dcomp` are loaded at run time, so linking `dcomp.lib` is not needed. The toasts call the
 function the application gives `dxc_notify_set_wake` when an answer arrives; the window names
 no renderer symbol.
+
+## Media transport controls
+
+`c/win32_media_controls.c` gives the application's window the system media transport
+controls (`SystemMediaTransportControls`, through
+`ISystemMediaTransportControlsInterop::GetForWindow`): the media keys and the Now Playing
+flyout. Like the toasts it reaches the Windows Runtime through a few vtables of its own and
+links only `runtimeobject` and `ole32`.
+
+- `dxc_media_controls_start` attaches to the process's first visible, unowned top-level
+  window and answers 1, or 0 when there is none yet or the system has no controls; it can be
+  called again until it answers 1.
+- `dxc_media_controls_update(title, playing, position_ms, duration_ms, rate)` turns the
+  controls on and sets the title (as music), playing or paused, the timeline (start 0, end and
+  maximum seek the length, the position) and the rate. A length of 0 or less is a stream that
+  cannot be sought. `dxc_media_controls_clear` turns them off and clears the flyout. Both do
+  nothing before start. All three are UI-thread calls.
+- Presses arrive on the system's threads, go on a queue (`c/win32_media_queue.h`, 64 deep, the
+  oldest dropped when full) and call the function given to `dxc_media_controls_set_wake`.
+  `dxc_media_controls_next_event(&value)` takes them: 1 play, 2 pause, 4 seek to `value` ms,
+  5 skip by `value` ms (fast forward +15000, rewind -15000), 0 when none. 3, toggle, is never
+  sent here: Windows turns its play/pause key into Play or Pause by the status last given.
+
+The GraalVM image calls them through `Win32MediaControls` in graalvm-windows; Kotlin/Native
+through this module's cinterop.
+
+## A precision touchpad (#401)
+
+A two-finger scroll on a precision touchpad is a pan with a lift: `PAN_START`, `PAN_MOVE` (this
+step in client pixels, the sign of `SCROLL`) and `PAN_END`, and the scene flings on the lift.
+`DM_POINTERHITTEST` hands a `PT_TOUCHPAD` contact to the window's DirectManipulation viewport
+(`c/win32_direct_manipulation.cpp`), which is updated once a turn while the gesture is live; what
+its status changes and content updates become is `c/win32_pan.h`, tested in
+`win32_shared_test.c`. DirectManipulation is on every supported Windows, so a failure to
+set it up is an error: the window logs `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` once, and the
+touchpad stays `SCROLL`, from the wheel messages Windows synthesizes. A mouse wheel is `SCROLL` either way.
+
+Windows cannot inject touchpad input, so this is checked by hand on a precision touchpad: the
+scroll direction follows the system setting both ways, the lift flings, and nothing scrolls a
+second time after the lift. Not yet recorded.
 
 ## How frames reach the screen
 
@@ -393,3 +437,17 @@ done in the window. It is written to the window's event queue as
 when the renderer drains the queue, on the same thread as a click. A new value is kept beside
 the event, because it can be longer than an event's text, and read with
 `dxc_native_take_accessibility_argument`, one per SET_VALUE event, oldest first.
+
+## Whether the window can be seen (FR-96)
+
+The window reports when it cannot be seen. This is state only: under FR-96 a desktop player
+keeps playing while its window is hidden or minimised (only iOS and Android pause in the
+background). `WM_SIZE` with `SIZE_MINIMIZED` and `WM_WTSSESSION_CHANGE` with `WTS_SESSION_LOCK` each
+set a reason (`DXC_HIDDEN_MINIMISED`, `DXC_HIDDEN_SESSION_LOCKED`); `SIZE_RESTORED` or
+`SIZE_MAXIMIZED` and `WTS_SESSION_UNLOCK` clear it. `DXC_EVENT_WINDOW_HIDDEN` is queued when the
+first reason is set and `DXC_EVENT_WINDOW_SHOWN` when the last is cleared, with the reasons still
+in force in `key_code`; common's `WindowEvent.WINDOW_HIDDEN` / `WINDOW_SHOWN` carry them on. The
+window asks for session changes with `WTSRegisterSessionNotification(NOTIFY_FOR_THIS_SESSION)`
+when it is made and takes that back in `WM_DESTROY`; `wtsapi32.dll` is loaded by name, so there
+is no import library to link. Where it cannot be loaded, a lock is not reported and minimise
+still is.

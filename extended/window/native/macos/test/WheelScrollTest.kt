@@ -24,10 +24,13 @@ import platform.AppKit.NSEvent
 import platform.AppKit.NSEventTypeMouseMoved
 import platform.CoreFoundation.CFRelease
 import platform.CoreGraphics.CGEventCreateScrollWheelEvent2
+import platform.CoreGraphics.CGEventSetIntegerValueField
 import platform.CoreGraphics.CGPoint
 import platform.CoreGraphics.CGScrollEventUnit
 import platform.CoreGraphics.kCGScrollEventUnitLine
 import platform.CoreGraphics.kCGScrollEventUnitPixel
+import platform.CoreGraphics.kCGScrollWheelEventMomentumPhase
+import platform.CoreGraphics.kCGScrollWheelEventScrollPhase
 import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSMakePoint
@@ -145,8 +148,14 @@ class WheelScrollTest {
     /**
      * AppKit's scroll of [vertical] in [unit]: positive asks for what is above, as AppKit's
      * scrollingDeltaY counts, and negative for what is below.
+     *
+     * [phase] and [momentum] are CoreGraphics' numbers, not NSEventPhase's: a scroll phase of
+     * Began 1, Changed 2, Ended 4, Cancelled 8, MayBegin 128 reads back as NSEvent.phase 1, 4, 8,
+     * 16, 32, and a momentum phase of Begin 1, Continue 2, End 3 as momentumPhase 1, 4, 8
+     * (docs/trackpad-pan.md, "Tests"). kCGScrollWheelEventIsContinuous is not set: the unit
+     * already decides hasPreciseScrollingDeltas, and setting it scales the deltas by ten.
      */
-    private fun Fixture.scroll(vertical: Int, unit: CGScrollEventUnit) {
+    private fun Fixture.scroll(vertical: Int, unit: CGScrollEventUnit, phase: Long = 0, momentum: Long = 0) {
         val made = CGEventCreateScrollWheelEvent2(
             source = null,
             units = unit,
@@ -155,6 +164,8 @@ class WheelScrollTest {
             wheel2 = 0,
             wheel3 = 0,
         )!!
+        if (phase != 0L) CGEventSetIntegerValueField(made, kCGScrollWheelEventScrollPhase, phase)
+        if (momentum != 0L) CGEventSetIntegerValueField(made, kCGScrollWheelEventMomentumPhase, momentum)
         try {
             window.view.scrollWheel(NSEvent.eventWithCGEvent(made)!!)
         } finally {
@@ -257,7 +268,75 @@ class WheelScrollTest {
         assertTrue(abs(moved - expected) <= 1.0, "forty points are $expected pixels, was $moved")
     }
 
+    private fun Fixture.pans() = heard.filter {
+        it.kind == WindowEvent.PAN_START || it.kind == WindowEvent.PAN_MOVE || it.kind == WindowEvent.PAN_END ||
+            it.kind == WindowEvent.SCROLL
+    }
+
+    /** Two fingers down, pushed up 40 points three times (natural scrolling on), lifted. */
+    private fun Fixture.pushUpThreeTimes() {
+        scroll(0, kCGScrollEventUnitPixel, phase = CG_BEGAN)
+        repeat(3) { scroll(-40, kCGScrollEventUnitPixel, phase = CG_CHANGED) }
+        scroll(0, kCGScrollEventUnitPixel, phase = CG_ENDED)
+    }
+
+    @Test
+    fun a_trackpad_gesture_is_a_pan_in_pixels_with_a_lift() = withColumn { f ->
+        f.moveTo(COLUMN_X + 75.0, COLUMN_Y + 75.0)
+        f.heard.clear()
+        f.pushUpThreeTimes()
+        val s = f.scale.toFloat()
+        assertEquals(
+            listOf(
+                WindowEvent.PAN_START to Offset.Zero,
+                WindowEvent.PAN_MOVE to Offset(0f, 40f * s),
+                WindowEvent.PAN_MOVE to Offset(0f, 40f * s),
+                WindowEvent.PAN_MOVE to Offset(0f, 40f * s),
+                WindowEvent.PAN_END to Offset.Zero,
+            ),
+            f.pans().map { it.kind to plain(it.x, it.y) },
+            "the window sends the gesture as a pan, not as a scroll",
+        )
+        assertTrue(f.pans().all { it.timeMillis != WindowEvent.TIME_UNKNOWN }, "every pan record has the event's time")
+        // The fork's foundation scrolls a pan as the fingers moved, then flings on the lift.
+        turn(0.05)
+        val lifted = f.state.value
+        assertTrue(lifted >= 120 * f.scale - 1, "three moves of 40 points are ${120 * f.scale} pixels, was $lifted")
+        val flung = f.settled()
+        assertTrue(flung > lifted, "the lift flings the column on, from $lifted to $flung")
+    }
+
+    @Test
+    fun the_momentum_after_a_lift_sends_nothing() = withColumn { f ->
+        f.moveTo(COLUMN_X + 75.0, COLUMN_Y + 75.0)
+        f.pushUpThreeTimes()
+        f.heard.clear()
+        f.scroll(-30, kCGScrollEventUnitPixel, momentum = CG_MOMENTUM_BEGIN)
+        f.scroll(-20, kCGScrollEventUnitPixel, momentum = CG_MOMENTUM_CONTINUE)
+        f.scroll(0, kCGScrollEventUnitPixel, momentum = CG_MOMENTUM_END)
+        assertEquals(emptyList(), f.pans(), "momentum neither scrolls nor pans")
+    }
+
+    @Test
+    fun fingers_that_rest_and_lift_send_nothing() = withColumn { f ->
+        f.moveTo(COLUMN_X + 75.0, COLUMN_Y + 75.0)
+        f.heard.clear()
+        f.scroll(0, kCGScrollEventUnitPixel, phase = CG_MAY_BEGIN)
+        f.scroll(0, kCGScrollEventUnitPixel, phase = CG_CANCELLED)
+        assertEquals(emptyList(), f.pans())
+    }
+
     private companion object {
+        // CoreGraphics' kCGScrollPhase* and kCGMomentumScrollPhase* numbers.
+        const val CG_BEGAN = 1L
+        const val CG_CHANGED = 2L
+        const val CG_ENDED = 4L
+        const val CG_CANCELLED = 8L
+        const val CG_MAY_BEGIN = 128L
+        const val CG_MOMENTUM_BEGIN = 1L
+        const val CG_MOMENTUM_CONTINUE = 2L
+        const val CG_MOMENTUM_END = 3L
+
         // Clear of the top left corner, where every scroll used to land.
         const val COLUMN_X = 100
         const val COLUMN_Y = 100

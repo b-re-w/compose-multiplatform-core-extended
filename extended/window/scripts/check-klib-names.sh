@@ -18,6 +18,9 @@ while IFS= read -r yaml; do
     continue # JVM only: no klib
   fi
   artifact="$(sed -n 's/^ *artifactId: *//p' "$yaml" | head -1)"
+  if [[ -z "$artifact" ]]; then
+    continue # not published (an app such as apple-webview-ios-host): no consumer links its klib
+  fi
   for want in "org.thisisthepy.compose.window:$artifact" "org.thisisthepy.compose.window:$artifact-test"; do
     if ! grep -Eq -- "^ *- *$want *\$" "$yaml"; then
       echo "${yaml#$root/}: missing '-module-name $want' in kotlin.freeCompilerArgs" >&2

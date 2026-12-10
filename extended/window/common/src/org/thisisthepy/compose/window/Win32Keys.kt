@@ -72,6 +72,7 @@ fun win32SharedEvent(raw: WindowEvent): WindowEvent = when (raw.kind) {
         raw.copy(keyCode = win32KeyNumber(raw.keyCode), modifiers = win32Modifiers(raw.modifiers))
     WindowEvent.POINTER_MOVE, WindowEvent.POINTER_DOWN, WindowEvent.POINTER_UP, WindowEvent.SCROLL,
     WindowEvent.POINTER_ENTER, WindowEvent.POINTER_EXIT,
+    WindowEvent.PAN_START, WindowEvent.PAN_MOVE, WindowEvent.PAN_END,
     -> raw.copy(modifiers = win32Modifiers(raw.modifiers))
     else -> raw
 }

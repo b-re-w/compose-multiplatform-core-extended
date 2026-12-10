@@ -1,7 +1,8 @@
 # The Kotlin/Native macOS window: AppKit for the window and its input, Metal for the surface.
 #
-# An operating system layer only. It has no JVM, no AWT and no hand-written interop: every
-# call goes through the platform libraries Kotlin/Native already ships. Policy, such as the
+# An operating system layer only. It has no JVM and no AWT, and every window call goes
+# through the platform libraries Kotlin/Native already ships. The one C of ours is the resize
+# probe's marker search, shared with the GraalVM probe (cinterop/vprobe.def). Policy, such as the
 # smallest size a window is given or what text on the clipboard means, is decided in the
 # common window module and reached from here.
 product:
@@ -19,14 +20,16 @@ dependencies:
 
 test-dependencies:
   - $kotlin.test
-  - org.thisisthepy.compose.animation:animation:1.13.0-rc01-ext.1
+  # The webview host's placement probe puts a real WKWebView in a slot (NativeViewSlotTest).
+  - ../../apple-webview
+  - org.thisisthepy.compose.animation:animation:1.13.0-rc01-ext.2
 
 settings:
   publishing:
     enabled: true
     group: org.thisisthepy.compose.window
     artifactId: native-macos
-    version: 1.13.0-rc01-ext.1
+    version: 1.13.0-rc01-ext.2
   kotlin:
     # A klib's unique_name defaults to the Amper module name, which is the directory name
     # (`common`, `macos`, `linux`). The Kotlin/Native linker refuses two libraries with the

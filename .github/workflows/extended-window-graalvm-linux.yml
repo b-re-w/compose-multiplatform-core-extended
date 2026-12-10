@@ -74,6 +74,33 @@ jobs:
             }
           done
 
+      # X11NativeViews.kt binds these with @CFunction, so the image links them from the shared C,
+      # and X11Window the two focus calls and the pump from x11_window.c.
+      - name: The native view calls the image binds resolve here
+        working-directory: extended/window/graalvm/graalvm-linux
+        run: |
+          for name in x11_error_trap_install native_view_shape_version native_view_has_input_shape \
+            native_view_attach native_view_place native_view_set_visible native_view_focus \
+            native_view_focus_scene native_view_detach native_view_restack native_view_focus_owner; do
+            nm build/x11_native_views.o | grep -q " T dxc_$name\$" || {
+              echo "x11_native_views.c defines no dxc_$name" >&2
+              exit 1
+            }
+          done
+          for name in take_focus_dirty set_focus pump pump_fds; do
+            nm build/x11_window.o | grep -q " T dxc_native_$name\$" || {
+              echo "x11_window.c defines no dxc_native_$name" >&2
+              exit 1
+            }
+          done
+
+      - name: Native views, the window's pump and focus (under a virtual display)
+        working-directory: extended/window/graalvm/graalvm-linux
+        run: |
+          cc -O1 -Wall -I../../linux-shared/c -o build/native_views_test test/c/native_views_test.c \
+            ../../linux-shared/c/x11_native_views.c -lX11 -lXext -lGL
+          xvfb-run -a -s "-screen 0 1280x800x24" ./build/native_views_test
+
       - name: Drag files onto the window (XDND client under a virtual display)
         working-directory: extended/window/graalvm/graalvm-linux
         run: |
@@ -91,6 +118,12 @@ jobs:
         run: |
           cc -O1 -Wall -pthread -o build/wake_latency_test test/c/wake_latency_test.c -lX11 -lXext -lGL
           xvfb-run -a -s "-screen 0 1280x800x24" ./build/wake_latency_test | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Extra descriptors end the pump's wait (under a virtual display)
+        working-directory: extended/window/graalvm/graalvm-linux
+        run: |
+          cc -O1 -Wall -pthread -o build/pump_fds_test test/c/pump_fds_test.c -lX11 -lXext -lGL
+          xvfb-run -a -s "-screen 0 1280x800x24" ./build/pump_fds_test | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Scripted drag and the resize count (under a virtual display)
         working-directory: extended/window/graalvm/graalvm-linux

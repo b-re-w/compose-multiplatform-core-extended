@@ -56,11 +56,11 @@ jobs:
         run: |
           set -euo pipefail
           exported() {
-            grep -hoE '^(int32_t|int64_t|void) (dxc_native|dxc_notify)_[a-z0-9_]+\(' c/win32_window.c c/win32_file_dialog.c c/win32_notifications.c |
+            grep -hoE '^(int32_t|int64_t|void) (dxc_native|dxc_notify|dxc_media_controls)_[a-z0-9_]+\(' c/win32_window.c c/win32_file_dialog.c c/win32_notifications.c c/win32_media_controls.c |
               sed -E 's/^[a-z0-9_]+ //; s/\($//' | sort -u
           }
           declared() {
-            grep -oE '\b(dxc_native|dxc_notify)_[a-z0-9_]+\(' cinterop/include/win32_window.h |
+            grep -oE '\b(dxc_native|dxc_notify|dxc_media_controls)_[a-z0-9_]+\(' cinterop/include/win32_window.h |
               sed -E 's/\($//' | sort -u
           }
           diff <(exported) <(declared) || {
@@ -80,16 +80,18 @@ jobs:
           count=$(grep -c 'CreateSwapChainForComposition(' c/win32_window.c)
           test "$count" = 1 || { echo "expected one CreateSwapChainForComposition call, found $count" >&2; exit 1; }
 
-      - name: Compile the window, its composition unit, the file dialogs and the toasts
+      - name: Compile the window, its composition and DirectManipulation units, the file dialogs, the toasts and the media controls
         run: |
           mkdir out
           cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_window.obj c\win32_window.c || exit /b 1
           cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Foout\win32_dcomp.obj c\win32_dcomp.cpp || exit /b 1
+          cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Foout\win32_direct_manipulation.obj c\win32_direct_manipulation.cpp || exit /b 1
           cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_file_dialog.obj c\win32_file_dialog.c || exit /b 1
           cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_notifications.obj c\win32_notifications.c || exit /b 1
+          cl /nologo /c /O2 /std:c11 /W3 /Ic /Foout\win32_media_controls.obj c\win32_media_controls.c || exit /b 1
 
       - name: Package the static library
-        run: lib /nologo /OUT:out\dxc_win32_window.lib out\win32_window.obj out\win32_dcomp.obj out\win32_file_dialog.obj out\win32_notifications.obj
+        run: lib /nologo /OUT:out\dxc_win32_window.lib out\win32_window.obj out\win32_dcomp.obj out\win32_direct_manipulation.obj out\win32_file_dialog.obj out\win32_notifications.obj out\win32_media_controls.obj
 
       # The renderer's one native image carries the X11 window's calls on every desktop and
       # links every C function its reachable code names, so the Windows library defines them
