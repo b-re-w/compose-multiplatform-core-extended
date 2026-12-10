@@ -180,7 +180,40 @@ static void route_back_ahead(void) {
     CHECK(dxc_route_ahead(&drag) == DXC_ROUTE_NOTHING);
 }
 
+/**
+ * The ahead commit's lead by Windows build (run 48247728480): 8 ms before DWM's next
+ * composition from build 22000 (windows-2025 5 wrong -> 0), right after the DwmFlush below it
+ * and where the build is unknown (windows-2022 0 wrong that way, 9 with the 8 ms lead).
+ */
+static void route_commit_lead_by_build(void) {
+    CHECK(dxc_route_commit_lead_ms(26100) == 8.0);
+    CHECK(dxc_route_commit_lead_ms(22000) == 8.0);
+    CHECK(dxc_route_commit_lead_ms(21999) == 0.0);
+    CHECK(dxc_route_commit_lead_ms(20348) == 0.0);
+    CHECK(dxc_route_commit_lead_ms(0) == 0.0);
+}
+
+/** The wait before the commit: until [lead] ms before the next composition, at most a period. */
+static void route_commit_wait(void) {
+    // Composed at 100, period 16: next at 116; 8 ms lead from 105 waits to 108.
+    CHECK(dxc_route_commit_wait_ms(105.0, 100.0, 16.0, 8.0) == 3.0);
+    // Already inside the last 8 ms (at 110): the next slot, 124, waits 14.
+    CHECK(dxc_route_commit_wait_ms(110.0, 100.0, 16.0, 8.0) == 14.0);
+    // The last composition known is old (100, now 140): next at 148, from 140 exactly no wait.
+    CHECK(dxc_route_commit_wait_ms(140.0, 100.0, 16.0, 8.0) == 0.0);
+    // No lead, or no timing: no wait.
+    CHECK(dxc_route_commit_wait_ms(105.0, 100.0, 16.0, 0.0) == 0.0);
+    CHECK(dxc_route_commit_wait_ms(105.0, 100.0, 0.0, 8.0) == 0.0);
+    // Never longer than one period.
+    for (double now = 100.0; now < 140.0; now += 0.5) {
+        double wait = dxc_route_commit_wait_ms(now, 100.0, 16.0, 8.0);
+        CHECK(wait >= 0.0 && wait < 16.0);
+    }
+}
+
 static void route_tests(void) {
+    route_commit_lead_by_build();
+    route_commit_wait();
     route_maximise_and_restore();
     route_snap_and_back();
     route_drag();
