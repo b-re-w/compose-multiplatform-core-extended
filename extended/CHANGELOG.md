@@ -31,10 +31,12 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   to the redirection surface before the window takes the size, back to the visual in the
   commit of a frame of the new size. Outside a drag that happens before the window takes the
   size, in `WM_NCCALCSIZE`: the frame is drawn, written into the composition surface, DWM is
-  waited for once (`DwmFlush`), and the visual comes back in a commit that is not waited for. A
-  commit is taken 11 ms or more after it is issued and the rectangle follows in about 1.5 ms,
-  so it cannot land in the old rectangle and is on its way when DWM first composes the new one,
-  which DWM otherwise showed with user32's copy of the old picture (run 48230774346, states
+  waited for once (`DwmFlush`), and the visual comes back in a commit that is not waited for,
+  issued from build 22000 8 ms before DWM's next composition and below it right after the
+  `DwmFlush` (run 48247728480: 0 wrong of 96 each way on its own build, 5 and 9 the other way).
+  The rectangle follows in about 1.5 ms, so the commit cannot land in the old rectangle and is
+  on its way when DWM first composes the new one, which DWM otherwise showed with the old
+  picture (run 48230774346, states
   runs: 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025, against 5 and
   19 of 192 with the visual back after `WM_SIZE`). The posted return to the visual is gone. The window keeps its redirection bitmap. The
   one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault

@@ -113,13 +113,17 @@ each step of an edge drag), in `win32_route.h`, tested on any OS by `win32_share
    new size is drawn on the CPU, written into the composition surface, DWM is waited for once
    (`DwmFlush`, as before every drag step), and the visual is put back with that frame in a
    commit that is not waited for (`SetRoot(visual)`, `Commit`). Then the window takes the size.
-   DWM composes the new rectangle at its first composition after the window took it, with what
-   user32 copied of the old picture (a shrink: the old picture cut, the new area
-   see-through), unless the visual's commit of the new frame has been taken by then; it mostly
-   holds the rectangle for that commit, not always. A commit is taken 11 ms or more after it is
-   issued (run 48228738814) and the rectangle follows `WM_NCCALCSIZE` by about 1.5 ms, so a
-   commit issued here cannot land in the old rectangle and is on its way when DWM first
-   composes the new one. Run 48230774346, states runs on both runners: back here after a
+   DWM composes the new rectangle at its first composition after the window took it, with the
+   old picture (a shrink: the old picture cut, the new area see-through; DWM's own, not
+   user32's copy, run 48244763761), unless the visual's commit of the new frame has been taken
+   by then; it mostly holds the rectangle for that commit, not always. The rectangle follows
+   `WM_NCCALCSIZE` by about 1.5 ms, so a commit issued here cannot land in the old rectangle
+   and is on its way when DWM first composes the new one. When it is issued depends on the
+   Windows build (run 48247728480, 96 size changes a way on each runner): from build 22000
+   (Windows 11, Server 2025) 8 ms before DWM's next composition, which took windows-2025 from
+   5 wrong to 0 and on a real screen (a Windows 11 VM) removed the old picture seen for about
+   27 ms at a left-half snap; below it (Server 2022, Windows 10) right after the `DwmFlush`,
+   where windows-2022 had 0 wrong and the 8 ms lead 9. Run 48230774346, states runs on both runners: back here after a
    `DwmFlush`, 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025; with
    the `DwmFlush` and the visual back after `WM_SIZE`, 5 and 5 of 96; with neither, 5 and 19
    of 192. Writing the frame after `WM_SIZE` instead made the commit late for nearly half of
