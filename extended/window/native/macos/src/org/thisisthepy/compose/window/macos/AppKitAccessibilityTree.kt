@@ -105,7 +105,7 @@ class AppKitAccessibilityTree(
         for ((index, element) in elements.withIndex()) {
             val node = nodeAt[index] ?: continue
             val selected = if (element.role == ElementRole.LIST) {
-                macosAxSelectedChildren(elements, index).mapNotNull { nodeAt[it] }
+                macosAxSelectedChildren(elements, index).asList().mapNotNull { nodeAt[it] }
             } else {
                 emptyList()
             }
@@ -114,7 +114,7 @@ class AppKitAccessibilityTree(
             }
             node.selectedKids = selected
             node.linked = if (element.role == ElementRole.COMBO_BOX) {
-                macosAxLinked(elements, index).mapNotNull { nodeAt[it] }
+                macosAxLinked(elements, index).asList().mapNotNull { nodeAt[it] }
             } else {
                 emptyList()
             }
