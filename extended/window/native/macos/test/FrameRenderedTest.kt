@@ -16,7 +16,7 @@ import platform.Foundation.runMode
 import platform.posix.usleep
 
 /**
- * MacosWindow.onFrameRendered is the scene's frame on the Metal path as on paintFrame: from the
+ * MacosWindow.onFrameRendered is the scene's frame on the Metal path every frame takes: from the
  * canvas handed to the scene until its drawing is submitted. The wait for the drawable comes
  * before the canvas is handed out, so a frame may not report more than the time between begin's
  * return and close's return (compose-rust fork ask t32b).
