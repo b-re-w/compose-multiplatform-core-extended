@@ -63,7 +63,23 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
-      - name: Run the combobox ARIA test in a headless browser
+      # Karma launches a full (not headless) Chrome, as compose-tests.yml's web job does: Chrome
+      # with its system libraries, and an X server for it to open its window on.
+      - name: Setup Google Chrome
+        id: setup-chrome
+        uses: browser-actions/setup-chrome@v2
+        with:
+          chrome-version: stable
+          install-dependencies: true
+      - name: Start X Server
+        run: |
+          sudo apt-get update && sudo apt-get install -y xvfb x11-utils
+          sudo Xvfb :1 -screen 0 1920x1080x24 -extension RANDR +extension GLX &
+          export DISPLAY=:1
+          until xdpyinfo >/dev/null 2>&1; do sleep 0.1; done
+          echo "DISPLAY=:1" >> "$GITHUB_ENV"
+          echo "CHROME_BIN=${{ steps.setup-chrome.outputs.chrome-path }}" >> "$GITHUB_ENV"
+      - name: Run the combobox ARIA test in a browser
         run: |
           for attempt in 1 2 3; do
             if ./gradlew :compose:ui:ui:wasmJsBrowserTest --tests '*WebComboboxAriaTest*' \
