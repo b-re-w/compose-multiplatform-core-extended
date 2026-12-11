@@ -69,6 +69,8 @@
 #include "win32_resize.h"
 #include "win32_route.h"
 #include "win32_wheel.h"
+#include "win32_pan.h"
+#include "win32_direct_manipulation.h"
 #include "win32_keys.h"
 #include "win32_ime_text.h"
 #include "win32_caption.h"
@@ -110,6 +112,30 @@ enum {
     DXC_EVENT_POINTER_EXIT = 22,
     // A reader asked a control to do something; see the header.
     DXC_EVENT_ACCESSIBILITY_ACTION = 23,
+    // A precision touchpad's two-finger scroll as a trackpad pan (#401): the fingers went down,
+    // moved (this step's offset in client pixels in x and y, the sign of SCROLL), and lifted.
+    // Read through DirectManipulation; a window where it could not be set up sends the wheel
+    // messages Windows synthesizes as SCROLL. common's WindowEvent has the same numbers.
+    DXC_EVENT_PAN_START = 25,
+    DXC_EVENT_PAN_MOVE = 26,
+    DXC_EVENT_PAN_END = 27,
+    // FR-96: the window can no longer be seen (minimised, or the session locked), or can be
+    // seen again. Sent when the first reason begins and when the last one ends; `key_code`
+    // holds the DXC_HIDDEN_* bits still in force (0 on WINDOW_SHOWN). common's WindowEvent
+    // has the same numbers.
+    DXC_EVENT_WINDOW_HIDDEN = 28,
+    DXC_EVENT_WINDOW_SHOWN = 29,
+};
+
+// #401: this file's pan kinds are win32_pan.h's; win32_shared_test.c asserts the header's the same way.
+_Static_assert(DXC_EVENT_PAN_START == DXC_PAN_START, "PAN_START is win32_pan.h's");
+_Static_assert(DXC_EVENT_PAN_MOVE == DXC_PAN_MOVE, "PAN_MOVE is win32_pan.h's");
+_Static_assert(DXC_EVENT_PAN_END == DXC_PAN_END, "PAN_END is win32_pan.h's");
+
+// Why a window is hidden, the bits of a WINDOW_HIDDEN event's `key_code`.
+enum {
+    DXC_HIDDEN_MINIMISED = 1,
+    DXC_HIDDEN_SESSION_LOCKED = 2,
 };
 
 // Room for what an input method is composing, which is a syllable or a word and never a
@@ -419,6 +445,14 @@ struct DxcWin {
     int activation_pending;
     int moved_pending;
     int destroyed;
+    // #401: the DirectManipulation viewport a precision touchpad's contact is handed to, so its
+    // two-finger scroll is a pan with a lift; NULL where it could not be set up, and then the
+    // wheel messages Windows synthesizes for the touchpad are SCROLL.
+    dxc_dm *dm;
+    // FR-96: what hides the window (DXC_HIDDEN_* bits) as last reported, and whether it was
+    // registered for session notifications (WTSRegisterSessionNotification), to unregister.
+    int32_t hidden_reasons;
+    int session_notified;
     int counted;          // holds a place in the process-wide state until it is destroyed
     int has_position;     // the application named where the window opens
     int32_t position_x;   // screen points
@@ -866,6 +900,72 @@ static void dxc_push_event(struct dxc_event event) {
 }
 
 // ---------------------------------------------------------------------------
+// FR-96: whether the window can be seen
+// ---------------------------------------------------------------------------
+//
+// Windows has no application background. What an application can be told instead is that its
+// window cannot be seen: minimised, or behind a locked session. WINDOW_HIDDEN is queued when
+// the first of those begins and WINDOW_SHOWN when the last ends, so a player that did not ask
+// to keep playing in the background can pause and resume on them.
+
+#ifndef WM_WTSSESSION_CHANGE
+#define WM_WTSSESSION_CHANGE 0x02B1
+#endif
+#ifndef WTS_SESSION_LOCK
+#define WTS_SESSION_LOCK 0x7
+#endif
+#ifndef WTS_SESSION_UNLOCK
+#define WTS_SESSION_UNLOCK 0x8
+#endif
+// wtsapi32.h's NOTIFY_FOR_THIS_SESSION: only the session the window is in.
+#define DXC_NOTIFY_FOR_THIS_SESSION 0
+
+static void dxc_set_hidden_reason(int32_t reason, int on) {
+    int32_t before = dxc_w->hidden_reasons;
+    int32_t after = on ? (before | reason) : (before & ~reason);
+    dxc_w->hidden_reasons = after;
+    if ((before == 0) == (after == 0)) return;
+    struct dxc_event event;
+    memset(&event, 0, sizeof event);
+    event.kind = after != 0 ? DXC_EVENT_WINDOW_HIDDEN : DXC_EVENT_WINDOW_SHOWN;
+    event.key_code = after;
+    dxc_push_event(event);
+}
+
+typedef BOOL (WINAPI *dxc_wts_register_fn)(HWND, DWORD);
+typedef BOOL (WINAPI *dxc_wts_unregister_fn)(HWND);
+static dxc_wts_register_fn dxc_wts_register;
+static dxc_wts_unregister_fn dxc_wts_unregister;
+
+// wtsapi32 is loaded by name, as dwmapi and advapi32 are: no import library to link.
+static void dxc_wts_resolve(void) {
+    static int resolved;
+    if (resolved) return;
+    resolved = 1;
+    HMODULE wts = LoadLibraryW(L"wtsapi32.dll");
+    if (wts != NULL) {
+        dxc_wts_register = (dxc_wts_register_fn)(void *)GetProcAddress(wts, "WTSRegisterSessionNotification");
+        dxc_wts_unregister = (dxc_wts_unregister_fn)(void *)GetProcAddress(wts, "WTSUnRegisterSessionNotification");
+    }
+}
+
+// Asks for WM_WTSSESSION_CHANGE. Where it cannot be had, a lock is simply not reported.
+static void dxc_session_notify_start(HWND window, DxcWin *win) {
+    dxc_wts_resolve();
+    if (dxc_wts_register != NULL && dxc_wts_register(window, DXC_NOTIFY_FOR_THIS_SESSION)) {
+        win->session_notified = 1;
+    }
+}
+
+// Taken away in WM_DESTROY, while the handle is still the window's.
+static void dxc_session_notify_stop(HWND window, DxcWin *win) {
+    if (win->session_notified && dxc_wts_unregister != NULL) {
+        dxc_wts_unregister(window);
+    }
+    win->session_notified = 0;
+}
+
+// ---------------------------------------------------------------------------
 // Accessibility: UI Automation
 // ---------------------------------------------------------------------------
 //
@@ -1013,6 +1113,8 @@ struct DxcRootProvider {
     int32_t child_count;
     // The scene id of the element that had focus at the last push, or -1.
     int32_t focused_id;
+    // The scene id of the option the focused combobox pointed at at the last push, or -1 (#419).
+    int32_t active_option_id;
 };
 
 // Forward declarations of vtable functions.
@@ -2174,6 +2276,7 @@ static void dxc_rebuild_children(DxcRootProvider *root,
     if (count <= 0) {
         dxc_release_children(root);
         root->focused_id = -1;
+        root->active_option_id = -1;
         return;
     }
     DxcProvider **children = (DxcProvider **)calloc((size_t)count, sizeof(DxcProvider *));
@@ -2239,11 +2342,23 @@ static void dxc_rebuild_children(DxcRootProvider *root,
 
     int32_t focused = dxc_uia_focused(elements, count);
     int32_t focused_id = focused >= 0 ? elements[focused].id : -1;
+    int32_t focus_stayed = focused_id == root->focused_id;
     if (focused_id != root->focused_id) {
         root->focused_id = focused_id;
         if (listening && focused >= 0) {
             UiaRaiseAutomationEvent((IRawElementProviderSimple *)&children[focused]->simple_vtbl,
                                     UIA_AutomationFocusChangedEventId);
+        }
+    }
+    // #419: a focused combobox that now points at another option, while focus stays in it,
+    // says so on the option, which Narrator reads as the item it moved to.
+    int32_t option = dxc_uia_active_option(elements, count, focused);
+    int32_t option_id = option >= 0 ? elements[option].id : -1;
+    if (option_id != root->active_option_id) {
+        root->active_option_id = option_id;
+        if (listening && focus_stayed && option >= 0) {
+            UiaRaiseAutomationEvent((IRawElementProviderSimple *)&children[option]->simple_vtbl,
+                                    UIA_SelectionItem_ElementSelectedEventId);
         }
     }
 }
@@ -2272,6 +2387,7 @@ static DxcRootProvider *dxc_ensure_root_provider(HWND window) {
     root->ref_count = 1;
     root->window = window;
     root->focused_id = -1;
+    root->active_option_id = -1;
     dxc_root_provider = root;
     return root;
 }
@@ -2470,6 +2586,28 @@ static void dxc_push_scroll(float x, float y) {
     record.modifiers = dxc_held_modifiers();
     record.time_millis = dxc_message_time();
     dxc_push_event(record);
+}
+
+/**
+ * A pan record from the window's DirectManipulation viewport (win32_direct_manipulation.h),
+ * which calls this from inside IDirectManipulationUpdateManager::Update, not from a message:
+ * the time is GetTickCount, the clock GetMessageTime counts on, since the last message's time
+ * would be stale. The held buttons and modifiers are written as a scroll's are.
+ */
+static void dxc_push_pan(void *context, int32_t kind, float x, float y) {
+    DxcWin *win = (DxcWin *)context;
+    struct dxc_event record;
+    memset(&record, 0, sizeof record);
+    record.kind = kind;
+    record.x = x;
+    record.y = y;
+    record.buttons = dxc_pressed_buttons();
+    record.modifiers = dxc_held_modifiers();
+    record.time_millis = (int64_t)(uint32_t)GetTickCount();
+    DxcWin *outer = dxc_w;
+    dxc_w = win;
+    dxc_push_event(record);
+    dxc_w = outer;
 }
 
 static void dxc_push_key_held(int32_t kind, WPARAM key, int32_t modifiers) {
@@ -4345,6 +4483,19 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         dxc_push_scroll(scroll_x, scroll_y);
         return 0;
     }
+    case DM_POINTERHITTEST: {
+        // #401: a precision touchpad's contact goes to the viewport, which reports the fingers
+        // going down, moving and lifting, and Windows stops synthesizing wheel messages for it.
+        // Any other pointer, and a window with no viewport, keeps the default.
+        UINT32 id = GET_POINTERID_WPARAM(wparam);
+        POINTER_INPUT_TYPE type;
+        if (!GetPointerType(id, &type)) type = PT_POINTER;
+        if (type == PT_TOUCHPAD && dxc_w->dm != NULL) {
+            dxc_dm_set_contact(dxc_w->dm, id);
+            return 0;
+        }
+        break;
+    }
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
     case WM_KEYUP:
@@ -4614,6 +4765,12 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         break;
     case WM_SIZE:
         dxc_w->moved_pending = 1;
+        dxc_dm_resize(dxc_w->dm, (int32_t)LOWORD(lparam), (int32_t)HIWORD(lparam));
+        // FR-96: minimised hides the window; restored or maximised shows it again. Other kinds
+        // (SIZE_MAXSHOW, SIZE_MAXHIDE) are about other windows and change nothing.
+        if (wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED || wparam == SIZE_MAXIMIZED) {
+            dxc_set_hidden_reason(DXC_HIDDEN_MINIMISED, wparam == SIZE_MINIMIZED);
+        }
         dxc_state_marks[DXC_STATE_SIZE] = dxc_now_ms();
         if (wparam != dxc_last_size_kind &&
             (wparam == SIZE_MAXIMIZED || wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED)) {
@@ -4695,6 +4852,13 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             dxc_apply_color_scheme(window);
         }
         break;
+    case WM_WTSSESSION_CHANGE:
+        // FR-96: the session this window is in was locked or unlocked. Every other change
+        // (connects, logons, remote control) says nothing about whether it can be seen.
+        if (wparam == WTS_SESSION_LOCK || wparam == WTS_SESSION_UNLOCK) {
+            dxc_set_hidden_reason(DXC_HIDDEN_SESSION_LOCKED, wparam == WTS_SESSION_LOCK);
+        }
+        return 0;
     case WM_CLOSE:
         // The application decides when a window goes where it has asked to be told: it hears
         // the request, and closes the window itself or leaves it open. A window nobody asked
@@ -4706,6 +4870,9 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         DestroyWindow(window);
         return 0;
     case WM_DESTROY:
+        dxc_dm_release(dxc_w->dm);
+        dxc_w->dm = NULL;
+        dxc_session_notify_stop(window, dxc_w);
         // The native views are the caller's: taken out before the window's children are
         // destroyed with it, which happens after this message (every child still exists
         // while it is handled).
@@ -4796,6 +4963,42 @@ static LRESULT CALLBACK dxc_native_window_proc(HWND window, UINT message, WPARAM
  * else would be a pump the window never hears. Run when the queue has nothing left, which
  * is twice a frame: once to fill it and once to find it empty.
  */
+/** Whether any window is in a touchpad gesture (dxc_dm_live): between its begin and its lift. */
+static int dxc_any_dm_live(void) {
+    for (int32_t index = 0; index < DXC_MAX_WINDOWS; index++) {
+        DxcWin *win = (DxcWin *)dxc_table.states[index];
+        if (win != NULL && dxc_dm_live(win->dm)) return 1;
+    }
+    return 0;
+}
+
+/** Updates the DirectManipulation viewport of every window in a touchpad gesture, once. */
+static void dxc_dm_turn(void) {
+    for (int32_t index = 0; index < DXC_MAX_WINDOWS; index++) {
+        DxcWin *win = (DxcWin *)dxc_table.states[index];
+        if (win != NULL && dxc_dm_live(win->dm)) dxc_dm_update(win->dm);
+    }
+}
+
+/** One display period in milliseconds (DwmGetCompositionTimingInfo), else 16. */
+static DWORD dxc_display_period_millis(void) {
+    static int looked;
+    static dxc_dwm_timing_fn timing_of;
+    if (!looked) {
+        looked = 1;
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) timing_of = (dxc_dwm_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+    }
+    DWM_TIMING_INFO timing;
+    memset(&timing, 0, sizeof timing);
+    timing.cbSize = sizeof timing;
+    if (timing_of != NULL && SUCCEEDED(timing_of(NULL, &timing)) && timing.rateRefresh.uiNumerator != 0) {
+        DWORD period = (DWORD)(1000u * timing.rateRefresh.uiDenominator / timing.rateRefresh.uiNumerator);
+        if (period > 0) return period;
+    }
+    return 16;
+}
+
 static void dxc_pump_messages(void) {
     MSG message;
     while (PeekMessageW(&message, NULL, 0, 0, PM_REMOVE)) {
@@ -4829,6 +5032,12 @@ void dxc_native_pump(double seconds) {
         dxc_pump_waits(dxc_table.count, dxc_micros_now(), dxc_last_pump_end_micros,
                        DXC_PUMP_QUIET_MICROS)) {
         DWORD wait = (DWORD)(seconds * 1000.0 + 0.5);
+        // DirectManipulation posts nothing between updates, so during a touchpad gesture the
+        // wait is no longer than a frame, or an idle host's long timeout would hold the pan.
+        if (dxc_any_dm_live()) {
+            DWORD period = dxc_display_period_millis();
+            if (wait > period) wait = period;
+        }
         if (wait > 0) {
             // Returns at once where something is already waiting, which is what the last
             // flag asks for. Without it a message that arrived before this call would be
@@ -4837,6 +5046,10 @@ void dxc_native_pump(double seconds) {
         }
     }
     dxc_pump_messages();
+    // One DirectManipulation update a turn for each window in a touchpad gesture (#401), as
+    // Chromium updates once a frame; the viewport's handler pushes pan records inside it,
+    // and this same turn drains them.
+    dxc_dm_turn();
     dxc_follow_turn();
     // Where the keyboard went in this turn, and what the native views were asked for with no
     // frame drawn since.
@@ -6234,6 +6447,8 @@ static int32_t dxc_open_window(
     if (window == NULL) {
         return 2;
     }
+    // FR-96: told when the session locks, so the window can say it cannot be seen.
+    dxc_session_notify_start(window, dxc_w);
 
     // The size that was asked for is in points, and the window was made in whatever
     // Windows took those numbers to be. Now that there is a window there is a monitor to
@@ -6598,6 +6813,22 @@ static int32_t dxc_open_window(
     }
 
     dxc_accept_files(window);
+    // After OleInitialize above: DirectManipulation's objects live in this thread's apartment.
+    {
+        RECT client;
+        GetClientRect(window, &client);
+        const char *failed_call = "";
+        long failed_hr = 0;
+        dxc_w->dm = dxc_dm_create(window, (int32_t)(client.right - client.left), (int32_t)(client.bottom - client.top),
+                                  dxc_push_pan, dxc_w, &failed_call, &failed_hr);
+        // DirectManipulation is on every supported Windows (1809 and later), so this is a bug and
+        // not a mode: logged once, for the window it happened to, and the touchpad stays SCROLL.
+        if (dxc_w->dm == NULL) {
+            fprintf(stderr, "compose-rust: error: DirectManipulation %s failed hr=0x%08lx; trackpad stays SCROLL\n",
+                    failed_call, (unsigned long)failed_hr);
+            fflush(stderr);
+        }
+    }
     ShowWindow(window, SW_SHOW);
     SetForegroundWindow(window);
     SetFocus(window);

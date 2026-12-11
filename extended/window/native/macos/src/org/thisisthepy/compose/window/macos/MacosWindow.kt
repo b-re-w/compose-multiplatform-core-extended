@@ -165,6 +165,9 @@ class MacosWindow(
     // Which modifier keys are down, for flagsChanged:, which says only that one changed.
     private val modifierKeys = org.thisisthepy.compose.window.AppKitModifierKeys()
 
+    // Whether a trackpad pan is open in the view, for scrollWheel: (#401).
+    private val scrollGesture = org.thisisthepy.compose.window.AppKitScrollGesture()
+
     /**
      * Stands in for the view's input context, for a test that has to know what the input
      * method answers a key with. Null is the system's input method.
@@ -255,6 +258,7 @@ class MacosWindow(
         if (closed) return
         closed = true
         host = null
+        scrollGesture.clear()
         clock.close()
         metal.close()
         window.delegate = null
@@ -270,21 +274,14 @@ class MacosWindow(
 
     val resizeStats = ResizeStats()
 
+    /**
+     * How long the scene's frame took, in nanoseconds, once per drawn frame: from the moment the
+     * scene is handed its canvas until its drawing has been flushed and submitted to the GPU.
+     * It is the scene's own cost, the same for every frame drawn (the display clock's, a live
+     * resize's). Not counted: waiting for the next drawable, the command buffer's commit and
+     * schedule, and the present, which follow the compositor rather than the scene.
+     */
     var onFrameRendered: ((nanos: Long) -> Unit)? = null
-
-    internal fun paintFrame(canvas: Canvas, widthInPixels: Int, heightInPixels: Int) {
-        val size = IntSize(widthInPixels, heightInPixels)
-        measured = size
-        val begun = kotlin.time.TimeSource.Monotonic.markNow()
-        host?.renderTo(canvas, widthInPixels, heightInPixels, window.backingScaleFactor.toFloat())
-        onFrameRendered?.invoke(begun.elapsedNow().inWholeNanoseconds)
-        val scale = window.backingScaleFactor
-        view.frame.useContents {
-            resizeStats.presentAgainst(
-                widthInPixels, heightInPixels, (this.size.width * scale).toInt(), (this.size.height * scale).toInt(),
-            )
-        }
-    }
 
     /**
      * Asks for one frame on the window's next display tick (docs/frame-clock.md). Any number of
@@ -807,30 +804,30 @@ class MacosWindow(
         // what is under the last place it was told. A scroll before any (the window opened
         // under a pointer that has not moved since) first tells it where the pointer is now.
         //
-        // The travel is in lines, a positive y asking for what is below and a positive x for
-        // what is to the right (the convention WindowEvent.SCROLL documents). AppKit's
-        // scrollingDelta points the other way and counts lines for a wheel and points for a
-        // trackpad; ten points count as one line.
+        // A wheel's travel is in lines, a positive y asking for what is below and a positive x
+        // for what is to the right (the convention WindowEvent.SCROLL documents). AppKit's
+        // scrollingDelta points the other way. A trackpad gesture, which has a phase, is a pan
+        // in pixels with the same sign (WindowEvent.PAN_MOVE, docs/trackpad-pan.md).
         override fun scrollWheel(event: NSEvent) {
             val shown = this.window
             if (!pointerPlaced && shown != null) {
                 val now = scenePoint(this, shown.mouseLocationOutsideOfEventStream, shown.backingScaleFactor)
                 postPointerAt(event, WindowEvent.POINTER_MOVE, now)
             }
-            val divisor = if (event.hasPreciseScrollingDeltas) 10f else 1f
-            onEvent?.invoke(
-                WindowEvent(
-                    kind = WindowEvent.SCROLL,
-                    x = (-event.scrollingDeltaX.toFloat() / divisor),
-                    y = (-event.scrollingDeltaY.toFloat() / divisor),
-                    buttons = NSEvent.pressedMouseButtons.toInt(),
-                    modifiers = event.modifierFlags.toInt(),
-                    keyCode = 0,
-                    codePoint = 0,
-                    text = "",
-                    timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
-                ),
+            // A wheel is SCROLL in lines, a trackpad gesture a pan in pixels with a lift, and its
+            // momentum nothing: decided in common (appKitScroll), as the GraalVM window does.
+            val records = scrollGesture.heard(
+                phase = event.phase.toInt(),
+                momentumPhase = event.momentumPhase.toInt(),
+                precise = event.hasPreciseScrollingDeltas,
+                deltaX = event.scrollingDeltaX,
+                deltaY = event.scrollingDeltaY,
+                scale = shown?.backingScaleFactor ?: 1.0,
+                buttons = NSEvent.pressedMouseButtons.toInt(),
+                modifiers = event.modifierFlags.toInt(),
+                timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
             )
+            for (record in records) onEvent?.invoke(record)
         }
 
         override fun menuForEvent(event: NSEvent): NSMenu? = null

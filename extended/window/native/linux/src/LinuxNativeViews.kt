@@ -3,6 +3,7 @@
 package org.thisisthepy.compose.window.linux
 
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.IntVar
 import kotlinx.cinterop.LongVar
 import kotlinx.cinterop.MemScope
 import kotlinx.cinterop.ULongVar
@@ -11,7 +12,6 @@ import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.set
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.toCValues
 import kotlinx.cinterop.value
 import org.thisisthepy.compose.window.FocusAnswer
 import org.thisisthepy.compose.window.NativeViewRegion
@@ -191,14 +191,19 @@ internal class LinuxNativeViewsBackend(private val owner: X11Window) : NativeVie
             val shape = if (region.holes.any { it.rect.intersects(bounds) }) region.visibleRects() else null
             if (shape != slot.shape) flags = flags or DXC_NATIVE_VIEW_SET_SHAPE
             if (flags != 0) {
-                // The shape as words, four to a rectangle; null clears it.
+                // The shape as words, four to a rectangle; null clears it. An empty shape (holes
+                // over the whole slot) must still be a pointer, never null, or the C clears the
+                // shape and the whole slot shows: so the buffer always has room for one rectangle.
                 val words = shape?.flatMap { listOf(it.x, it.y, it.width, it.height) }?.toIntArray()
                 val answer = memScoped {
+                    val buffer = words?.let { w ->
+                        allocArray<IntVar>(maxOf(w.size, 4)).also { b -> w.forEachIndexed { i, v -> b[i] = v } }
+                    }
                     dxc_native_view_place(
                         display, top, slot.child, slot.container, flags,
                         bounds.x, bounds.y, bounds.width, bounds.height,
                         childRect.x, childRect.y, childRect.width, childRect.height,
-                        words?.toCValues(), shape?.size ?: 0,
+                        buffer, shape?.size ?: 0,
                     )
                 }
                 slot.childRect = childRect

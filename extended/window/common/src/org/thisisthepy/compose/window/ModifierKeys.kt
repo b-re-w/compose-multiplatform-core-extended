@@ -76,7 +76,8 @@ class HeldModifiers {
         val bit = ModifierKeys.bitOf(event.keyCode)
         val key = event.kind == WindowEvent.KEY_DOWN || event.kind == WindowEvent.KEY_UP
         val pointer = event.kind == WindowEvent.POINTER_MOVE || event.kind == WindowEvent.POINTER_DOWN ||
-            event.kind == WindowEvent.POINTER_UP || event.kind == WindowEvent.SCROLL
+            event.kind == WindowEvent.POINTER_UP || event.kind == WindowEvent.SCROLL ||
+            event.kind == WindowEvent.PAN_START || event.kind == WindowEvent.PAN_MOVE || event.kind == WindowEvent.PAN_END
         when {
             key && bit != 0 -> {
                 if (event.kind == WindowEvent.KEY_DOWN) down += event.keyCode else down -= event.keyCode
