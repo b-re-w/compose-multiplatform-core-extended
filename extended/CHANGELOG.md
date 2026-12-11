@@ -67,20 +67,90 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   Basic Render Driver, which the GitHub Windows runners list without the software flag, counts
   as no hardware adapter.
 
-### Base and coordinates
+- **Feature.** A combobox, its list box and its options reach every screen reader with the
+  active option: UIA `ComboBox` / `List` / `ListItem` with a `SelectionItem_ElementSelected` event
+  on the active option, AT-SPI `ROLE_COMBO_BOX` / `ROLE_LIST_BOX` / `ROLE_LIST_ITEM` with
+  `active-descendant-changed`, web `role="combobox"` / `listbox` / `option` with
+  `aria-expanded` and `aria-activedescendant`, and macOS `AXSelectedChildren` and
+  `AXLinkedUIElements` in both macOS windows. One rule in common (`activeOptionIndex`) decides the option from the
+  combobox's value; see `window/docs/combobox-accessibility.md` (#419, DarkPyonix/compose-rust#942).
+  On Windows a UI Automation client reads a real window's combobox, list box and options and
+  the `SelectionItem_ElementSelected` event in CI (`win32_uia_combobox_gate`).
 
-- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
-  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
-  consumer moves its one version and builds with Kotlin 2.4.20.
-- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
-  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
-  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
-  fork ships, Linux and MinGW included.
-- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
-  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+- **Fix.** `MacosWindow.onFrameRendered` has one meaning on every path: the scene's frame, from
+  the canvas handed to the scene to its drawing flushed and submitted. A display-clock frame used
+  to count from before `nextDrawable` to after the present, the compositor's wait included
+  (2.6-17.6 ms medians against 0.06-0.37 ms for the same scene), so numbers from the two paths
+  could not be compared. (compose-rust fork ask t32b)
+
+## 1.13.0-rc01-ext.2 (2026-12-05)
+
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Fix.** Opening a link on the desktop no longer reaches `java.awt.Desktop` when the toolkit is
+  off. `createPlatformUriHandler()` returns `DesktopUriHandler` only when
+  `ExtendedAwt.available`; otherwise `CommandUriHandler`, which runs `xdg-open`, `open` or
+  `rundll32 url.dll,FileProtocolHandler`. A GraalVM native image built with `-Dcompose.awt=false`
+  no longer fails on Linux (`ParsingError` in `Desktop.isDesktopSupported`) or on macOS
+  (forbidden `java.awt.Component`) when a text link is clicked. (#403, DarkPyonix/compose-rust#1176)
+- **Feature.** An embedder can scroll by the mouse wheel as a scrollable does:
+  `mouseWheelScrollDelta(event, bounds)` gives the delta and `MouseWheelScrollRun(node, dispatch)`
+  runs a wheel run to its end, both `@InternalFoundationApi` (#371, #377).
+- **Fix.** A trackpad pull at a scrollable's edge reaches nested scroll (`onPostScroll`) and the
+  `OverscrollEffect`, as a touch drag does; the wheel is unchanged (#372, #378,
+  DarkPyonix/compose-rust#1116).
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** A trackpad scroll is a pan with a lift: the macOS windows (Kotlin/Native and
+  GraalVM) and the Windows window send `WindowEvent.PAN_START`, `PAN_MOVE` and `PAN_END` (25, 26,
+  27) instead of `SCROLL`, and the scene hands them to Compose as `PanStart`, `PanMove` and
+  `PanEnd` at the pointer, so a scrollable moves with the fingers and flings on the lift. macOS
+  reads NSEvent's `phase` and drops the momentum after the lift (it no longer scrolls a second
+  time); the decision is common's `appKitScroll`, used by both windows (the GraalVM window's
+  queue carries a raw `scrollWheel:` record, kind 64, decided at drain). Windows reads a precision
+  touchpad through DirectManipulation (`c/win32_direct_manipulation.cpp`, `c/win32_pan.h`); DirectManipulation is on every supported Windows, so a failure to set it up is an error: the window
+  logs `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` once, and the touchpad stays `SCROLL`. A mouse wheel is `SCROLL` as before, and Linux X11 is unchanged. Consumers that link
+  `dxc_win32_window.lib` themselves add `win32_direct_manipulation.obj`. See
+  `window/docs/trackpad-pan.md`. (#401, DarkPyonix/compose-rust#1116)
+
+- **Feature.** The Windows window has the system media transport controls: the media keys and
+  the Now Playing flyout (`c/win32_media_controls.c`, `dxc_media_controls_*`), for both the
+  Kotlin/Native cinterop and the GraalVM image (`Win32MediaControls`, `@InternalWindowApi`).
+  The application starts them once its window is shown, gives them what plays, and drains
+  play, pause, seek and skip presses on its UI thread after the wake it registered with
+  `dxc_media_controls_set_wake`. Nothing changes for an application that does not call them.
+  (DarkPyonix/compose-rust#1168)
+
+- **Feature.** The Windows window says when it cannot be seen: `WindowEvent.WINDOW_HIDDEN` when it
+  is minimised or its session is locked, and `WindowEvent.WINDOW_SHOWN` when it is restored or
+  maximised and unlocked again, with the reasons (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`) in
+  `keyCode`. Both the Kotlin/Native and the GraalVM window send them, from the one C window. It reports
+  the window's state only: under FR-96 a desktop player keeps playing while its window is hidden
+  or minimised (only iOS and Android pause in the background). The session lock comes from `WTSRegisterSessionNotification`, loaded from
+  `wtsapi32.dll` by name (nothing new to link) and unregistered when the window is destroyed (#387).
+- **Fix.** The Kotlin/Native X11 window's `pump(ms)` also waits on the default GLib main
+  context and dispatches what it has ready in the same call, after the X read and before
+  delivery, so a WebKitGTK view's events (load finished, script messages) are no longer a turn
+  late (#358). GLib is found with `dlopen(RTLD_NOLOAD)` and used only when the process has
+  loaded it; it is not linked, and without it the pump is unchanged. A pump from inside a GLib
+  callback does not iterate GLib again, and a context another thread owns is left alone. An
+  application that links `native-linux` links `-ldl -lpthread` (empty on glibc 2.34 and later).
+- **Feature.** Both X11 windows, Kotlin/Native and GraalVM, take
+  `pump(timeoutMillis, extraDescriptors: IntArray)`: the descriptors join the same poll as the X
+  connection with `POLLIN`, a readable one ends the wait, and the pump never reads them. This is
+  what an app loop waits on a WebView host's `pollDescriptors()` with (compose-rust #1127).
+  `pump(timeoutMillis)` is the same call with no descriptors. The GraalVM C library exports
+  `dxc_native_pump_fds(double, int32_t *fds, int32_t count)`, which `dxc_native_pump` now
+  delegates to; its wait is a `poll` rather than a `select`, so a descriptor above
+  `FD_SETSIZE` is waited on too.
+- **Feature.** The GraalVM X11 window places native views, as the Kotlin/Native one does:
+  `X11Window.nativeViews`, over linux-shared's `x11_native_views.c` bound with `@CFunction`
+  (#362). A native image with `graalvm-linux` compiles that file in and links `-lXext` beside
+  `-lX11 -lGL`; `-lXext` is required, for the SHAPE calls, and the server needs SHAPE 1.1, as on
+  Kotlin/Native. Focus is what the server says: a view taking the focus no longer unfocuses the
+  window, and `onFocusChanged` and `isKey` follow the top-level window. `close` detaches every
+  view, in the order attached, before the window closes, and `parentHandle` is 0 after it.
 - **New.** The OS webview host (`docs/webview-host.md`, #332). `common` has `WebViewHost`,
   `WebView` and the page's bridge script (`window.darkpyonix.postMessage` and its `message`
   event). The new module `apple-webview` (`apple-webview`) has `AppleWebViewHost`,
@@ -131,6 +201,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   and the GraalVM X11 window compiles into its image (#374). An application that links
   `native-linux` links `-lX11 -lXext`; `-lXext` is required, for the SHAPE calls. The trap is one
   X error handler per process that chains to the one before it.
+- **Fix.** A Kotlin/Native X11 native view whose holes cover all of it no longer shows whole: its
+  container's drawing and input shapes are empty, as the GraalVM window's are (#379). The empty
+  shape now reaches `dxc_native_view_place` as a non-NULL buffer with a count of 0, which its
+  header documents apart from NULL, which clears the shape.
 - **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
   backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
   share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).
@@ -138,6 +212,44 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   with no caller outside this repository. Use the `NativeViews` interface that
   `Win32NativeWindow.nativeViews` and `Win32GraalWindow.nativeViews` return; `attached` and
   `detachAll` are the window's own business now, done on close (#363).
+- **Feature.** The GraalVM macOS window places native views, as the Kotlin/Native one does:
+  `nativeViews` slots above the scene, on a plain root view that holds the Metal view (#364, #380).
+- **Performance.** While a screen reader listens, the scene tells it only what changed: a
+  semantics change describes that owner's tree again, a layout change only the nodes under it,
+  and a frame with neither describes nothing (`WindowPlatform.updateAccessibility`).
+  `AccessibilityCache` is removed, and `describeForReaders()` loses its unused `drew` argument
+  (#367, #370, DarkPyonix/compose-rust#1148).
+- **Fix.** The macOS Kotlin/Native window draws from one clock per window, the display's
+  (`WindowPlatform.drawsOnDisplayClock`), so an animation no longer draws faster than the
+  display refreshes (#365, #366, DarkPyonix/compose-rust#1144).
+- **Removed.** The macOS window's own semantics walk (`NativeSemantics` and its helpers), which
+  nothing called. `DeclaredElementRoles` stays (#369).
+- **Fix.** The macOS vertical resize probe accepts only a full-height marker square, not a sliver
+  caught mid-step (#393, #394).
+
+### Building the fork
+
+- **Fix.** Node comes from nodejs.org and Yarn from its GitHub releases, and from nowhere else, so
+  Maven Central's `429 Too Many Requests` no longer fails the Web builds (#376, #391).
+- **Fix.** `extended/skiko/build-skiko-mingw.sh` no longer overflows the stack in
+  `maven-mirror.init.gradle`: the Centrals it adds back are known by identity, not name (#352).
+
+## 1.13.0-rc01-ext.1 (2026-12-03)
+
+### Base and coordinates
+
+- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
+  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
+  consumer moves its one version and builds with Kotlin 2.4.20.
+- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
+  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
+  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
+  fork ships, Linux and MinGW included.
+- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
+  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+
+### Window modules (`org.thisisthepy.compose.window`)
+
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the
@@ -250,10 +362,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the content's rectangle on the screen with the control placed from its top
   (`axScreenRect`), whatever the parent view's flip. The GraalVM window converts through its
   own flipped view and was right. (DarkPyonix/compose-rust#937)
-
-## 1.11.1-ext.6 (2026-11-23)
-
-### Window modules (`org.thisisthepy.compose.window`)
 
 - **Change.** The Windows window's toasts no longer call `compose_rust_renderer_request_frame`,
   a renderer's symbol every application had to define (EXT-WIN-13). An application gives

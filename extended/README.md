@@ -123,7 +123,7 @@ says so), so any Compose application can open a window through it.
 | `android-webview` | `org.thisisthepy.compose.window:android-webview` | Android | `AndroidWebViewHost`: android.webkit.WebView behind `common`'s `WebViewHost`, under the same `NativeWebViewHost` as the other systems, with androidx.webkit for document-start scripts, origin-aware messages and named profiles. `viewOf(handle)` gives the `WebView` to place |
 | `graalvm/graalvm-webview` | `org.thisisthepy.compose.window:graalvm-webview` | JVM (native image) | `GraalWebViewHost`: the webview host for the native image, every system's webview C (`dxc_webview.h`) called by name. What an image links on each system is in its README |
 
-Each is at the fork's one version, `1.13.0-rc01-ext.1`. The "Extended window publish" workflow publishes them to the local
+Each is at the fork's one version, `1.13.0-rc01-ext.2`. The "Extended window publish" workflow publishes them to the local
 Maven repository the way compose-rust consumes them; `native/linux` joins it in
 [#111](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/111). Nothing is on a public repository yet. The Windows window,
 `windows-shared`, is open in [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32).
@@ -167,6 +167,15 @@ material shows through. It is provisional
 ([#233](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/233)). The
 alternative not taken is a separate blur window behind the main one, which keeps the live
 blur but adds a second window to order, move and resize with the first.
+
+### Linux native views
+
+Both X11 windows, `native/linux` and `graalvm/graalvm-linux`, place native views through one C
+file, `window/linux-shared/c/x11_native_views.c` (`window/docs/linux-native-views.md`). Its SHAPE
+calls are libXext's, so an application links `-lX11 -lXext`, and a GraalVM native image that
+carries `graalvm-linux` links `-lX11 -lXext -lGL` with `x11_window.c` and `x11_native_views.c`
+compiled in. The X server needs SHAPE 1.1, checked when the first view is attached: without it
+no view is attached, and the window says so once on standard error.
 
 ### macOS window diagnostics
 
@@ -341,14 +350,14 @@ version differ. [`COORDINATES.md`](COORDINATES.md) lists every coordinate.
 
 | What | Coordinate |
 |---|---|
-| Compose modules | `org.thisisthepy.compose.<group>:<artifact>:1.13.0-rc01-ext.1`, for example `org.thisisthepy.compose.ui:ui:1.13.0-rc01-ext.1` and its `ui-desktop`, `ui-linuxx64`, `ui-mingwx64`, `ui-macosarm64` targets |
-| Material 3 | `org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.1` |
-| Libraries JetBrains publishes as `org.jetbrains.androidx.*` | `org.thisisthepy.compose.androidx.<library>`, for example `org.thisisthepy.compose.androidx.navigation:navigation-compose:1.13.0-rc01-ext.1` |
-| Runtime and `runtime-saveable` | `org.thisisthepy.compose.runtime:runtime:1.13.0-rc01-ext.1` and the others: stubs with no classes that point at `androidx.compose.runtime`, as JetBrains' do |
-| The window modules | `org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.1` |
-| skiko for `mingwX64` | `org.thisisthepy.compose.skiko:skiko-mingwx64:1.13.0-rc01-ext.1`, with its C++ half, Skia and the ICU data as its `msvc` zip; Compose's mingwX64 modules depend on it |
+| Compose modules | `org.thisisthepy.compose.<group>:<artifact>:1.13.0-rc01-ext.2`, for example `org.thisisthepy.compose.ui:ui:1.13.0-rc01-ext.2` and its `ui-desktop`, `ui-linuxx64`, `ui-mingwx64`, `ui-macosarm64` targets |
+| Material 3 | `org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.2` |
+| Libraries JetBrains publishes as `org.jetbrains.androidx.*` | `org.thisisthepy.compose.androidx.<library>`, for example `org.thisisthepy.compose.androidx.navigation:navigation-compose:1.13.0-rc01-ext.2` |
+| Runtime and `runtime-saveable` | `org.thisisthepy.compose.runtime:runtime:1.13.0-rc01-ext.2` and the others: stubs with no classes that point at `androidx.compose.runtime`, as JetBrains' do |
+| The window modules | `org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.2` |
+| skiko for `mingwX64` | `org.thisisthepy.compose.skiko:skiko-mingwx64:1.13.0-rc01-ext.2`, with its C++ half, Skia and the ICU data as its `msvc` zip; Compose's mingwX64 modules depend on it |
 | The Compose runtime that runs | `androidx.compose.runtime:runtime` at `1.13.0-rc01` (Google's), as with JetBrains' Compose 1.13.0-rc01 |
-| skiko-awt with the AWT switch | `org.thisisthepy.compose.skiko:skiko-awt:1.13.0-rc01-ext.1`, from `extended/skiko/build-skiko-awt.sh`, standing in for `org.jetbrains.skiko:skiko-awt` |
+| skiko-awt with the AWT switch | `org.thisisthepy.compose.skiko:skiko-awt:1.13.0-rc01-ext.2`, from `extended/skiko/build-skiko-awt.sh`, standing in for `org.jetbrains.skiko:skiko-awt` |
 
 The runtime's classes are Google's. This fork changes nothing under `compose/runtime` relative
 to the JetBrains release it starts from, and JetBrains' own `org.jetbrains.compose.runtime:runtime:1.13.0-rc01`
@@ -358,7 +367,7 @@ beside it would be the same classes twice, so `extended/compose/consumer-check` 
 coordinate: on the JVM and on every Kotlin/Native target the runtime must come from
 `androidx.compose.runtime` at that version and from nothing in the fork's or JetBrains' group.
 
-Everything is on one version line, `<Compose Multiplatform version>-ext.<N>` (`1.13.0-rc01-ext.1`):
+Everything is on one version line, `<Compose Multiplatform version>-ext.<N>` (`1.13.0-rc01-ext.2`):
 the Compose libraries and every other library line, the window modules, skiko-awt and the
 Gradle plugin, so a consumer pins one set. `N` counts this fork's releases on that Compose. The
 upstream version each artifact's sources are is in its POM's description. A local build that is
@@ -389,8 +398,8 @@ dependencyResolutionManagement {
 kotlin {
     linuxX64()
     sourceSets.commonMain.dependencies {
-        implementation("org.thisisthepy.compose.foundation:foundation:1.13.0-rc01-ext.1")
-        implementation("org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.1")
+        implementation("org.thisisthepy.compose.foundation:foundation:1.13.0-rc01-ext.2")
+        implementation("org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.2")
     }
 }
 ```

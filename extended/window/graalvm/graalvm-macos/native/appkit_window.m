@@ -74,7 +74,18 @@ enum {
     // An entry of the text edit menu the window put up on a right click was chosen. The
     // key_code field says which, as the id the menu was described with.
     DXC_EVENT_MENU_COMMAND = 17,
+
+    // A scrollWheel: as AppKit gave it, decided on the Kotlin side (AppKitScrollGesture), which
+    // makes it a SCROLL, a trackpad pan (PAN_START, PAN_MOVE, PAN_END) or nothing, as the
+    // Kotlin/Native window does (#401). C-only, outside the shared numbers, as X11's
+    // DXC_EVENT_TEXT_PASTE is: x and y are scrollingDeltaX and scrollingDeltaY, key_code the
+    // phase, code_point the momentum phase, and buttons carries DXC_SCROLL_PRECISE.
+    DXC_EVENT_APPKIT_SCROLL = 64,
 };
+
+// Set in a DXC_EVENT_APPKIT_SCROLL's buttons when the deltas are precise (points, not lines).
+// Above every button bit. AppKitWindow.kt's SCROLL_PRECISE is the same.
+#define DXC_SCROLL_PRECISE (1 << 24)
 
 // Set in `buttons` on a press or release of a button other than the primary. The buttons
 // held down cannot say which one was let go. The same values as WindowEvent.SECONDARY_BUTTON,
@@ -628,6 +639,56 @@ int32_t dxc_native_window_take_close_requested(void) {
     return atomic_exchange(&dxc_window_close_requested, false) ? 1 : 0;
 }
 
+/**
+ * The window's content view: a plain layer-backed view the Metal view fills and the native
+ * view slots hang from, above it (appkit_native_views.h). The Metal view is layer-hosting (it
+ * sets its own CAMetalLayer), and AppKit supports no subviews of such a view, so the slots
+ * cannot hang from it. Not flipped: a slot's frame is flipped against its height.
+ */
+@interface DxcSlotRoot : NSView
+@end
+
+static void dxc_nv_reflow(void);
+
+@implementation DxcSlotRoot
+- (BOOL)isOpaque { return NO; }
+// A slot is placed in pixels from the top left; points and the flip change with the window's
+// scale and the root's height, so each slot is placed again from the region it was last given.
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    dxc_nv_reflow();
+}
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    dxc_nv_reflow();
+}
+@end
+
+/** The Metal view of [window]: the bottom view of its slot root, nil for any other window. */
+static DxcView *dxc_scene_view(NSWindow *window) {
+    NSView *content = window.contentView;
+    if ([content isKindOfClass:[DxcView class]]) return (DxcView *)content;
+    if (![content isKindOfClass:[DxcSlotRoot class]]) return nil;
+    for (NSView *child in content.subviews) {
+        if ([child isKindOfClass:[DxcView class]]) return (DxcView *)child;
+    }
+    return nil;
+}
+
+#include "appkit_native_views.h"
+
+/** The window: tells the Kotlin side whenever the first responder may have moved. */
+@interface DxcWindow : NSWindow
+@end
+
+@implementation DxcWindow
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+    BOOL made = [super makeFirstResponder:responder];
+    dxc_nv_focus_maybe_moved();
+    return made;
+}
+@end
+
 // Hears the close button, which is the system's and not ours to draw or to wire up.
 @interface DxcWindowDelegate : NSObject <NSWindowDelegate>
 @end
@@ -643,27 +704,23 @@ int32_t dxc_native_window_take_close_requested(void) {
 }
 - (void)windowDidBecomeKey:(NSNotification *)notification {
     atomic_store(&dxc_window_key, true);
+    dxc_nv_focus_maybe_moved();
 }
 - (void)windowDidResignKey:(NSNotification *)notification {
     atomic_store(&dxc_window_key, false);
+    dxc_nv_focus_maybe_moved();
 }
 - (void)windowDidResize:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 - (void)windowDidEnterFullScreen:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 - (void)windowDidExitFullScreen:(NSNotification *)notification {
     NSWindow *window = notification.object;
-    if ([window.contentView isKindOfClass:[DxcView class]]) {
-        [(DxcView *)window.contentView dxcRefreshTitleBar];
-    }
+    [dxc_scene_view(window) dxcRefreshTitleBar];
 }
 @end
 
@@ -743,12 +800,14 @@ void dxc_native_set_cursor(int32_t shape) {
     }
     record.modifiers = (int32_t)event.modifierFlags;
     record.time_millis = (int64_t)(event.timestamp * 1000.0);
-    if (kind == DXC_EVENT_SCROLL) {
-        // The wheel's travel rides in the same two fields the pointer uses, because a
-        // scroll has no position of its own beyond where the pointer already is.
-        CGFloat divisor = event.hasPreciseScrollingDeltas ? 10.0 : 1.0;
-        record.x = (float)(-event.scrollingDeltaX / divisor);
-        record.y = (float)(-event.scrollingDeltaY / divisor);
+    if (kind == DXC_EVENT_APPKIT_SCROLL) {
+        // AppKit's own numbers: what they become is decided once, in Kotlin. The travel rides in
+        // the two fields the pointer uses, because a scroll has no position of its own.
+        record.x = (float)event.scrollingDeltaX;
+        record.y = (float)event.scrollingDeltaY;
+        record.key_code = (int32_t)event.phase;
+        record.code_point = (int32_t)event.momentumPhase;
+        if (event.hasPreciseScrollingDeltas) record.buttons |= DXC_SCROLL_PRECISE;
     }
     // A flagsChanged: event has no characters; asking for them throws.
     if (kind == DXC_EVENT_FLAGS_CHANGED) record.key_code = (int32_t)event.keyCode;
@@ -760,7 +819,12 @@ void dxc_native_set_cursor(int32_t shape) {
     dxc_push_event(record);
 }
 
-- (void)mouseMoved:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
+// A move over a shown native view slot is the slot's: the scene hears the pointer leave for it
+// once, and come back, instead (appkit_native_views.h).
+- (void)mouseMoved:(NSEvent *)event {
+    if (!dxc_nv_scene_hears_move(self, event.locationInWindow)) return;
+    [self dxcSend:DXC_EVENT_POINTER_MOVE event:event];
+}
 - (void)mouseDragged:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
 - (void)mouseDown:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_DOWN event:event]; }
 - (void)mouseUp:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_UP event:event]; }
@@ -804,7 +868,7 @@ void dxc_native_set_cursor(int32_t shape) {
     }
     return YES;
 }
-- (void)scrollWheel:(NSEvent *)event { [self dxcSend:DXC_EVENT_SCROLL event:event]; }
+- (void)scrollWheel:(NSEvent *)event { [self dxcSend:DXC_EVENT_APPKIT_SCROLL event:event]; }
 // Both, and in this order. The key itself is what arrows, Enter and backspace are read
 // as, and the input context is what turns the rest into text: it answers with
 // `insertText:` for a letter and with `setMarkedText:` while a syllable is still being
@@ -1345,7 +1409,7 @@ int32_t dxc_native_window_open(
         if (dxc_options.full_size_content) {
             mask |= NSWindowStyleMaskFullSizeContentView;
         }
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+        NSWindow *window = [[DxcWindow alloc] initWithContentRect:frame
                                                       styleMask:mask
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
@@ -1421,7 +1485,17 @@ int32_t dxc_native_window_open(
         // the frames are drawn from; this is the half of it that matters here.
         [NSApp finishLaunching];
 
-        window.contentView = view;
+        // The Metal view fills a plain root, the content view, which the native view slots
+        // hang from above it. Made whether or not a slot is ever attached, so attaching one
+        // changes nothing about the tree.
+        DxcSlotRoot *root = [[DxcSlotRoot alloc] initWithFrame:frame];
+        root.wantsLayer = YES;
+        view.frame = root.bounds;
+        view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:view];
+        window.contentView = root;
+        dxc_nv_root = root;
+        dxc_nv_pointer_in_slot = NO;
         [window makeFirstResponder:view];
         [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         window.acceptsMouseMovedEvents = YES;
@@ -1438,6 +1512,7 @@ int32_t dxc_native_window_open(
             NSView *frame_view = window.contentView.superview;
             effect.frame = frame_view.bounds;
             [frame_view addSubview:effect positioned:NSWindowBelow relativeTo:window.contentView];
+            dxc_nv_backdrop = effect;
             window.opaque = NO;
             window.backgroundColor = NSColor.clearColor;
             layer.opaque = NO;
@@ -1473,6 +1548,11 @@ void dxc_native_window_close(
 ) {
     dxc_on_main(^{
     @autoreleasepool {
+        // Whatever slot is still attached (a window the system closed under the caller) is
+        // detached first, in attach order: its view out of the window and kept for the caller.
+        dxc_nv_detach_all();
+        dxc_nv_root = nil;
+        dxc_nv_backdrop = nil;
         if (window_pointer != NULL) {
             NSWindow *window = (__bridge_transfer NSWindow *)window_pointer;
             window.delegate = nil;

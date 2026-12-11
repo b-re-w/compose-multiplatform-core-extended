@@ -89,6 +89,15 @@ $list"
 done
 grep -qF 'includeModule("org.nodejs", "node")' <<< "$(sed -n '/exclusiveContent/,/^        }$/p' "$root/buildSrc-fork/repos.gradle")" ||
     fail "org.nodejs:node is not exclusive to nodejs.org, so other repositories are asked for it"
+# Yarn, which Kotlin's Wasm and JS tests download, comes from its GitHub releases and from nowhere
+# else, for the same reason (train-24 47264129484, train-25 47275079774: com.yarnpkg:yarn:1.22.22).
+yarn_dist="https://github.com/yarnpkg/yarn/releases/download"
+for list in "$unset_list" "$one_list"; do
+    [[ "$(grep -c "^$yarn_dist\$" <<< "$list")" -eq 1 ]] || fail "GitHub is not asked for Yarn once:
+$list"
+done
+grep -qF 'includeModule("com.yarnpkg", "yarn")' <<< "$(sed -n '/exclusiveContent/,/^        }$/p' "$root/buildSrc-fork/repos.gradle")" ||
+    fail "com.yarnpkg:yarn is not exclusive to its GitHub releases, so other repositories are asked for it"
 # The plugin lookup takes the same repositories, the mirror among them, and has no list of its
 # own: one that names Central goes there directly (fork-train-23b: kotlin-serialization, 429).
 plugin_management="$root/settings-plugin-management-fork.gradle" # the fork mode's plugin lookup

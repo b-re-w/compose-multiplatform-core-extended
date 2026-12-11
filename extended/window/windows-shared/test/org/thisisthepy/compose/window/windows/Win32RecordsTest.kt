@@ -19,6 +19,13 @@ import org.thisisthepy.compose.window.ElementRole
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.windows.c.dxc_element
 import org.thisisthepy.compose.window.windows.c.dxc_event
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_PAN_END
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_PAN_MOVE
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_PAN_START
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_WINDOW_HIDDEN
+import org.thisisthepy.compose.window.windows.c.DXC_EVENT_WINDOW_SHOWN
+import org.thisisthepy.compose.window.windows.c.DXC_HIDDEN_MINIMISED
+import org.thisisthepy.compose.window.windows.c.DXC_HIDDEN_SESSION_LOCKED
 
 // Only the records: nothing here calls into the window, so the test executable needs none of
 // the C object, which is linked by MSVC into applications and never by this toolchain.
@@ -173,6 +180,47 @@ class Win32RecordsTest {
         record.kind = WindowEvent.TEXT_SCALE_CHANGED
         record.x = 150f
         assertEquals(WindowEvent.TextScaleChanged(1.5f), Win32Records.readEvent(record))
+    }
+
+    /**
+     * #401: the header's pan kinds are common's. win32_shared_test.c asserts the header's against
+     * win32_pan.h, and win32_window.c its own copy against win32_pan.h, so the three agree.
+     */
+    @Test
+    fun the_pan_kinds_in_the_header_are_window_event_s() = memScoped {
+        assertEquals(WindowEvent.PAN_START, DXC_EVENT_PAN_START.toInt())
+        assertEquals(WindowEvent.PAN_MOVE, DXC_EVENT_PAN_MOVE.toInt())
+        assertEquals(WindowEvent.PAN_END, DXC_EVENT_PAN_END.toInt())
+        val record = alloc<dxc_event>()
+        record.kind = WindowEvent.PAN_MOVE
+        record.x = 0f
+        record.y = 40f
+        record.modifiers = 1
+        val event = Win32Records.readEvent(record)
+        assertEquals(WindowEvent.PAN_MOVE, event.kind)
+        assertEquals(40f, event.y)
+        assertEquals(ModifierKeys.SHIFT_BIT, event.modifiers, "a pan's modifiers reach the shared bits")
+    }
+
+    /** FR-96: minimise and session lock reach the application with what hides the window. */
+    @Test
+    fun fr96_visibility_events_keep_their_kind_and_reasons() = memScoped {
+        assertEquals(WindowEvent.WINDOW_HIDDEN, DXC_EVENT_WINDOW_HIDDEN.toInt())
+        assertEquals(WindowEvent.WINDOW_SHOWN, DXC_EVENT_WINDOW_SHOWN.toInt())
+        assertEquals(WindowEvent.HIDDEN_MINIMISED, DXC_HIDDEN_MINIMISED.toInt())
+        assertEquals(WindowEvent.HIDDEN_SESSION_LOCKED, DXC_HIDDEN_SESSION_LOCKED.toInt())
+        val record = alloc<dxc_event>()
+        record.kind = WindowEvent.WINDOW_HIDDEN
+        record.key_code = WindowEvent.HIDDEN_MINIMISED or WindowEvent.HIDDEN_SESSION_LOCKED
+        val hidden = Win32Records.readEvent(record)
+        assertTrue(hidden.isWindowHidden)
+        assertEquals(WindowEvent.HIDDEN_MINIMISED or WindowEvent.HIDDEN_SESSION_LOCKED, hidden.hiddenReasons)
+        record.kind = WindowEvent.WINDOW_SHOWN
+        record.key_code = 0
+        val shown = Win32Records.readEvent(record)
+        assertTrue(shown.isWindowShown)
+        assertFalse(shown.isWindowHidden)
+        assertEquals(0, shown.hiddenReasons)
     }
 
     @Test
