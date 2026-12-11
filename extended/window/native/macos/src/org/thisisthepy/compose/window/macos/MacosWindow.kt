@@ -277,26 +277,11 @@ class MacosWindow(
     /**
      * How long the scene's frame took, in nanoseconds, once per drawn frame: from the moment the
      * scene is handed its canvas until its drawing has been flushed and submitted to the GPU.
-     * It is the scene's own cost, the same on every path that draws (the display clock's frame,
-     * a live resize's frame, [paintFrame]). Not counted: waiting for the next drawable, the
-     * command buffer's commit and schedule, and the present, which follow the compositor rather
-     * than the scene.
+     * It is the scene's own cost, the same for every frame drawn (the display clock's, a live
+     * resize's). Not counted: waiting for the next drawable, the command buffer's commit and
+     * schedule, and the present, which follow the compositor rather than the scene.
      */
     var onFrameRendered: ((nanos: Long) -> Unit)? = null
-
-    internal fun paintFrame(canvas: Canvas, widthInPixels: Int, heightInPixels: Int) {
-        val size = IntSize(widthInPixels, heightInPixels)
-        measured = size
-        val begun = kotlin.time.TimeSource.Monotonic.markNow()
-        host?.renderTo(canvas, widthInPixels, heightInPixels, window.backingScaleFactor.toFloat())
-        onFrameRendered?.invoke(begun.elapsedNow().inWholeNanoseconds)
-        val scale = window.backingScaleFactor
-        view.frame.useContents {
-            resizeStats.presentAgainst(
-                widthInPixels, heightInPixels, (this.size.width * scale).toInt(), (this.size.height * scale).toInt(),
-            )
-        }
-    }
 
     /**
      * Asks for one frame on the window's next display tick (docs/frame-clock.md). Any number of
