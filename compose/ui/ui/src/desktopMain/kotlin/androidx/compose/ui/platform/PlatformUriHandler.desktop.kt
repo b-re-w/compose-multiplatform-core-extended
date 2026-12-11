@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.internal.ExtendedAwt
 import java.awt.Desktop
 import java.net.URI
 
@@ -25,7 +26,7 @@ internal class DesktopUriHandler : UriHandler {
         if (desktop.isSupported(Desktop.Action.BROWSE)) {
             desktop.browse(URI(uri))
         } else when (DesktopPlatform.Current) {
-            DesktopPlatform.Linux -> Runtime.getRuntime().exec(arrayOf("xdg-open", URI(uri).toString()))
+            DesktopPlatform.Linux -> CommandUriHandler().openUri(uri)
             DesktopPlatform.Windows, DesktopPlatform.MacOS ->
                 throw UnsupportedOperationException(
                     "AWT doesn't support the BROWSE action on ${DesktopPlatform.Current}"
@@ -36,4 +37,24 @@ internal class DesktopUriHandler : UriHandler {
     }
 }
 
-internal actual fun createPlatformUriHandler(): UriHandler = DesktopUriHandler()
+/**
+ * Opening a link without the toolkit: the command each desktop answers with the program the
+ * person chose. A process built with `compose.awt=false` uses this one, so that nothing on the
+ * way from a clicked link names java.awt.Desktop (see [ExtendedAwt]).
+ */
+internal class CommandUriHandler : UriHandler {
+    override fun openUri(uri: String) {
+        val link = URI(uri).toString()
+        val command = when (DesktopPlatform.Current) {
+            DesktopPlatform.Linux -> arrayOf("xdg-open", link)
+            DesktopPlatform.MacOS -> arrayOf("open", link)
+            DesktopPlatform.Windows -> arrayOf("rundll32", "url.dll,FileProtocolHandler", link)
+            DesktopPlatform.Unknown ->
+                throw UnsupportedOperationException("No way to open a link on ${DesktopPlatform.Current}")
+        }
+        Runtime.getRuntime().exec(command)
+    }
+}
+
+internal actual fun createPlatformUriHandler(): UriHandler =
+    if (ExtendedAwt.available) DesktopUriHandler() else CommandUriHandler()

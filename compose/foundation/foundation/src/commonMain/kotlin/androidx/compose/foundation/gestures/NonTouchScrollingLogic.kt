@@ -130,6 +130,9 @@ internal fun <E> untilNull(builderAction: () -> E?) =
         } while (element != null)
     }
 
+// extended: the trackpad's filter. A delta on the axis is taken even at the edge (#372).
+internal fun hasDeltaOnAxis(delta: Float): Boolean = delta != 0f
+
 internal fun ScrollingLogic.canConsumeDelta(delta: Float): Boolean {
     val directionalDelta = delta.reverseIfNeeded()
     return when {

@@ -59,6 +59,10 @@ class AppKitWindowPlatform : WindowPlatform {
     /** The window the platform opened, for the surface that draws into it. */
     val nativeWindow: NativeWindow? get() = window
 
+    /** The open window's native views ([NativeWindow.nativeViews]), null until it opens. */
+    @OptIn(org.thisisthepy.compose.window.InternalWindowApi::class)
+    override val nativeViews: org.thisisthepy.compose.window.NativeViews? get() = window?.nativeViews
+
     override fun open(config: WindowConfig, listener: WindowListener): Boolean {
         val bar = MacosTitleBar.of(config)
         titleBar = bar
@@ -99,7 +103,9 @@ class AppKitWindowPlatform : WindowPlatform {
         val current = window ?: return
         val sink = listener ?: return
         pumpWindowEvents(timeoutMillis / 1000.0)
-        for (event in drainWindowEvents()) {
+        @OptIn(org.thisisthepy.compose.window.InternalWindowApi::class)
+        val drained = current.drainEvents()
+        for (event in drained) {
             deliver(event, sink)
         }
         val theme = systemTheme()

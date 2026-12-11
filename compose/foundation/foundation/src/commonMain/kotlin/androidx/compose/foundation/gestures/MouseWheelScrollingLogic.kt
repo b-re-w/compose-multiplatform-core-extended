@@ -27,17 +27,18 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollSource.Companion.UserI
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 
 internal fun MouseWheel1DScrollingLogic(
     scrollingLogic: ScrollingLogic,
@@ -90,25 +91,6 @@ private class MouseWheelScrollingLogicImpl<T>(
     override fun isScrollingEvent(pointerEvent: PointerEvent) =
         pointerEvent.type == PointerEventType.Scroll
 
-    private data class MouseWheelScrollDelta(
-        val value: Offset,
-        val timeMillis: Long,
-        val shouldApplyImmediately: Boolean,
-    ) {
-        operator fun plus(other: MouseWheelScrollDelta) =
-            MouseWheelScrollDelta(
-                value = value + other.value,
-
-                // Pick time from last one
-                timeMillis = maxOf(timeMillis, other.timeMillis),
-
-                // Ignore [other.shouldApplyImmediately] to avoid false-positive
-                // [isPreciseWheelScroll]
-                // detection during animation
-                shouldApplyImmediately = shouldApplyImmediately,
-            )
-    }
-
     private val channel = Channel<MouseWheelScrollDelta>(capacity = Channel.UNLIMITED)
 
     private var receivingMouseWheelEventsJob: Job? = null
@@ -150,102 +132,24 @@ private class MouseWheelScrollingLogicImpl<T>(
         } else isScrolling
     }
 
-    @OptIn(ExperimentalFoundationApi::class)
     private suspend fun dispatchMouseWheelScroll(
         scrollDelta: MouseWheelScrollDelta,
         threshold: Float, // px
         speed: Float, // px / ms
     ) {
-        var targetScrollDelta = scrollDelta
-        trackVelocity(scrollDelta)
-        // Sum delta from all pending events to avoid multiple animation restarts.
-        channel.sumOrNull()?.let {
-            trackVelocity(it)
-            targetScrollDelta += it
-        }
-        var targetValue = targetScrollDelta.value.toScrollValue()
-        if (targetValue.isLowScrollingDelta()) {
-            return
-        }
-        var animationState = newAnimationState()
-
-        /*
-         * TODO Handle real down/up events from touchpad to set isScrollInProgress correctly.
-         *  Touchpads emit just multiple mouse wheel events, so detecting start and end of this
-         *  "gesture" is not straight forward.
-         *  Ideally it should be resolved by catching real touches from input device instead of
-         *  waiting the next event with timeout before resetting progress flag.
-         */
-        suspend fun waitNextScrollDelta(timeoutMillis: Long): Boolean {
-            if (timeoutMillis < 0) return false
-            return withTimeoutOrNull(timeoutMillis.milliseconds) { channel.busyReceive() }
-                ?.let {
-                    // Keep this value unchanged during animation
-                    // Currently, [isPreciseWheelScroll] might be unstable in case if
-                    // a precise value is almost equal regular one.
-                    val previousDeltaShouldApplyImmediately =
-                        targetScrollDelta.shouldApplyImmediately
-                    targetScrollDelta =
-                        it.copy(shouldApplyImmediately = previousDeltaShouldApplyImmediately)
-                    targetValue = targetScrollDelta.value.toScrollValue()
-                    // Reset previous animation leftover
-                    animationState = newAnimationState()
-                    trackVelocity(it)
-
-                    !targetValue.isLowScrollingDelta()
-                } ?: false
-        }
-
-        userScroll {
-            var requiredAnimation = true
-            while (requiredAnimation) {
-                requiredAnimation = false
-                val animationValue = animationState.value.encode()
-                val targetValueLeftover = targetValue - animationValue
-                if (
-                    targetScrollDelta.shouldApplyImmediately ||
-                        (targetValueLeftover.size() < threshold)
-                ) {
-                    dispatchMouseWheelScroll(targetValueLeftover)
-                    requiredAnimation = waitNextScrollDelta(ScrollProgressTimeout)
-                } else {
-                    // Animation will start only on the next frame,
-                    // so apply threshold immediately to avoid delays.
-                    val instantDelta = targetValueLeftover.normalize() * threshold
-                    dispatchMouseWheelScroll(instantDelta)
-                    val currentAnimationValue = animationValue + instantDelta
-                    animationState = animationState.copy(value = currentAnimationValue.decode())
-
-                    val durationMillis =
-                        ((targetValue - currentAnimationValue).size() / speed)
-                            .roundToInt()
-                            .coerceAtMost(MaxAnimationDuration)
-                    animateMouseWheelScroll(
-                        animationState = animationState,
-                        currentAnimationValue = currentAnimationValue,
-                        targetValue = targetValue,
-                        durationMillis = durationMillis,
-                    ) { lastValue ->
-                        // Sum delta from all pending events to avoid multiple animation restarts.
-                        val nextScrollDelta = channel.sumOrNull()
-                        if (nextScrollDelta != null) {
-                            trackVelocity(nextScrollDelta)
-                            targetScrollDelta += nextScrollDelta
-                            targetValue = targetScrollDelta.value.toScrollValue()
-
-                            requiredAnimation = !(targetValue - lastValue).isLowScrollingDelta()
-                        }
-                        nextScrollDelta != null
+        val targetValue =
+            runMouseWheelScroll(
+                firstDelta = scrollDelta,
+                channel = channel,
+                threshold = threshold,
+                speed = speed,
+                trackVelocity = ::trackVelocity,
+                scroll = { block ->
+                    userScroll {
+                        block { delta -> scrollBy(delta.toOffset(), UserInput).toScrollValue() }
                     }
-                    if (!requiredAnimation) {
-                        // If it's completed, wait the next event with timeout before resetting
-                        // progress flag
-                        requiredAnimation =
-                            waitNextScrollDelta(ScrollProgressTimeout - durationMillis)
-                    }
-                }
-            }
-        }
+                },
+            ) ?: return
 
         var velocity = velocityTracker.calculateVelocity()
         if (velocity == Velocity.Zero) {
@@ -256,51 +160,208 @@ private class MouseWheelScrollingLogicImpl<T>(
         onScrollStopped(velocity)
     }
 
-    suspend fun NestedScrollScope.animateMouseWheelScroll(
-        animationState: AnimationState<T, *>,
-        currentAnimationValue: ScrollValue,
-        targetValue: ScrollValue,
-        durationMillis: Int,
-        shouldCancelAnimation: (lastValue: ScrollValue) -> Boolean,
-    ) {
-        var lastValue = currentAnimationValue
-        animationState.animateTo(
-            targetValue.decode(),
-            animationSpec = tween(durationMillis = durationMillis, easing = LinearEasing),
-            sequentialAnimation = true,
-        ) {
-            val delta = value.encode() - lastValue
-            if (!delta.isLowScrollingDelta()) {
-                val consumedDelta = dispatchMouseWheelScroll(delta)
-                if (!(delta - consumedDelta).isLowScrollingDelta()) {
-                    cancelAnimation()
-                    return@animateTo
-                }
-                lastValue += delta
-            }
-            if (shouldCancelAnimation(lastValue)) {
-                cancelAnimation()
-            }
-        }
-    }
-
-    private fun NestedScrollScope.dispatchMouseWheelScroll(delta: ScrollValue): ScrollValue {
-        val offset = delta.toOffset()
-        val consumedOffset = scrollBy(offset, UserInput)
-        return consumedOffset.toScrollValue()
-    }
-
     private fun trackVelocity(scrollDelta: MouseWheelScrollDelta) {
         velocityTracker.addDelta(scrollDelta.timeMillis, scrollDelta.value)
     }
+}
 
-    private fun Channel<MouseWheelScrollDelta>.sumOrNull(): MouseWheelScrollDelta? {
-        var sum: MouseWheelScrollDelta? = null
-        for (i in untilNull { tryReceive().getOrNull() }) {
-            sum = if (sum == null) i else sum + i
+/** One mouse wheel event's delta, as queued for [runMouseWheelScroll]. */
+internal data class MouseWheelScrollDelta(
+    val value: Offset,
+    val timeMillis: Long,
+    val shouldApplyImmediately: Boolean,
+) {
+    operator fun plus(other: MouseWheelScrollDelta) =
+        MouseWheelScrollDelta(
+            value = value + other.value,
+
+            // Pick time from last one
+            timeMillis = maxOf(timeMillis, other.timeMillis),
+
+            // Ignore [other.shouldApplyImmediately] to avoid false-positive
+            // [isPreciseWheelScroll]
+            // detection during animation
+            shouldApplyImmediately = shouldApplyImmediately,
+        )
+}
+
+/** The distance applied at once before a wheel scroll animates the rest. */
+internal val MouseWheelAnimationThreshold: Dp
+    get() = AnimationThreshold
+
+/** The speed of a wheel scroll's animation, per millisecond. */
+internal val MouseWheelAnimationSpeed: Dp
+    get() = AnimationSpeed
+
+/**
+ * The wait after a step whose animation took [animationMillis] (0 when applied at once). Returns
+ * the next delta, or null when the run of wheel events has stopped.
+ *
+ * This is the only place that reads [ScrollProgressTimeout].
+ */
+internal suspend fun <E> Channel<E>.awaitNextMouseWheelDelta(animationMillis: Int): E? {
+    val timeoutMillis = ScrollProgressTimeout - animationMillis
+    if (timeoutMillis <= 0) return null
+    // The timer is a delay on the node's dispatcher, not withTimeoutOrNull: a dispatcher that
+    // implements Delay without invokeOnTimeout (FlushCoroutineDispatcher) would leave the timeout
+    // to kotlinx's real-time DefaultDelay, so a test's virtual clock could never end the run.
+    var next: E? = null
+    coroutineScope {
+        val timer = launch { delay(timeoutMillis.toLong()) }
+        val receiver = launch {
+            next = busyReceive()
+            timer.cancel()
         }
-        return sum
+        timer.join()
+        receiver.cancel()
     }
+    return next
+}
+
+/**
+ * Runs one run of mouse wheel scrolling, which starts with [firstDelta] and goes on while
+ * [channel] delivers further deltas in time.
+ *
+ * [scroll] is called once, when the run begins. It must call its block with a `dispatch` that
+ * applies a delta and returns the part of it that was consumed. The run has ended when [scroll]
+ * returns.
+ *
+ * Returns the last target value, or null when the deltas were too low to start a run.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+internal suspend fun <T> ScrollValueAdapter<T>.runMouseWheelScroll(
+    firstDelta: MouseWheelScrollDelta,
+    channel: Channel<MouseWheelScrollDelta>,
+    threshold: Float, // px
+    speed: Float, // px / ms
+    trackVelocity: (MouseWheelScrollDelta) -> Unit,
+    scroll: suspend (block: suspend (dispatch: (ScrollValue) -> ScrollValue) -> Unit) -> Unit,
+): ScrollValue? {
+    var targetScrollDelta = firstDelta
+    trackVelocity(firstDelta)
+    // Sum delta from all pending events to avoid multiple animation restarts.
+    channel.sumOrNull()?.let {
+        trackVelocity(it)
+        targetScrollDelta += it
+    }
+    var targetValue = targetScrollDelta.value.toScrollValue()
+    if (targetValue.isLowScrollingDelta()) {
+        return null
+    }
+    var animationState = newAnimationState()
+
+    /*
+     * TODO Handle real down/up events from touchpad to set isScrollInProgress correctly.
+     *  Touchpads emit just multiple mouse wheel events, so detecting start and end of this
+     *  "gesture" is not straight forward.
+     *  Ideally it should be resolved by catching real touches from input device instead of
+     *  waiting the next event with timeout before resetting progress flag.
+     */
+    suspend fun waitNextScrollDelta(animationMillis: Int): Boolean {
+        return channel.awaitNextMouseWheelDelta(animationMillis)?.let {
+            // Keep this value unchanged during animation
+            // Currently, [isPreciseWheelScroll] might be unstable in case if
+            // a precise value is almost equal regular one.
+            val previousDeltaShouldApplyImmediately = targetScrollDelta.shouldApplyImmediately
+            targetScrollDelta =
+                it.copy(shouldApplyImmediately = previousDeltaShouldApplyImmediately)
+            targetValue = targetScrollDelta.value.toScrollValue()
+            // Reset previous animation leftover
+            animationState = newAnimationState()
+            trackVelocity(it)
+
+            !targetValue.isLowScrollingDelta()
+        } ?: false
+    }
+
+    scroll { dispatch ->
+        var requiredAnimation = true
+        while (requiredAnimation) {
+            requiredAnimation = false
+            val animationValue = animationState.value.encode()
+            val targetValueLeftover = targetValue - animationValue
+            if (
+                targetScrollDelta.shouldApplyImmediately ||
+                    (targetValueLeftover.size() < threshold)
+            ) {
+                dispatch(targetValueLeftover)
+                requiredAnimation = waitNextScrollDelta(0)
+            } else {
+                // Animation will start only on the next frame,
+                // so apply threshold immediately to avoid delays.
+                val instantDelta = targetValueLeftover.normalize() * threshold
+                dispatch(instantDelta)
+                val currentAnimationValue = animationValue + instantDelta
+                animationState = animationState.copy(value = currentAnimationValue.decode())
+
+                val durationMillis =
+                    ((targetValue - currentAnimationValue).size() / speed)
+                        .roundToInt()
+                        .coerceAtMost(MaxAnimationDuration)
+                animateMouseWheelScroll(
+                    animationState = animationState,
+                    currentAnimationValue = currentAnimationValue,
+                    targetValue = targetValue,
+                    durationMillis = durationMillis,
+                    dispatch = dispatch,
+                ) { lastValue ->
+                    // Sum delta from all pending events to avoid multiple animation restarts.
+                    val nextScrollDelta = channel.sumOrNull()
+                    if (nextScrollDelta != null) {
+                        trackVelocity(nextScrollDelta)
+                        targetScrollDelta += nextScrollDelta
+                        targetValue = targetScrollDelta.value.toScrollValue()
+
+                        requiredAnimation = !(targetValue - lastValue).isLowScrollingDelta()
+                    }
+                    nextScrollDelta != null
+                }
+                if (!requiredAnimation) {
+                    // If it's completed, wait the next event with timeout before resetting
+                    // progress flag
+                    requiredAnimation = waitNextScrollDelta(durationMillis)
+                }
+            }
+        }
+    }
+    return targetValue
+}
+
+private suspend fun <T> ScrollValueAdapter<T>.animateMouseWheelScroll(
+    animationState: AnimationState<T, *>,
+    currentAnimationValue: ScrollValue,
+    targetValue: ScrollValue,
+    durationMillis: Int,
+    dispatch: (ScrollValue) -> ScrollValue,
+    shouldCancelAnimation: (lastValue: ScrollValue) -> Boolean,
+) {
+    var lastValue = currentAnimationValue
+    animationState.animateTo(
+        targetValue.decode(),
+        animationSpec = tween(durationMillis = durationMillis, easing = LinearEasing),
+        sequentialAnimation = true,
+    ) {
+        val delta = value.encode() - lastValue
+        if (!delta.isLowScrollingDelta()) {
+            val consumedDelta = dispatch(delta)
+            if (!(delta - consumedDelta).isLowScrollingDelta()) {
+                cancelAnimation()
+                return@animateTo
+            }
+            lastValue += delta
+        }
+        if (shouldCancelAnimation(lastValue)) {
+            cancelAnimation()
+        }
+    }
+}
+
+private fun Channel<MouseWheelScrollDelta>.sumOrNull(): MouseWheelScrollDelta? {
+    var sum: MouseWheelScrollDelta? = null
+    for (i in untilNull { tryReceive().getOrNull() }) {
+        sum = if (sum == null) i else sum + i
+    }
+    return sum
 }
 
 private val AnimationThreshold // (AnimationSpeed * MaxAnimationDuration) / (1000ms / 60Hz)

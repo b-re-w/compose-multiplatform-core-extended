@@ -35,8 +35,8 @@ internal const val MODIFIER_COMMAND = 1 shl 20
  * a double click by the time between two presses, and the time the scene read the second
  * one is late by however long the frame before it took.
  *
- * A scroll reaches Compose at the place [pointer] remembers, because the window's scroll
- * record carries the wheel's travel where a pointer event carries its place. One
+ * A scroll or a trackpad pan reaches Compose at the place [pointer] remembers, because the
+ * window's scroll and pan records carry the travel where a pointer event carries its place. One
  * [ScenePointer] goes with one scene for as long as it lives.
  */
 internal fun ComposeScene.receive(
@@ -106,6 +106,20 @@ internal fun ComposeScene.receive(
             eventType = PointerEventType.Scroll,
             position = pointer.at,
             scrollDelta = Offset(event.x, event.y),
+            timeMillis = timeMillis,
+        )
+
+        // A trackpad pan (#401): its step rides in x and y, in scene pixels and with the sign of
+        // a scroll, and Compose's panOffset has the same sign. It happens at the pointer, as a
+        // scroll does. Compose's scrollables fling on PanEnd, from the times of the moves.
+        WindowEvent.PAN_START, WindowEvent.PAN_MOVE, WindowEvent.PAN_END -> sendPointerEvent(
+            eventType = when (event.kind) {
+                WindowEvent.PAN_START -> PointerEventType.PanStart
+                WindowEvent.PAN_MOVE -> PointerEventType.PanMove
+                else -> PointerEventType.PanEnd
+            },
+            position = pointer.at,
+            panGestureOffset = Offset(event.x, event.y),
             timeMillis = timeMillis,
         )
     }
