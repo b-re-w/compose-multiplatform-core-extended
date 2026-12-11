@@ -274,6 +274,14 @@ class MacosWindow(
 
     val resizeStats = ResizeStats()
 
+    /**
+     * How long the scene's frame took, in nanoseconds, once per drawn frame: from the moment the
+     * scene is handed its canvas until its drawing has been flushed and submitted to the GPU.
+     * It is the scene's own cost, the same on every path that draws (the display clock's frame,
+     * a live resize's frame, [paintFrame]). Not counted: waiting for the next drawable, the
+     * command buffer's commit and schedule, and the present, which follow the compositor rather
+     * than the scene.
+     */
     var onFrameRendered: ((nanos: Long) -> Unit)? = null
 
     internal fun paintFrame(canvas: Canvas, widthInPixels: Int, heightInPixels: Int) {
