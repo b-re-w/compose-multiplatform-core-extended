@@ -74,6 +74,12 @@ jobs:
         shell: bash
         run: bash c/test/split-gate-test.sh
 
+      # The handoff gate's limits by Windows build (c/test/handoff-gate.sh), checked before the
+      # handoff step uses them.
+      - name: The handoff gate's limits
+        shell: bash
+        run: bash c/test/handoff-gate-test.sh
+
       # One drawing path (fix/dcomp-one-path): no environment variable chooses how the window
       # draws, commits or waits. The deleted switches may not be named in the window's sources
       # or the workflows, and every variable the window reads is a known instrument
@@ -437,11 +443,16 @@ jobs:
       # surface and the frames at rest go to the composition visual. The switch each way must
       # show no wrong frame: the frames DWM presented during each handoff (and the first after
       # a handoff back to the visual) are judged by the bounds judge, over the states runs above.
-      - name: The handoff between the visual and the redirection surface shows no wrong frame (#319)
+      # Below build 22000 (Server 2022, Windows 10) a states run may show 1 wrong frame at 1
+      # wrong handoff, the measured residual the owner accepted on 2026-12-11 (README, "What
+      # remains below build 22000"); from build 22000, and in the 30 ms runs, none. The build is
+      # the one the window logged for itself on the runner (c/test/handoff-gate.sh).
+      - name: The handoff between the visual and the redirection surface shows no wrong frame, below build 22000 at most one a states run (#319)
         if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
+          . c/test/handoff-gate.sh
           logs=$(ls out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
           read -r handoffs frames wrong <<<"$(grep -h 'probe: handoff judge:' $logs |
             sed -nE 's/.*judge: ([0-9]+) handoffs .*, ([0-9]+) frames at them, ([0-9]+) wrong.*/\1 \2 \3/p' |
@@ -456,9 +467,12 @@ jobs:
           if [ "$frames" -lt 1 ]; then
             echo "no frame was presented at a handoff, so the gate judged nothing" >&2; status=1
           fi
-          if [ "$wrong" -gt 0 ]; then
-            echo "$wrong frames at a handoff are neither the state before nor after their change" >&2; status=1
-          fi
+          for log in out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log; do
+            handoff_gate_run states "$log" || status=1
+          done
+          for log in out/probe-dcomp-states-30ms-?.log; do
+            handoff_gate_run 30ms "$log" || status=1
+          done
           exit $status
 
       # Issue 223, the two faults the owner saw on a real GPU on the DirectComposition route and
