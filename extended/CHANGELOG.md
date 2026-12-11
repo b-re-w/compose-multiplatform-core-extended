@@ -17,6 +17,12 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   On Windows a UI Automation client reads a real window's combobox, list box and options and
   the `SelectionItem_ElementSelected` event in CI (`win32_uia_combobox_gate`).
 
+- **Fix.** `MacosWindow.onFrameRendered` has one meaning on every path: the scene's frame, from
+  the canvas handed to the scene to its drawing flushed and submitted. A display-clock frame used
+  to count from before `nextDrawable` to after the present, the compositor's wait included
+  (2.6-17.6 ms medians against 0.06-0.37 ms for the same scene), so numbers from the two paths
+  could not be compared. (compose-rust fork ask t32b)
+
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
 ### Compose modules (`org.thisisthepy.compose`)
