@@ -56,11 +56,11 @@ jobs:
         run: |
           set -euo pipefail
           exported() {
-            grep -hoE '^(int32_t|int64_t|void) (dxc_native|dxc_notify)_[a-z0-9_]+\(' c/win32_window.c c/win32_file_dialog.c c/win32_notifications.c |
+            grep -hoE '^(int32_t|int64_t|void) (dxc_native|dxc_notify|dxc_media_controls)_[a-z0-9_]+\(' c/win32_window.c c/win32_file_dialog.c c/win32_notifications.c c/win32_media_controls.c |
               sed -E 's/^[a-z0-9_]+ //; s/\($//' | sort -u
           }
           declared() {
-            grep -oE '\b(dxc_native|dxc_notify)_[a-z0-9_]+\(' cinterop/include/win32_window.h |
+            grep -oE '\b(dxc_native|dxc_notify|dxc_media_controls)_[a-z0-9_]+\(' cinterop/include/win32_window.h |
               sed -E 's/\($//' | sort -u
           }
           diff <(exported) <(declared) || {
@@ -87,16 +87,18 @@ jobs:
           count=$(grep -c 'CreateSwapChainForComposition(' c/win32_window.c)
           test "$count" = 1 || { echo "expected one CreateSwapChainForComposition call, found $count" >&2; exit 1; }
 
-      - name: Compile the window, its composition unit, the file dialogs and the toasts
+      - name: Compile the window, its composition and DirectManipulation units, the file dialogs, the toasts and the media controls
         run: |
           mkdir out
           cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_window.obj c\win32_window.c || exit /b 1
           cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Foout\win32_dcomp.obj c\win32_dcomp.cpp || exit /b 1
+          cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Foout\win32_direct_manipulation.obj c\win32_direct_manipulation.cpp || exit /b 1
           cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_file_dialog.obj c\win32_file_dialog.c || exit /b 1
           cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_notifications.obj c\win32_notifications.c || exit /b 1
+          cl /nologo /c /O2 /std:c11 /W3 /Ic /Foout\win32_media_controls.obj c\win32_media_controls.c || exit /b 1
 
       - name: Package the static library
-        run: lib /nologo /OUT:out\dxc_win32_window.lib out\win32_window.obj out\win32_dcomp.obj out\win32_file_dialog.obj out\win32_notifications.obj
+        run: lib /nologo /OUT:out\dxc_win32_window.lib out\win32_window.obj out\win32_dcomp.obj out\win32_direct_manipulation.obj out\win32_file_dialog.obj out\win32_notifications.obj out\win32_media_controls.obj
 
       # The renderer's one native image carries the X11 window's calls on every desktop and
       # links every C function its reachable code names, so the Windows library defines them
@@ -120,6 +122,15 @@ jobs:
           cl /nologo /c /O2 /std:c++17 /W3 /EHsc /Ic /Foout\win32_uia_client.obj c\test\win32_uia_client.cpp || exit /b 1
           cl /nologo /std:c11 /Ic /Icinterop\include /Foout\ c\test\win32_shared_test.c out\win32_uia_client.obj /Feout\win32_shared_test.exe /link out\dxc_win32_window.lib d3d12.lib dxgi.lib dxguid.lib dcomp.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib uuid.lib || exit /b 1
           out\win32_shared_test.exe
+
+      # #419: the combobox, its list box and its options, read from a real window by a UI
+      # Automation client the way Narrator reads them, with the ElementSelected event on the
+      # option the combobox moves to (combobox-accessibility.md, "The Windows gate").
+      - name: Combobox UI Automation gate (#419)
+        run: |
+          cl /nologo /c /O2 /std:c++17 /W3 /EHsc /Ic /Foout\win32_uia_combobox_client.obj c\test\win32_uia_combobox_client.cpp || exit /b 1
+          cl /nologo /std:c11 /Ic /Icinterop\include /Foout\ c\test\win32_uia_combobox_gate.c out\win32_uia_combobox_client.obj /Feout\win32_uia_combobox_gate.exe /link out\dxc_win32_window.lib d3d12.lib dxgi.lib dxguid.lib dcomp.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib uuid.lib || exit /b 1
+          out\win32_uia_combobox_gate.exe
 
       # FR-33.2 (compose-rust) criterion 9: the entry menu is a Win32 popup menu. A window puts
       # one up with dxc_native_popup_menu, a timer saves the screen around it and ends it. The

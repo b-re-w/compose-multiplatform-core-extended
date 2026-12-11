@@ -2,12 +2,16 @@
 
 package org.thisisthepy.compose.window.macos
 
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.convert
 import kotlinx.cinterop.readValue
+import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import org.jetbrains.skia.Canvas
+import org.thisisthepy.compose.window.macos.vprobe.dxc_vprobe_find_marker
 import org.jetbrains.skia.Paint
 import org.jetbrains.skia.Rect
 import platform.AppKit.NSApplication
@@ -301,18 +305,32 @@ internal object VerticalResizeProbe {
         platform.CoreGraphics.CGImageRelease(image)
 
         val column = kotlin.math.round((MARK_X + MARK_SIZE / 2) * scale).toInt()
+        var cyanBottom = -1
+        // The first magenta run as tall as the square, no shorter (compose-rust#1175): the one
+        // implementation of the rule, shared with the GraalVM probe (macos-shared/c,
+        // through cinterop/vprobe.def). The pixels are RGBA, 4 bytes each, rows width * 4
+        // apart, as it expects. lround in C, round half to even here: equal for any scale
+        // AppKit gives (16 pt is a whole number of pixels at 1x, 1.5x, 2x, 3x).
+        val side = kotlin.math.round(MARK_SIZE * scale).toLong()
         var top = -1
         var bottom = -1
-        var cyanBottom = -1
-        if (column < width) {
-            for (y in 0 until height) {
-                if (isColour(pixels, (y * width + column) * 4, 255, 0, 255)) {
-                    if (top < 0) top = y
-                    bottom = y
-                } else if (top >= 0) {
-                    break
-                }
+        var runs = 0
+        var shortest = -1
+        pixels.usePinned { pinned ->
+            dxc_vprobe_find_marker(
+                pinned.addressOf(0).reinterpret<UByteVar>(),
+                width.convert(),
+                height.convert(),
+                column.convert(),
+                side.convert(),
+            ).useContents {
+                top = this.top.toInt()
+                bottom = this.bottom.toInt()
+                runs = this.runs
+                shortest = this.shortest.toInt()
             }
+        }
+        if (column < width) {
             for (y in height - 1 downTo 0) {
                 if (isColour(pixels, (y * width + column) * 4, 0, 255, 255)) {
                     cyanBottom = y
@@ -340,7 +358,8 @@ internal object VerticalResizeProbe {
                 "bottom_gap_pt=${if (cyanBottom >= 0) format((height - 1 - cyanBottom) / scale) else "-1.00"} " +
                 "shown_frame=$frame shown_height_px=$drawn image_height_px=$height " +
                 "last_drawn_frame=$frames last_drawn_height_px=$lastHeight " +
-                "control_top_pt=${if (controlTop >= 0) format(controlTop / scale) else "-1.00"}",
+                "control_top_pt=${if (controlTop >= 0) format(controlTop / scale) else "-1.00"} " +
+                "marker_runs=$runs shortest_run_pt=${if (shortest >= 0) format(shortest / scale) else "-1.00"}",
         )
     }
 

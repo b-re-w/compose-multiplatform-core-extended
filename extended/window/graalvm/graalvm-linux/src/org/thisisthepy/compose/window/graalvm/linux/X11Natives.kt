@@ -67,6 +67,11 @@ internal object X11Natives {
     @CFunction("dxc_native_pump")
     external fun pump(seconds: Double)
 
+    /** [pump], whose wait also ends when any of the [count] descriptors at [fds] is readable. */
+    @JvmStatic
+    @CFunction("dxc_native_pump_fds")
+    external fun pumpFds(seconds: Double, fds: CIntPointer?, count: Int)
+
     /** Ends a wait in [pump] early. The one call here that any thread may make. */
     @JvmStatic
     @CFunction("dxc_native_wake")
@@ -77,8 +82,12 @@ internal object X11Natives {
     external fun windowOrigin(x: CIntPointer?, y: CIntPointer?)
 
     @JvmStatic
-    @CFunction("dxc_native_window_focused")
-    external fun windowFocused(): Int
+    @CFunction("dxc_native_take_focus_dirty")
+    external fun takeFocusDirty(): Int
+
+    @JvmStatic
+    @CFunction("dxc_native_set_focus")
+    external fun setFocus(focused: Int, view: Int)
 
     @JvmStatic
     @CFunction("dxc_native_take_paste")
