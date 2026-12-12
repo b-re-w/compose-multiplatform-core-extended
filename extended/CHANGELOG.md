@@ -88,6 +88,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   (2.6-17.6 ms medians against 0.06-0.37 ms for the same scene), so numbers from the two paths
   could not be compared. (compose-rust fork ask t32b)
 
+- **Feature.** A masked text field is treated as one (#416; its accessibility is #392). The scene
+  reads `ImeOptions.keyboardType` (Password or NumberPassword) when a field's input session starts
+  and calls the new `WindowPlatform.setMaskedTextInput(true)`, then `false` when it ends. The
+  macOS windows (Kotlin/Native and GraalVM) turn on `EnableSecureEventInput` and keep the input
+  method off (ASCII-capable sources only, no marked text) while it is on, and the GraalVM
+  window's Edit > Cut and Copy are disabled. The Windows edit menu takes `DXC_EDIT_MENU_MASKED`
+  (`EditMenuState(masked = true)`), which greys Cut and Copy. See
+  `window/docs/masked-text-field.md`.
+
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
 ### Compose modules (`org.thisisthepy.compose`)

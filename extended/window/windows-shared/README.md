@@ -380,6 +380,10 @@ reads it as it reads the keyboard. `TrackPopupMenuEx` runs the menu's own loop u
 closes, which dispatches this window's messages but not the application's frame loop: the
 window shows its last frame while the menu is up, as under any Windows menu.
 
+A masked (password) field is described with `DXC_EDIT_MENU_MASKED` (`EditMenuState(masked =
+true)`): Cut and Copy are then shown greyed whatever is selected, so the field need not hide its
+selection to keep its text off the clipboard (#416, `docs/masked-text-field.md`).
+
 ## The live resize
 
 While the reader drags an edge, Windows runs its own loop inside the message that began the
