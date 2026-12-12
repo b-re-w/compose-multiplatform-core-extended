@@ -689,6 +689,13 @@ class MacosWindow(
         override fun isAccessibilityElement(): Boolean = false
 
         override fun acceptsFirstMouse(event: NSEvent?) = true
+
+        // AppKit moves a window by a press on any view under its title bar that answers
+        // true here, and a view that is not opaque answers true unless it says otherwise.
+        // With the content under the title bar, that made a drag begun on a button in the
+        // bar move the window and press the button as well. The content decides where a
+        // press moves the window and starts that drag itself.
+        override fun mouseDownCanMoveWindow(): Boolean = false
         override fun viewWillMoveToWindow(newWindow: NSWindow?) = updateTrackingAreas()
 
         override fun updateTrackingAreas() {
