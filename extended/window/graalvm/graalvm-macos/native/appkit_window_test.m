@@ -639,7 +639,7 @@ static void vresize_test_draw_callback(void *context) {
     } else {
         vresize_presents_with_transaction_no++;
     }
-    float out[6];
+    float out[7];
     dxc_native_window_title_bar(vresize_test_view, out);
     float bar_height = out[0] - out[1];
     if (vresize_draw_calls == 0) {

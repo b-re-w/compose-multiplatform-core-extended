@@ -95,6 +95,7 @@ fun macosCaption(
     closeMinX: Double?,
     zoomMaxX: Double?,
     cornerRadius: Double?,
+    plainHeight: Double? = null,
 ): WindowCaption? {
     if (!bar.fullSizeContentView) return WindowCaption.None
     val height = windowHeight - contentLayoutHeight
@@ -107,5 +108,6 @@ fun macosCaption(
         buttonsAtStart = true,
         cornerRadius = (cornerRadius?.takeIf { it > 0.0 } ?: 0.0).toFloat(),
         buttonsDrawnByScene = false,
+        plainHeight = plainHeight?.toFloat(),
     )
 }
