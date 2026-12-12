@@ -7,6 +7,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** On the Kotlin/Native macOS window, a native view's frame and visible region set
+  before the view is attached are kept and applied when it is attached
+  (`MacosNativeViews.attach`). They were dropped, so a view attached after the scene had laid
+  out stayed unplaced while the scene stood still.
+
 - **Breaking.** The Windows window has one route, DirectComposition; the GDI route and its
   `DXC_DCOMP` switch are removed (compose-rust #1175). On the GDI route a size change reached
   DWM as two updates, the rectangle and then the copy, and about one drag step in a hundred
