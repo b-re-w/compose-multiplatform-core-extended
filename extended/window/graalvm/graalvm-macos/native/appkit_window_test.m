@@ -86,8 +86,17 @@ static struct measured check_chrome(const struct style *style, NSWindow *window,
           (__bridge void *)window.toolbar);
     CHECK(strcmp(window.title.UTF8String, style->name) == 0, "%s: the title is carried, got %s",
           style->name, window.title.UTF8String);
-    float out[6];
+    float out[7];
     dxc_native_window_title_bar(view, out);
+    // FR-19.10: the plain bar, as a real titled window with no toolbar has it on this release.
+    NSWindow *plain = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:YES];
+    float plain_bar = (float)(plain.frame.size.height - plain.contentLayoutRect.size.height);
+    CHECK(plain_bar > 0, "%s: a titled window has a bar, got %.2f", style->name, plain_bar);
+    CHECK(out[6] == plain_bar, "%s: plain bar reported as %.2f, a plain window has %.2f", style->name,
+          out[6], plain_bar);
     result.bar_height = out[0] - out[1];
     result.close_min_x = out[2];
     result.zoom_max_x = out[3];
