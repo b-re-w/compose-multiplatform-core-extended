@@ -7,6 +7,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A Kotlin/Native macOS window draws its first frame as it opens
+  (`MacosWindow.setContent`), not on its display clock's first tick, so it is never blank
+  until the clock first fires; embedders no longer call `ComposeWindowHost.drawFrame()` after
+  `setContent` themselves (compose-rust t32c, `docs/frame-clock.md`).
+
 - **Fix.** On the Kotlin/Native macOS window, a native view's frame and visible region set
   before the view is attached are kept and applied when it is attached
   (`MacosNativeViews.attach`). They were dropped, so a view attached after the scene had laid
