@@ -1043,7 +1043,15 @@ class MacosWindow(
             content = content,
         )
         this.host = createdHost
-        createdHost.open()
+        // The first frame is drawn as the window opens, outside a tick as updateLayer's frames
+        // are (docs/frame-clock.md, "The first frame"): waiting for the link's first tick left a
+        // new window blank until it fired. It serves what opening asked for, so that is cleared
+        // first; a scene that animates asks for its next tick from drawFrame itself, and a
+        // window that could not draw yet (no drawable) waits for a tick as before.
+        if (createdHost.open()) {
+            clock.served()
+            if (!createdHost.drawFrame()) requestFrame()
+        }
 
         if (ResizeMetrics.enabled) {
             dispatch_after(

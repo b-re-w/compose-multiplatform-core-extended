@@ -15,6 +15,16 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   not a constant; it is null on Windows and Linux. `dxc_native_window_title_bar` now fills seven
   floats, the seventh this height: a caller's buffer must hold seven.
 
+- **Fix.** A Kotlin/Native macOS window draws its first frame as it opens
+  (`MacosWindow.setContent`), not on its display clock's first tick, so it is never blank
+  until the clock first fires; embedders no longer call `ComposeWindowHost.drawFrame()` after
+  `setContent` themselves (compose-rust t32c, `docs/frame-clock.md`).
+
+- **Fix.** On the Kotlin/Native macOS window, a native view's frame and visible region set
+  before the view is attached are kept and applied when it is attached
+  (`MacosNativeViews.attach`). They were dropped, so a view attached after the scene had laid
+  out stayed unplaced while the scene stood still.
+
 - **Breaking.** The Windows window has one route, DirectComposition; the GDI route and its
   `DXC_DCOMP` switch are removed (compose-rust #1175). On the GDI route a size change reached
   DWM as two updates, the rectangle and then the copy, and about one drag step in a hundred
