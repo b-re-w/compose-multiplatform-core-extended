@@ -14,6 +14,7 @@
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
+#include "win32_adapter.h"
 #include "win32_ime_text.h"
 #include "win32_wheel.h"
 #include "win32_pan.h"
@@ -230,44 +231,32 @@ static void first_window_placement(void) {
 static void resize_predraw_decisions(void) {
     struct dxc_resize resize;
     memset(&resize, 0, sizeof resize);
-    // Maximised from 624x472: drawn ahead, on the CPU.
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 1024, 728, 624, 472, 624, 472) == 1);
-    // Not without CPU frames, not while a frame is being drawn, not for a minimised window.
-    CHECK(dxc_resize_predraw_wanted(&resize, 0, 0, 1024, 728, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 1, 1024, 728, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 0, 0, 624, 472, 624, 472) == 0);
+    // Maximised from 624x472: drawn ahead (resize frames are always on the CPU).
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 1024, 728, 624, 472, 624, 472) == 1);
+    // Not while a frame is being drawn, not for a minimised window.
+    CHECK(dxc_resize_predraw_wanted(&resize, 1, 1024, 728, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 0, 0, 624, 472, 624, 472) == 0);
     // A frame change that keeps the client size, or a size already on screen: nothing to draw.
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 624, 472, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 496, 720, 624, 472, 496, 720) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 624, 472, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 496, 720, 624, 472, 496, 720) == 0);
     // Inside a drag WM_SIZE draws each step.
     dxc_resize_begin_drag(&resize);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 1024, 728, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 1024, 728, 624, 472, 624, 472) == 0);
     dxc_resize_end_drag(&resize);
 
     // Issue 245: inside a drag each step is drawn ahead too, by its own rule, so the window
     // never has a new rectangle for the length of a draw with the old picture in it.
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 616, 472, 624, 472) == 0);
     dxc_resize_begin_drag(&resize);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 616, 472, 624, 472) == 1);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 632, 480, 624, 472) == 1);
-    // Not for a move that keeps the size, an empty client area, GPU frames, a frame already
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 616, 472, 624, 472) == 1);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 632, 480, 624, 472) == 1);
+    // Not for a move that keeps the size, an empty client area, a frame already
     // being drawn, or where it is turned off.
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 0, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 0, 1, 616, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 1, 1, 616, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 0, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 0, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 1, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 0, 616, 472, 624, 472) == 0);
     dxc_resize_end_drag(&resize);
-    // The wait for a composition per step follows the compositor's generation unless asked.
-    // Every build waits unless asked not to (compose-rust#926).
-    CHECK(dxc_resize_drag_flush_wanted(-1, 20348) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 19045) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 22000) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 26100) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 0) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(0, 20348) == 0);
-    CHECK(dxc_resize_drag_flush_wanted(1, 26100) == 1);
-
     struct dxc_predrawn predrawn;
     memset(&predrawn, 0, sizeof predrawn);
     CHECK(dxc_predrawn_take(&predrawn, 1024, 728) == 0);
@@ -1657,8 +1646,7 @@ static int dcomp_window_is_on_composition(HWND hwnd) {
                (unsigned long)ex);
         return 0;
     }
-    // The GDI route's swapchain child was of this class. (The synchronized commit's hidden
-    // zero-size child, ComposeRustSyncChild, is the composition route's own.)
+    // The GDI route's swapchain child was of this class.
     if (FindWindowExW(hwnd, NULL, L"ComposeRustSurface", NULL) != NULL) {
         printf("note: the window has the GDI route's swapchain child\n");
         return 0;
@@ -1682,6 +1670,23 @@ static void dcomp_open_and_check(const char *title) {
 }
 
 // With nothing asked, the window opens on DirectComposition.
+/**
+ * The adapter is chosen without being asked: a hardware one where any makes a device, WARP
+ * otherwise (a VM or a CI runner with no GPU). No environment variable decides it.
+ */
+static void adapter_choice_is_hardware_else_warp(void) {
+    CHECK(dxc_adapter_choice(0) == DXC_ADAPTER_WARP);
+    CHECK(dxc_adapter_choice(1) == DXC_ADAPTER_HARDWARE);
+    CHECK(dxc_adapter_choice(3) == DXC_ADAPTER_HARDWARE);
+    CHECK(strcmp(dxc_adapter_choice_reason(0), "no hardware adapter") == 0);
+    // Software is not hardware: the flag, and the Microsoft Basic Render Driver without it
+    // (the GitHub runners, run 48233676984).
+    CHECK(dxc_adapter_is_hardware(0, 0x10DE, 0x2204));
+    CHECK(!dxc_adapter_is_hardware(DXC_ADAPTER_FLAG_SOFTWARE, 0x10DE, 0x2204));
+    CHECK(!dxc_adapter_is_hardware(0, 0x1414, 0x8C));
+    CHECK(dxc_adapter_is_hardware(0, 0x1414, 0x1234));
+}
+
 static void dcomp_is_the_only_route(void) {
     if (!real_windows_ok) { printf("skip: dcomp_is_the_only_route\n"); return; }
     _putenv("DXC_DCOMP=");
@@ -2828,8 +2833,8 @@ int main(int argc, char **argv) {
     issue419_uia_the_combobox_value_names_the_active_option();
     nfr8_uia_runtime_ids_follow_the_scene_id();
     nfr8_uia_focus_and_hit_test();
-    // The software adapter, for a runner with no GPU.
-    _putenv("DXC_D3D12_WARP=1");
+    // No GPU on a runner: the window takes WARP on its own (dxc_adapter_choice).
+    adapter_choice_is_hardware_else_warp();
     fr19_9_app_caption_strip_is_client_area();
     fr53_two_windows_have_independent_state();
     fr53_window_position_round_trips();
@@ -2867,7 +2872,6 @@ int main(int argc, char **argv) {
         dxc_native_poll_event(NULL);
         dxc_native_clipboard_write(argv[0]);
         dxc_native_set_edit_menu(NULL, 0);
-        dxc_native_set_raster_resize(1);
         (void)dxc_native_window_is_zoomed();
         void *pixels = NULL;
         int32_t row_bytes = 0, width = 0, height = 0;

@@ -211,7 +211,6 @@ int32_t dxc_native_frame_begin(void *swapchain_pointer, void **texture_out);
 void dxc_native_frame_end(void *queue_pointer);
 void dxc_native_set_draw_callback(dxc_draw_frame_fn callback, void *isolate_thread);
 void dxc_native_set_frame_callback(void *callback, void *isolate_thread);
-void dxc_native_set_raster_resize(int32_t enabled);
 int32_t dxc_native_frame_mode(void);
 // For the resize probe: the handoffs between the composition visual and the redirection surface
 // (#319) since the window opened, oldest first, up to max: when each began and ended on the

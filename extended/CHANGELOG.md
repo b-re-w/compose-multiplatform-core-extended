@@ -44,7 +44,33 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
   this replaces, are gone. The synchronized commit (the interop compositor's device, the resize
   token, `DXC_DCOMP_SYNC`) is gone too: a size change commits nothing, so it had nothing left to
-  carry. The probe gates the frames at each handoff.
+  carry. The probe gates the frames at each handoff. Below build 22000 (Server 2022, Windows
+  10) about one handoff to the visual in 200 still shows a wrong frame with the immediate commit
+  (9 of 1898 over four windows-2022 runs; any deliberate delay was 25 to 40 times worse,
+  probe-11), which is accepted: there the gate allows at most 1 wrong frame and 1 wrong handoff
+  in each states run, by the build the window logs, and the strip and bounds gates do not count
+  that frame again; from build 22000 it allows none (README, "What remains below build 22000").
+
+- **Breaking.** The Windows window has one drawing path: no environment variable chooses how it
+  draws, commits or waits. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`,
+  `DXC_DCOMP_SURFACES`, `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`,
+  `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`, `DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`,
+  `DXC_RESIZE_PREDRAW`, `DXC_RESIZE_PRIORITY` and `DXC_D3D12_WARP` are no longer read, and their non-default ways
+  (the hold of a shrinking drag step among them) are deleted; each default is the path, so a
+  window that set none of them draws as before. The window logs the path once it opens
+  (`compose-rust: dcomp: one path:`). The remaining
+  variables only log, measure or drive the probe (README, "One path, no switches").
+  Resize frames are always drawn on the CPU: `dxc_native_set_raster_resize` and Kotlin's
+  `Win32Loop.setRasterResize` (and the GraalVM window's `setRasterResize`) are deleted with the
+  GPU way of drawing a size change, which a renderer that never called them took. On probe-8
+  (run 48623975010) that way showed the old picture in 7 of 47 and 18 of 58 frames on
+  windows-2025 and 11 of 40 and 20 of 61 on windows-2022; the CPU frames, gated in the same run,
+  took a median 0.9 ms and at most 16.4 ms to draw (README, "One path, no switches").
+  The Direct3D 12 adapter is chosen on its own: a hardware one where any makes a device, WARP
+  otherwise (a VM or a machine with no GPU, which before needed `DXC_D3D12_WARP=1` and
+  otherwise failed to open), logged as `compose-rust: d3d12: adapter: ...`. The Microsoft
+  Basic Render Driver, which the GitHub Windows runners list without the software flag, counts
+  as no hardware adapter.
 
 - **Feature.** A combobox, its list box and its options reach every screen reader with the
   active option: UIA `ComboBox` / `List` / `ListItem` with a `SelectionItem_ElementSelected` event

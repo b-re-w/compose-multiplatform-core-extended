@@ -67,6 +67,7 @@
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
+#include "win32_adapter.h"
 #include "win32_route.h"
 #include "win32_wheel.h"
 #include "win32_pan.h"
@@ -338,7 +339,7 @@ struct DxcWin {
     // The Direct3D 11 device the surface is written with. Native (comp_native): a device of its
     // own on the same adapter, made with D3D11CreateDevice; the GPU frame reaches it through the
     // draw texture shared from Direct3D 12 and a shared fence (comp_fence12, comp_fence11).
-    // Otherwise (DXC_DCOMP_UPLOAD=on12, or where sharing could not be set up) the D3D11On12
+    // Otherwise (where sharing could not be set up) the D3D11On12
     // device the window already has, whose every write to a surface DWM reads has to drain the
     // Direct3D 12 queue behind it first.
     int comp_native;
@@ -647,16 +648,6 @@ static const IID dxc_iid_on12_device =
 // DXC_REPORT_LATENCY: each resize step prints how long the refit, the draw, the present
 // and the DwmFlush took together.
 static int dxc_report_latency;
-// DXC_RESIZE_PREDRAW=0: a size given outside a drag is drawn in WM_SIZE, after the window
-// has taken it, as before the frame was drawn ahead in WM_NCCALCSIZE. For comparing the two.
-static int dxc_predraw_off;
-// DXC_DRAG_PREDRAW=0: a step of a drag is drawn in WM_SIZE, after the window has taken its
-// size, as before it was drawn ahead in WM_NCCALCSIZE (issue 245). For comparing the two.
-static int dxc_drag_predraw_off;
-// DXC_DRAG_FLUSH: 0 never waits for a composition before a step of a drag takes its size;
-// unset or anything else, every step waits, on every build (dxc_resize_drag_flush_wanted).
-static int dxc_drag_flush_asked = -1;
-static int dxc_drag_flush;
 // Steps of the current drag drawn ahead, and how many of them waited for a composition.
 static int dxc_drag_predrawn_steps;
 static int dxc_drag_flushed_steps;
@@ -682,19 +673,9 @@ static void dxc_mode(const char *what, const char *from, const char *to, const c
     fprintf(stderr, "compose-rust: resize-mode: %s %s -> %s because %s\n", what, from, to, reason);
 }
 
-// Load resilience, compared with DXC_RESIZE_PRIORITY: unset, the documented-safe ones are
-// on (UI thread above normal during a drag, a high priority command queue); "0" turns
-// everything off; "1" also raises the GPU thread priority of the Direct3D 11 device,
-// which the docs warn can slow rendering if misused, so it is never on by default.
-static int dxc_priority_level = -1;
-
-static int dxc_priority(void) {
-    if (dxc_priority_level < 0) {
-        const char *asked = getenv("DXC_RESIZE_PRIORITY");
-        dxc_priority_level = asked == NULL ? 1 : (asked[0] == '0' ? 0 : (asked[0] == '1' ? 2 : 1));
-    }
-    return dxc_priority_level;
-}
+// Load resilience: the UI thread runs above normal during a drag and the command queue is high
+// priority, the documented-safe ones. The Direct3D 11 device's GPU thread priority, which the
+// docs warn can slow rendering if misused, is never raised.
 
 // The UI thread's priority before a drag raised it.
 static int dxc_thread_priority_before = THREAD_PRIORITY_ERROR_RETURN;
@@ -3314,8 +3295,9 @@ static void dxc_trace_message(HWND window, UINT message, WPARAM wparam, LPARAM l
  * WM_SIZE returns; nothing waits on a GPU queue. Once the size stops changing the GPU path
  * takes over again.
  *
- * Opt in from the renderer (dxc_native_set_raster_resize), because the renderer has to
- * draw the frame into the pixels this hands it rather than into the swapchain.
+ * Always: the renderer draws a resize frame into the pixels this hands it (dxc_native_frame_mode,
+ * dxc_native_raster_begin), never into the swapchain. Drawn on the GPU instead, DWM showed the
+ * old picture cut by the new rectangle (probe-8, run 48623975010; README, "One path").
  */
 static void dxc_wait_for_gpu(void);
 static void dxc_release_buffers(void);
@@ -3330,14 +3312,7 @@ static int dxc_capture_steps;
 static int dxc_capture_failures;
 static void dxc_capture_step(HWND window);
 // When the last CPU frame was copied into the window.
-static int dxc_raster_enabled;
 #define DXC_WM_GPU_RETURN (WM_APP + 2)
-
-void dxc_native_set_raster_resize(int32_t enabled) {
-    dxc_raster_enabled = enabled != 0;
-    fprintf(stderr, "compose-rust: resize-mode: resize frames %s\n",
-            dxc_raster_enabled ? "on the CPU (Skia raster, written into the composition surface)" : "on the GPU");
-}
 
 /** 1 while resize frames are drawn on the CPU, so the renderer asks for raster pixels. */
 int32_t dxc_native_frame_mode(void) {
@@ -3871,7 +3846,7 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
         fprintf(stderr, "compose-rust: resize-mode: skipped present %dx%d because a frame was already being drawn\n",
                 (int)width, (int)height);
     }
-    if (dxc_raster_enabled && dxc_draw_frame != NULL && !dxc_drawing) {
+    if (dxc_draw_frame != NULL && !dxc_drawing) {
         dxc_switch_frames(1, width, height, dxc_sizing.dragging ? "the edge is being dragged" : "the size changed");
     }
     dxc_resizing = 1;
@@ -4014,13 +3989,13 @@ int32_t dxc_native_route_handoffs(double *began, double *ended, int32_t *to_redi
 
 /**
  * Draws a frame of width x height now and puts it where frames go (dxc_raster_copy, or the GPU
- * frame's sink in dxc_native_frame_end). On the CPU when resize frames are.
+ * frame's sink in dxc_native_frame_end). On the CPU, as every resize frame.
  */
 static void dxc_paint_now(int32_t width, int32_t height, const char *why) {
     if (dxc_draw_frame == NULL || dxc_drawing || width <= 0 || height <= 0) {
         return;
     }
-    if (dxc_raster_enabled) dxc_switch_frames(1, width, height, why);
+    dxc_switch_frames(1, width, height, why);
     dxc_predrawn_set(&dxc_predrawn, 0, 0);
     // A size already presented to the visual is not one painted into the redirection surface.
     dxc_presented_width = 0;
@@ -4153,16 +4128,16 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
         dxc_route_size_change(&dxc_route_state, now_width, now_height, width, height) == DXC_ROUTE_TO_REDIRECTION) {
         dxc_route_leave_visual(window, now_width, now_height);
     }
-    if (dxc_predraw_off || IsIconic(window)) {
+    if (IsIconic(window)) {
         return;
     }
     int dragging = dxc_sizing.dragging;
     if (dragging) {
-        if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, !dxc_drag_predraw_off,
+        if (!dxc_resize_drag_predraw_wanted(&dxc_sizing, dxc_drawing, 1,
                                             width, height, now_width, now_height)) {
             return;
         }
-    } else if (!dxc_resize_predraw_wanted(&dxc_sizing, dxc_raster_enabled, dxc_drawing, width, height,
+    } else if (!dxc_resize_predraw_wanted(&dxc_sizing, dxc_drawing, width, height,
                                           now_width, now_height, dxc_presented_width, dxc_presented_height)) {
         return;
     }
@@ -4179,9 +4154,8 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     dxc_resizing = 0;
     int drawn = dxc_predrawn.width == width && dxc_predrawn.height == height;
     double drawn_ms = dxc_elapsed_ms(started);
-    // A drag step waits for a composition before the window takes it where the drag rule says
-    // so (dxc_resize_drag_flush_wanted, DXC_DRAG_FLUSH).
-    int flushed = dragging && drawn && dxc_drag_flush ? dxc_dwm_flush() : 0;
+    // A drag step waits for one composition before the window takes it (the one path).
+    int flushed = dragging && drawn ? dxc_dwm_flush() : 0;
     if (dragging) {
         if (drawn) dxc_drag_predrawn_steps++;
         if (flushed) dxc_drag_flushed_steps++;
@@ -4543,10 +4517,8 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         dxc_mode("size-move", "off", "on", "WM_ENTERSIZEMOVE");
         // Each step of the drag has to be drawn and presented before DWM shows the new
         // size, so the thread doing it should not lose the CPU to background load.
-        if (dxc_priority() >= 1) {
-            dxc_thread_priority_before = GetThreadPriority(GetCurrentThread());
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
-        }
+        dxc_thread_priority_before = GetThreadPriority(GetCurrentThread());
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
         return 0;
     case WM_EXITSIZEMOVE:
         // Let go. The frame loop has its turns back, so a size arriving after this is
@@ -6540,34 +6512,31 @@ static int32_t dxc_open_window(
 
     dxc_memory_point("before the Direct3D device", NULL);
 
-    // The first adapter that is a real one and can make a device. A software adapter is
-    // skipped rather than taken: it would draw, slowly, and hide the fact that the
-    // machine has nothing to draw with.
+    // The first hardware adapter that can make a device; WARP where none can (a virtual
+    // machine or a CI runner with no GPU). Chosen without being asked (dxc_adapter_choice).
     IDXGIAdapter1 *adapter = NULL;
     ID3D12Device *device = NULL;
+    char adapter_name[128] = "";
     for (UINT index = 0;
          IDXGIFactory4_EnumAdapters1(factory, index, &adapter) != DXGI_ERROR_NOT_FOUND;
          index++) {
         DXGI_ADAPTER_DESC1 description;
         if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &description)) &&
-            (description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) == 0 &&
+            dxc_adapter_is_hardware(description.Flags, description.VendorId, description.DeviceId) &&
             SUCCEEDED(D3D12CreateDevice((IUnknown *)adapter, D3D_FEATURE_LEVEL_11_0,
                                         &IID_ID3D12Device, (void **)&device))) {
             dxc_device_luid = description.AdapterLuid;
+            WideCharToMultiByte(CP_UTF8, 0, description.Description, -1, adapter_name, (int)sizeof adapter_name,
+                                NULL, NULL);
             break;
         }
         IDXGIAdapter1_Release(adapter);
         adapter = NULL;
     }
-    // Unless whoever started this asked for the software one by name. A machine with no
-    // graphics card at all, a virtual machine or a CI runner, has nothing else, and there
-    // drawing slowly is the point: it is how a window that draws is told from one that does
-    // not where nobody is watching. Asked for, never fallen back to, for the reason above.
-    if (device == NULL) {
-        const char *warp = getenv("DXC_D3D12_WARP");
+    int hardware_devices = device != NULL ? 1 : 0;
+    if (dxc_adapter_choice(hardware_devices) == DXC_ADAPTER_WARP) {
         IDXGIAdapter *software = NULL;
-        if (warp != NULL && warp[0] != '\0' &&
-            SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory, &IID_IDXGIAdapter1, (void **)&software))) {
+        if (SUCCEEDED(IDXGIFactory4_EnumWarpAdapter(factory, &IID_IDXGIAdapter1, (void **)&software))) {
             adapter = (IDXGIAdapter1 *)software;
             DXGI_ADAPTER_DESC1 warp_description;
             if (SUCCEEDED(IDXGIAdapter1_GetDesc1(adapter, &warp_description))) {
@@ -6578,7 +6547,13 @@ static int32_t dxc_open_window(
                 device = NULL;
             }
         }
+        fprintf(stderr, "compose-rust: d3d12: adapter: warp (%s)%s\n", dxc_adapter_choice_reason(hardware_devices),
+                device == NULL ? ", and WARP made no device" : "");
+    } else {
+        fprintf(stderr, "compose-rust: d3d12: adapter: hardware %s (%s)\n", adapter_name,
+                dxc_adapter_choice_reason(hardware_devices));
     }
+    fflush(stderr);
     if (device == NULL) {
         if (adapter != NULL) IDXGIAdapter1_Release(adapter);
         IDXGIFactory4_Release(factory);
@@ -6591,8 +6566,7 @@ static int32_t dxc_open_window(
     queue_description.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     queue_description.Flags = D3D12_COMMAND_QUEUE_FLAG_NONE;
     // High, not global realtime: only realtime needs privileges.
-    queue_description.Priority = dxc_priority() >= 1 ? D3D12_COMMAND_QUEUE_PRIORITY_HIGH
-                                                     : D3D12_COMMAND_QUEUE_PRIORITY_NORMAL;
+    queue_description.Priority = D3D12_COMMAND_QUEUE_PRIORITY_HIGH;
     ID3D12CommandQueue *queue = NULL;
     HRESULT queued = ID3D12Device_CreateCommandQueue(device, &queue_description,
                                                      &IID_ID3D12CommandQueue, (void **)&queue);
@@ -6665,25 +6639,20 @@ static int32_t dxc_open_window(
         HRESULT step = made;
         const char *failed_at = "CreateSwapChainForComposition";
         if (SUCCEEDED(step)) {
-            // The device the surface is written with: a native one unless
-            // DXC_DCOMP_UPLOAD=on12 asks for the D3D11On12 device (see DxcWin.comp_native).
-            const char *upload = getenv("DXC_DCOMP_UPLOAD");
-            int on12_asked = upload != NULL && strcmp(upload, "on12") == 0;
-            dxc_comp_native = !on12_asked && dxc_comp_make_native(adapter, device);
+            // The device the surface is written with: a native one, or the D3D11On12 device
+            // where the native one cannot be made (see DxcWin.comp_native).
+            dxc_comp_native = dxc_comp_make_native(adapter, device);
             if (!dxc_comp_native) {
                 dxc_comp_device = d3d11;
                 dxc_comp_context = d3d11_context;
             }
             fprintf(stderr, "compose-rust: dcomp: surface written with the %s device%s\n",
                     dxc_comp_native ? "native Direct3D 11" : "D3D11On12",
-                    on12_asked ? " (DXC_DCOMP_UPLOAD=on12)" : dxc_comp_native ? "" : " (the native one could not be made)");
-            // DXC_DCOMP_SURFACES: how many surfaces the visual's content takes turns between, 2
-            // unless asked (1 to DXC_DCOMP_MAX_SURFACES). With one, BeginDraw waits for DWM to let
-            // go of the surface on screen: 7 to 18 ms a drag step in run 44662848036.
-            const char *surfaces_asked = getenv("DXC_DCOMP_SURFACES");
-            int surfaces = surfaces_asked != NULL ? atoi(surfaces_asked) : 2;
-            if (surfaces < 1 || surfaces > DXC_DCOMP_MAX_SURFACES) surfaces = 2;
-            fprintf(stderr, "compose-rust: dcomp: %d surfaces taking turns (DXC_DCOMP_SURFACES)\n", surfaces);
+                    dxc_comp_native ? "" : " (the native one could not be made)");
+            // Two surfaces the visual's content takes turns between. With one, BeginDraw waits for
+            // DWM to let go of the surface on screen: 7 to 18 ms a drag step in run 44662848036.
+            int surfaces = 2;
+            fprintf(stderr, "compose-rust: dcomp: %d surfaces taking turns\n", surfaces);
             dxc_comp_surfaces = surfaces;
             failed_at = "the surface and the visual";
             step = dxc_dcomp_attach(dxc_comp, window, (IUnknown *)dxc_comp_device, (int32_t)pixel_width,
@@ -6712,6 +6681,9 @@ static int32_t dxc_open_window(
         dxc_comp_surface_width = (int32_t)pixel_width;
         dxc_comp_surface_height = (int32_t)pixel_height;
         dxc_on_comp = 1;
+        fprintf(stderr, "compose-rust: dcomp: one path: every size change, drag steps included, painted into the "
+                        "window's redirection surface in WM_SIZE; frames at rest to the visual; nothing past the frame, "
+                        "drag steps drawn ahead\n");
     }
     if (FAILED(made)) {
         ID3D11On12Device_Release(on12);
@@ -6726,21 +6698,11 @@ static int32_t dxc_open_window(
     }
     dxc_swapchain_flags = swapchain_description.Flags;
     dxc_memory_point("with the swapchain", adapter);
-    int gpu_priority_set = 0;
-    if (dxc_priority() >= 2) {
-        IDXGIDevice *dxgi_device = NULL;
-        if (SUCCEEDED(ID3D11Device_QueryInterface(d3d11, &IID_IDXGIDevice, (void **)&dxgi_device))) {
-            gpu_priority_set = SUCCEEDED(IDXGIDevice_SetGPUThreadPriority(dxgi_device, 5));
-            IDXGIDevice_Release(dxgi_device);
-        }
-    }
     fprintf(stderr,
-            "compose-rust: resize priority: drag thread above normal %s, command queue %s, "
-            "GPU thread priority %s, nothing deferred (accessibility and IME updates already run "
+            "compose-rust: resize priority: drag thread above normal on, command queue %s, "
+            "GPU thread priority off, nothing deferred (accessibility and IME updates already run "
             "outside the resize step)\n",
-            dxc_priority() >= 1 ? "on" : "off",
-            queue_description.Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH ? "high" : "normal",
-            gpu_priority_set ? "+5" : (dxc_priority() >= 2 ? "refused" : "off"));
+            queue_description.Priority == D3D12_COMMAND_QUEUE_PRIORITY_HIGH ? "high" : "normal");
     fprintf(stderr,
             "compose-rust: composition surface on a visual of the window, %ux%u; size changes painted into the "
             "window's redirection surface (#319)\n",
@@ -6762,23 +6724,10 @@ static int32_t dxc_open_window(
     // recognised as the size the swapchain already is.
     dxc_resize_fitted(&dxc_sizing, (int32_t)pixel_width, (int32_t)pixel_height);
     dxc_report_latency = getenv("DXC_REPORT_LATENCY") != NULL;
-    {
-        const char *predraw = getenv("DXC_RESIZE_PREDRAW");
-        dxc_predraw_off = predraw != NULL && strcmp(predraw, "0") == 0;
-        const char *drag_predraw = getenv("DXC_DRAG_PREDRAW");
-        dxc_drag_predraw_off = drag_predraw != NULL && strcmp(drag_predraw, "0") == 0;
-        const char *drag_flush = getenv("DXC_DRAG_FLUSH");
-        dxc_drag_flush_asked = drag_flush == NULL ? -1 : strcmp(drag_flush, "1") == 0 ? 1
-                               : strcmp(drag_flush, "0") == 0 ? 0 : -1;
-        uint32_t build = dxc_windows_build();
-        dxc_drag_flush = dxc_resize_drag_flush_wanted(dxc_drag_flush_asked, build);
-        fprintf(stderr,
-                "compose-rust: resize-mode: drag steps drawn %s, %s (windows build %u, DXC_DRAG_FLUSH %s)\n",
-                dxc_drag_predraw_off ? "in WM_SIZE" : "ahead in WM_NCCALCSIZE",
-                dxc_drag_flush ? "each waits for one composition before the size changes"
-                               : "no wait for a composition",
-                (unsigned)build, drag_flush != NULL ? drag_flush : "unset");
-    }
+    fprintf(stderr,
+            "compose-rust: resize-mode: drag steps drawn ahead in WM_NCCALCSIZE, each waits for one composition "
+            "before the size changes (windows build %u)\n",
+            (unsigned)dxc_windows_build());
     dxc_log_monitor(window, "the window opened");
     dxc_memory_point("the window opened", adapter);
     dxc_presented_width = (int32_t)pixel_width;

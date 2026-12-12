@@ -187,6 +187,25 @@ redirection surface is covered and never seen. The probe gates the switches them
 frames composed around each handoff are judged by the bounds judge like every other frame
 (the handoff gate in the workflow).
 
+**What remains below build 22000 (accepted, owner decision 2026-12-11).** With the commit
+issued right after the `DwmFlush` (step 2), Server 2022 and Windows 10 still show about one
+wrong handoff to the visual in 200: 9 of 1898 over the four windows-2022 runs measured with the
+immediate commit (probe-10's control e0 1 of 416 handoffs; fork-419 1 of 494; fork-426 2 of
+494; run 48755318562 5 of 494, 19 states runs of 26 handoffs each). A run of 494 handoffs shows
+5 or more at that rate about one time in eleven, so the runs agree with one rate. The wrong
+frame is the old picture at the new size, presented in the first composition after the visual
+comes back. Holding the commit back on purpose makes it 25 to 40 times worse on windows-2022
+(probe-11: 47 of 805, 27 of 813 and 34 of 804 frames wrong for its three delays), and no
+measured change does better than the immediate commit. From build 22000 (windows-2025, the
+8 ms lead) the count stays 0. So the handoff gate reads the Windows build from the window's own
+log (`compose-rust: dcomp: ahead commit lead ... (build N)`, from `RtlGetVersion` on the runner)
+and, below 22000, allows at most 1 wrong frame at the handoffs and at most 1 wrong handoff in
+each states run, the 30 ms states runs included (`c/test/handoff-gate.sh`); from build 22000 it
+allows none. A run whose log names no build fails the gate. Such a frame is judged once, by the
+handoff gate: below 22000 the strip gate and the bounds gate leave out the frames the handoff
+gate names (`probe: HANDOFF frame ...`), which they would otherwise count again, and keep their
+limits for every other frame. From build 22000 nothing is left out.
+
 **When it cannot be had.** Where the composition device or its surface and visual cannot be set
 up (no `dcomp.dll`, no Direct3D 11 device, a session without DWM), `dxc_native_window_open`
 fails with 13 (`DXC_OPEN_COMP_FAILED`), leaves no window, and says why on standard error
@@ -208,20 +227,52 @@ present reaches DWM on its own, a composition before or after the commit that si
 - The swapchain made on this route is never shown. It is the handle the renderer passes back
   with each frame.
 
-### Switches
+### One path, no switches
 
-Read when a window opens. The defaults are what the probe runs below measured.
+The window has one drawing path; no environment variable chooses how it draws, commits or
+waits (fix/dcomp-one-path). Each switch that once did is deleted and its default is the path:
+every size change, drag steps included, painted into the window's redirection surface in
+`WM_SIZE`, and frames at rest on the DirectComposition visual, with the handoffs above (#319);
+two surfaces taking turns; the surfaces written with a native Direct3D 11 device (D3D11On12
+only where the native one cannot be made); nothing in the composition past the frame; frames
+drawn ahead in `WM_NCCALCSIZE` inside and outside a drag; the UI thread above normal during a
+drag and a high priority command queue, the GPU thread priority untouched. The window logs it
+once it opens (`compose-rust: dcomp: one path:`), and `c/test/one-path-check.sh` fails CI while
+a deleted name is in the window's C or the workflows, or the window reads a variable that is not
+one of the instruments below.
 
-| Variable | Values | What it does |
-|---|---|---|
-| `DXC_DCOMP_SURFACES` | `1`, `2` (default), `3` | How many surfaces take turns. |
-| `DXC_DCOMP_UPLOAD` | `on12` | Write the surfaces with the D3D11On12 device. |
-| `DXC_DRAG_FLUSH` | `0` | Leaves out the wait for a composition before a drag step. |
-| `DXC_REPORT_LATENCY` | any | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) (the frame of every step is copied into the redirection surface in `WM_SIZE`). |
+Resize frames are always drawn on the CPU. A renderer no longer chooses: the size changes,
+drag steps included, are drawn by the application's draw callback with Skia's raster backend
+into the window's bitmap, and the GPU swapchain only draws frames at rest.
+`dxc_native_set_raster_resize` and Kotlin's `setRasterResize` are deleted, and so is the GPU way
+of drawing a size change (a renderer that never called it took that way, so it was a path an
+application could ship on). Why: probe-8 (run 48623975010) drew the same states with GPU resize
+frames, ungated, and DWM showed the old picture cut by the new rectangle in every phase (restore,
+left-half, back): windows-2025 7 of 47 and 18 of 58 composed frames faulty, windows-2022 11 of
+40 and 20 of 61, where the CPU frames gated in the same run had 0 of 247 and 1 of 247. What the
+CPU frames cost, the probe's draw callback on the runners' WARP device, frames drawn ahead of a
+size change (321 per runner, the 30 ms runs left out): windows-2025 median 0.89 ms, 95th
+percentile 2.10 ms, longest 16.30 ms; windows-2022 median 0.84 ms, 95th percentile 2.00 ms,
+longest 16.39 ms; all within one 16.7 ms refresh. The probe draws a test pattern, not an
+application, so an application's cost is its own scene on Skia raster.
 
-`DXC_DCOMP` is no longer read. `DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`,
-`DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH` named the GDI route's swapchain child and are gone
-with it.
+Deleted: `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`, `DXC_DCOMP_SURFACES`,
+`DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`,
+`DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`, `DXC_RESIZE_PREDRAW` and
+`DXC_RESIZE_PRIORITY`, and `DXC_D3D12_WARP` (the window takes a hardware adapter where one
+makes a device and WARP otherwise, and logs `compose-rust: d3d12: adapter: ...`), and before them `DXC_DCOMP`, `DXC_DCOMP_GROW`, `DXC_DCOMP_TRANSITIONS`,
+`DXC_RESIZE_SWAPCHAIN`, `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`. compose-rust's
+`DXC_RASTER_RESIZE` has nothing left to choose; it is dropped from compose-rust when it pins the
+release with this change.
+
+Instruments that remain. They log, measure or drive the probe, and do not change how a frame
+reaches the screen:
+
+| Variable | What it does |
+|---|---|
+| `DXC_REPORT_LATENCY` | Each resize step and each drag print where their time went. The drag step lines also carry the window's left and top (`left= top=`), the edge dragged (`edge=`) and whether the step's frame was `committed first` (before the rectangle) or `committed in WM_SIZE`. |
+| `DXC_RESIZE_TRACE`, `DXC_METRICS`, `DXC_FILE_DIALOG_TRACE` | Trace and memory lines. |
+| `DXC_REAL_DRAG`, `DXC_CAPTURE_CHECK`, `DXC_CAPTURE_PACE` | Read only by `dxc_native_debug_resize`, the probe's drag driver. |
 
 ### Measured
 
