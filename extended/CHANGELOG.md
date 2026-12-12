@@ -7,6 +7,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A Kotlin/Native macOS window draws its first frame as it opens
+  (`MacosWindow.setContent`), not on its display clock's first tick, so it is never blank
+  until the clock first fires; embedders no longer call `ComposeWindowHost.drawFrame()` after
+  `setContent` themselves (compose-rust t32c, `docs/frame-clock.md`).
+
 - **Feature.** A combobox, its list box and its options reach every screen reader with the
   active option: UIA `ComboBox` / `List` / `ListItem` with a `SelectionItem_ElementSelected` event
   on the active option, AT-SPI `ROLE_COMBO_BOX` / `ROLE_LIST_BOX` / `ROLE_LIST_ITEM` with
