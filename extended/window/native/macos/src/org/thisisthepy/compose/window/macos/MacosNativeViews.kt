@@ -126,6 +126,12 @@ internal data class MaskCut(
  * view [scene] and above every slot attached before it. The window reports its first responder
  * and key changes here, and its scene view asks [covers] before it takes a pointer move, a
  * cursor update or a drag, so inside a slot's visible region they are the native view's.
+ *
+ * A frame or visible region set for an id that is not attached yet is kept, and the slot takes
+ * it when [attach] adds it. The scene places a view when it lays out, which can be before the
+ * caller attaches it, for instance in the first frame [MacosWindow.setContent] draws; a scene
+ * standing still does not lay out again, so a placing that was dropped would leave the view
+ * unplaced. [detach] forgets what the slot had.
  */
 class MacosNativeViews internal constructor(
     private val owner: MacosWindow,
