@@ -682,7 +682,7 @@ static void check_one_step_vertical_resize_title_bar(NSWindow *window, void *vie
     CHECK(layer.presentsWithTransaction == NO,
           "layer.presentsWithTransaction should be NO before setFrameSize");
 
-    float before[6];
+    float before[7];
     dxc_native_window_title_bar(view_pointer, before);
     float initial_bar_height = before[0] - before[1];
     CHECK(initial_bar_height > 0, "initial title bar height should be positive, got %.2f",
@@ -720,7 +720,7 @@ static void check_one_step_vertical_resize_title_bar(NSWindow *window, void *vie
           initial_bar_height, vresize_min_bar_height, vresize_max_bar_height);
 
     spin(0.1);
-    float after[6];
+    float after[7];
     dxc_native_window_title_bar(view_pointer, after);
     float settled_bar_height = after[0] - after[1];
     CHECK(fabsf(settled_bar_height - initial_bar_height) < 1.0f,

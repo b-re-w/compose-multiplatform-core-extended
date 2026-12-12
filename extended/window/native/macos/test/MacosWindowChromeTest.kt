@@ -83,7 +83,6 @@ class MacosWindowChromeTest {
     fun fr19_10_the_plain_bar_height_is_the_bar_of_a_titled_window_with_no_toolbar() {
         // Measured on a real window of the plain kind, not taken from AppKit's framing alone.
         val system = window(MacosWindowChrome.System)
-        system.layoutIfNeeded()
         val bar = system.frame.useContents { size.height } - system.contentLayoutRect.useContents { size.height }
         assertTrue(bar > 0.0, "a titled window has a bar: $bar")
         assertEquals(bar, macosPlainTitleBarHeight(), "the plain bar AppKit frames on macOS $macosMajor")
