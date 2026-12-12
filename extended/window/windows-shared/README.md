@@ -189,18 +189,22 @@ frames composed around each handoff are judged by the bounds judge like every ot
 
 **What remains below build 22000 (accepted, owner decision 2026-12-11).** With the commit
 issued right after the `DwmFlush` (step 2), Server 2022 and Windows 10 still show about one
-wrong handoff to the visual in 200 to 400 handoffs: probe-10's control (e0) 1 of 810 frames at
-the handoffs wrong, 1 of 408 handoffs; fork-419 2 of 16 states runs with 1 wrong frame at 1
-handoff each; fork-426 states run 3 with 1 wrong frame, run 5 with 1 wrong frame at 1 wrong
-handoff, run 13 with 1 wrong handoff. Holding the commit back on purpose makes it 25 to 40 times
-worse on windows-2022 (probe-11: 47 of 805, 27 of 813 and 34 of 804 frames wrong for its three
-delays), and no measured change does better than the immediate commit. From build 22000
-(windows-2025, the 8 ms lead) the count stays 0. So the handoff gate reads the Windows build
-from the window's own log (`compose-rust: dcomp: ahead commit lead ... (build N)`, from
-`RtlGetVersion` on the runner) and, below 22000, allows at most 1 wrong frame at the handoffs
-and at most 1 wrong handoff in each states run (`c/test/handoff-gate.sh`); from build 22000,
-and for the 30 ms states runs on every build, it allows none. A run whose log names no build
-fails the gate.
+wrong handoff to the visual in 200: 9 of 1898 over the four windows-2022 runs measured with the
+immediate commit (probe-10's control e0 1 of 416 handoffs; fork-419 1 of 494; fork-426 2 of
+494; run 48755318562 5 of 494, 19 states runs of 26 handoffs each). A run of 494 handoffs shows
+5 or more at that rate about one time in eleven, so the runs agree with one rate. The wrong
+frame is the old picture at the new size, presented in the first composition after the visual
+comes back. Holding the commit back on purpose makes it 25 to 40 times worse on windows-2022
+(probe-11: 47 of 805, 27 of 813 and 34 of 804 frames wrong for its three delays), and no
+measured change does better than the immediate commit. From build 22000 (windows-2025, the
+8 ms lead) the count stays 0. So the handoff gate reads the Windows build from the window's own
+log (`compose-rust: dcomp: ahead commit lead ... (build N)`, from `RtlGetVersion` on the runner)
+and, below 22000, allows at most 1 wrong frame at the handoffs and at most 1 wrong handoff in
+each states run, the 30 ms states runs included (`c/test/handoff-gate.sh`); from build 22000 it
+allows none. A run whose log names no build fails the gate. Such a frame is judged once, by the
+handoff gate: below 22000 the strip gate and the bounds gate leave out the frames the handoff
+gate names (`probe: HANDOFF frame ...`), which they would otherwise count again, and keep their
+limits for every other frame. From build 22000 nothing is left out.
 
 **When it cannot be had.** Where the composition device or its surface and visual cannot be set
 up (no `dcomp.dll`, no Direct3D 11 device, a session without DWM), `dxc_native_window_open`

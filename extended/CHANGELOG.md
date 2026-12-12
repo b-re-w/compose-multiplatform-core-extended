@@ -45,11 +45,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   this replaces, are gone. The synchronized commit (the interop compositor's device, the resize
   token, `DXC_DCOMP_SYNC`) is gone too: a size change commits nothing, so it had nothing left to
   carry. The probe gates the frames at each handoff. Below build 22000 (Server 2022, Windows
-  10) about one handoff to the visual in 200 to 400 still shows a wrong frame with the
-  immediate commit (probe-10: 1 of 408 handoffs; any deliberate delay was 25 to 40 times worse,
+  10) about one handoff to the visual in 200 still shows a wrong frame with the immediate commit
+  (9 of 1898 over four windows-2022 runs; any deliberate delay was 25 to 40 times worse,
   probe-11), which is accepted: there the gate allows at most 1 wrong frame and 1 wrong handoff
-  in each states run, by the build the window logs; from build 22000 it allows none (README,
-  "What remains below build 22000").
+  in each states run, by the build the window logs, and the strip and bounds gates do not count
+  that frame again; from build 22000 it allows none (README, "What remains below build 22000").
 
 - **Breaking.** The Windows window has one drawing path: no environment variable chooses how it
   draws, commits or waits. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`,
