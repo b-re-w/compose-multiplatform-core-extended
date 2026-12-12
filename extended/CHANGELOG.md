@@ -7,6 +7,45 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Breaking.** The Windows window has one route, DirectComposition; the GDI route and its
+  `DXC_DCOMP` switch are removed (compose-rust #1175). On the GDI route a size change reached
+  DWM as two updates, the rectangle and then the copy, and about one drag step in a hundred
+  showed a frame of the previous size (compose-rust#926); a DirectComposition step commits its
+  frame and size together. The fork's minimum, Windows 10 1809, has everything the route needs
+  (Windows 8.1). Where DirectComposition cannot be set up, `dxc_native_window_open` now fails
+  with 13 and an error on standard error (`compose-rust: dcomp: error: ...`) instead of opening a
+  GDI window, on the Kotlin/Native and GraalVM paths alike. `DXC_RESIZE_SWAPCHAIN`,
+  `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`, which named the GDI
+  route's swapchain child, are gone too. The resize probe's gates the GDI route had (the bounds
+  judge, the judged drags at 2 %, every drag settling within 2 px) are now DirectComposition's.
+
+- **Fix.** A maximise, restore or snap on the Windows window no longer shows a frame of
+  another size (#319). Windows hands out the resize token that binds a commit to the window's
+  rectangle only inside the size-move loop; every other size change reached DWM as two
+  changes, the commit and the rectangle, a composition apart (run 47352794065: on windows-2025
+  the new frame cut to the old rectangle, on windows-2022 the old picture at the new origin).
+  Now every size change, edge drags included, is painted into the window's GDI redirection
+  surface in `WM_SIZE`, which DWM resizes together with the window (the old GDI route measured
+  0 and 1 of 114 maximise and restore frames wrong, run 47307919692); at rest frames go to the
+  DirectComposition visual. The handoffs show the same picture at the same size on both sides:
+  to the redirection surface before the window takes the size, back to the visual in the
+  commit of a frame of the new size. Outside a drag that happens before the window takes the
+  size, in `WM_NCCALCSIZE`: the frame is drawn, written into the composition surface, DWM is
+  waited for once (`DwmFlush`), and the visual comes back in a commit that is not waited for,
+  issued from build 22000 8 ms before DWM's next composition and below it right after the
+  `DwmFlush` (run 48247728480: 0 wrong of 96 each way on its own build, 5 and 9 the other way).
+  The rectangle follows in about 1.5 ms, so the commit cannot land in the old rectangle and is
+  on its way when DWM first composes the new one, which DWM otherwise showed with the old
+  picture (run 48230774346, states
+  runs: 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025, against 5 and
+  19 of 192 with the visual back after `WM_SIZE`). The posted return to the visual is gone. The window keeps its redirection bitmap. The
+  one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
+  from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
+  `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
+  this replaces, are gone. The synchronized commit (the interop compositor's device, the resize
+  token, `DXC_DCOMP_SYNC`) is gone too: a size change commits nothing, so it had nothing left to
+  carry. The probe gates the frames at each handoff.
+
 - **Feature.** A combobox, its list box and its options reach every screen reader with the
   active option: UIA `ComboBox` / `List` / `ListItem` with a `SelectionItem_ElementSelected` event
   on the active option, AT-SPI `ROLE_COMBO_BOX` / `ROLE_LIST_BOX` / `ROLE_LIST_ITEM` with
