@@ -7,6 +7,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** The macOS windows report the plain title bar's height with their caption:
+  `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
+  (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
+  release (`NSWindow.frameRectForContentRect:styleMask:`), so content that clears only the bar
+  can start below it under a unified toolbar too (compose-rust#1223, FR-19.10). It is measured,
+  not a constant; it is null on Windows and Linux.
+
 - **Breaking.** The Windows window has one route, DirectComposition; the GDI route and its
   `DXC_DCOMP` switch are removed (compose-rust #1175). On the GDI route a size change reached
   DWM as two updates, the rectangle and then the copy, and about one drag step in a hundred
