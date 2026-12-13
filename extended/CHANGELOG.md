@@ -133,6 +133,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `editor.focusedStackFrameHighlightBackground` (`0x73CEE7CE` light, `0x4D7ABD7A` dark), as
   ARGB. Liquid Glass takes Cupertino's. (#415)
 
+### Publishing
+
+- **Fix.** Releases on Maven Central carry Kotlin/JS again (#325). 1.11.1-ext.6 left `js` out
+  (`CENTRAL_SKIP_TARGETS`), so a Kotlin/JS consumer of the fork got "No matching variant", and
+  the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose
+  Multiplatform, so `extended/publish/check_skip_targets.py` now fails the publish workflow's
+  plan when a release would leave out a target upstream publishes the UI stack for (desktop,
+  macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs). tvOS and watchOS stay left out.
+
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
 ### Compose modules (`org.thisisthepy.compose`)
