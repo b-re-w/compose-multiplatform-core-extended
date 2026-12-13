@@ -254,7 +254,9 @@ git -C "$plugin" -c advice.detachedHead=false checkout -q --force "$PLUGIN_REVIS
 )
 
 echo "==> 5. what is in the local repository"
-python3 "$here/compose/check-local.py"
+# The version this run published, said outright: left to itself the check reads
+# gradle.properties, which a --dev run does not publish at.
+python3 "$here/compose/check-local.py" --version "$version"
 
 echo
 echo "published $version to $HOME/.m2/repository/org/thisisthepy/compose"
