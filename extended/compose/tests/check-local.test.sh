@@ -97,6 +97,16 @@ mkdir -p "$work/older-only"
 module "$work/older-only" org/thisisthepy/compose/ui ui 1.11.1-ext.1 ""
 python3 -I "$compose/check-local.py" "$work/older-only" >/dev/null 2>&1 && fail "a repository holding only an older version passes"
 
+# A --dev run publishes at <version>-dev and nothing at the version gradle.properties names, so
+# the check passes only when it is told the version (fork run 49153834374: "nothing is published
+# under ... at 1.13.0-rc01-ext.2" after a complete -dev publish). publish-local-all.sh tells it.
+dev_only="$work/dev-only"
+module "$dev_only" org/thisisthepy/compose/ui ui "$current-dev" ""
+python3 -I "$compose/check-local.py" --version "$current-dev" "$dev_only" >/dev/null || fail "a repository holding only the -dev version fails when that version is the one checked"
+python3 -I "$compose/check-local.py" "$dev_only" >/dev/null 2>&1 && fail "a repository holding only the -dev version passes for the version gradle.properties names"
+grep -qxF 'python3 "$here/compose/check-local.py" --version "$version"' "$compose/../publish-local-all.sh" ||
+    fail "publish-local-all.sh does not tell check-local.py the version it published"
+
 echo "publish-local.sh --list"
 
 tasks="$("$compose/publish-local.sh" --list macosArm64)"
