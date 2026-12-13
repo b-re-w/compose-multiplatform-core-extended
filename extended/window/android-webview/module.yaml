@@ -1,0 +1,34 @@
+# The OS webview host on Android: android.webkit.WebView behind the common WebViewHost
+# (extended/window/docs/webview-host.md §6.4). No C: the backend is Kotlin over the WebView, under
+# the same NativeWebViewHost as the other systems' C. androidx.webkit gives what the platform API
+# does not: scripts at document start, messages that say which origin and frame sent them, and
+# named profiles. A WebView too old for them is reported as unavailable.
+product:
+  type: lib
+  platforms: [ android ]
+
+dependencies:
+  - ../common: exported
+  - androidx.webkit:webkit:1.17.1: exported
+
+test-dependencies:
+  - $kotlin.test
+
+settings:
+  jvm:
+    jdk:
+      version: 21
+    # Class files for Java 11 (major 55), as the fork's Compose and the other window modules; the
+    # JDK above only compiles. Without it the runner's JDK 25 wrote major 69, which the bundle
+    # check refuses.
+    release: 11
+  publishing:
+    enabled: true
+    group: org.thisisthepy.compose.window
+    artifactId: android-webview
+    version: 1.13.0-rc01-ext.2
+
+repositories:
+  - id: mavenLocal
+    url: mavenLocal
+    publish: true

@@ -144,6 +144,8 @@ class MacosWindowPlatform(
             window = created
         }
         if (this !in MacosProcess.platforms) MacosProcess.platforms += this
+        // The display clock's tick draws the host's frame, the only place one is drawn.
+        created.onDisplayTick = { this.listener?.onDisplayTick() }
         created.onEvent = { event ->
             if (event.kind == WindowEvent.KEY_DOWN && event.keyCode == KEY_ESCAPE) MacosProcess.escapePressed = true
             this.listener?.onEvent(event)
@@ -338,8 +340,10 @@ class MacosWindowPlatform(
     override fun measure(): WindowMeasurement =
         window?.measure() ?: WindowMeasurement(0, 0, 1f)
 
+    /** Drawn on the window's display clock: a turn asks, a tick draws (docs/frame-clock.md). */
+    override val drawsOnDisplayClock: Boolean get() = true
+
     override fun requestFrame() {
-        internalHost?.requestFrame()
         window?.requestFrame()
     }
 
@@ -393,6 +397,10 @@ class MacosWindowPlatform(
 
     override fun endComposition() {
         window?.endComposition()
+    }
+
+    override fun setMaskedTextInput(masked: Boolean) {
+        window?.setMaskedTextInput(masked)
     }
 
     override fun showContextMenu(items: List<ContextMenuItem>) {
@@ -481,6 +489,8 @@ class MacosWindowPlatform(
         val host = internalHost
         internalHost = null
         host?.close()
+        // A masked field focused as the window goes would leave secure input on system-wide.
+        window?.setMaskedTextInput(false)
         window?.close()
         window = null
         listener = null

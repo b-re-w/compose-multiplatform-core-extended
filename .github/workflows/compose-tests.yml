@@ -3,6 +3,9 @@ on:
   workflow_call: {}
 
 env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
   # backoff. These are JVM system properties read by Gradle's repository transport, so
   # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
@@ -30,9 +33,18 @@ jobs:
       - name: Setup Prerequisites
         uses: ./.github/actions/setup-prerequisites
 
+      # As upstream's tests.yml (v1.13.0-rc01): without a window manager no window is ever
+      # focused, so ComposeContainerLifecycleOwnerTest.allEvents never sees ON_RESUME.
+      - name: Setup Window Manager
+        run: sudo apt-get update && sudo apt-get install -y xvfb openbox x11-utils
+
       - name: Start X Server
         run: |
           sudo Xvfb :1 -screen 0 1920x1080x24 -extension RANDR +extension GLX &
+          export DISPLAY=:1
+          until xdpyinfo >/dev/null 2>&1; do sleep 0.1; done
+          openbox &
+          until xprop -root _NET_SUPPORTING_WM_CHECK >/dev/null 2>&1; do sleep 0.1; done
           echo "DISPLAY=:1.0" >> $GITHUB_ENV
 
       - name: Run Desktop Tests
@@ -103,12 +115,23 @@ jobs:
         timeout-minutes: 45
         shell: bash
         working-directory: compose/ui/ui-uikit/src/iosMain/objc/CMPUIKitUtils
+        # By id, on the iOS 18.6 runtime the instrumented tests use: a name alone means the
+        # newest runtime, which some macos-15 images lack an iPhone 16 on (fork-train-22).
         run: |
+          SIMULATOR_ID=$(xcrun simctl list devices available -j | jq -r '
+            .devices | to_entries[]
+            | select(.key | (contains("18.6") or contains("18-6")))
+            | .value[] | select(.name == "iPhone 16") | .udid' | head -n 1)
+          if [ -z "$SIMULATOR_ID" ]; then
+            echo "No iPhone 16 on iOS 18.6; available:" >&2
+            xcrun simctl list devices available >&2
+            exit 1
+          fi
           xcodebuild test \
             -resultBundlePath TestResults.xcresult \
             -scheme CMPUIKitUtilsTests \
             -project CMPUIKitUtils.xcodeproj \
-            -destination 'platform=iOS Simulator,name=iPhone 16'
+            -destination "platform=iOS Simulator,id=$SIMULATOR_ID"
 
       - name: Upload Test Results
         uses: actions/upload-artifact@v4
@@ -237,16 +260,20 @@ jobs:
       - name: Compile web test executables
         run: |
           set -euo pipefail
+          # retry-network.sh runs a call the network failed again. It passes Gradle's output on,
+          # stderr included; tee puts it in the log as well (fork-train-21 failed here three times
+          # with nothing shown), and awk keeps only the lines that name a compile task.
           TASKS=$(
-            ./gradlew :mpp:testWeb${{ matrix.task }} -m --console=plain --no-configuration-cache \
+            ./extended/compose/retry-network.sh ./gradlew :mpp:testWeb${{ matrix.task }} -m --console=plain --no-configuration-cache \
               --no-daemon --no-parallel --stacktrace -Porg.gradle.workers.max=1 \
               -Dorg.gradle.configureondemand=false -Pkotlin.compiler.execution.strategy=in-process \
+              | tee /dev/stderr \
               | awk '/^:.*compileTestDevelopmentExecutable/ {print $1}' \
               | tr '\n' ' '
           )
 
           if [ -n "$TASKS" ]; then
-            ./gradlew $TASKS \
+            ./extended/compose/retry-network.sh ./gradlew $TASKS \
               --no-daemon --stacktrace --no-parallel --no-configuration-cache \
               -Dorg.gradle.jvmargs="-Xmx12g -XX:+UseParallelGC" \
               -Porg.gradle.workers.max=1 -Pkotlin.compiler.execution.strategy=in-process
@@ -323,16 +350,20 @@ jobs:
       - name: Compile web test executables
         run: |
           set -euo pipefail
+          # retry-network.sh runs a call the network failed again. It passes Gradle's output on,
+          # stderr included; tee puts it in the log as well (fork-train-21 failed here three times
+          # with nothing shown), and awk keeps only the lines that name a compile task.
           TASKS=$(
-            ./gradlew :mpp:testWeb${{ matrix.task }} -m --console=plain --no-configuration-cache \
+            ./extended/compose/retry-network.sh ./gradlew :mpp:testWeb${{ matrix.task }} -m --console=plain --no-configuration-cache \
               --no-daemon --no-parallel --stacktrace -Porg.gradle.workers.max=1 \
               -Dorg.gradle.configureondemand=false -Pkotlin.compiler.execution.strategy=in-process \
+              | tee /dev/stderr \
               | awk '/^:.*compileTestDevelopmentExecutable/ {print $1}' \
               | tr '\n' ' '
           )
 
           if [ -n "$TASKS" ]; then
-            ./gradlew $TASKS \
+            ./extended/compose/retry-network.sh ./gradlew $TASKS \
               --no-daemon --stacktrace --no-parallel --no-configuration-cache \
               -Dorg.gradle.jvmargs="-Xmx12g -XX:+UseParallelGC" \
               -Porg.gradle.workers.max=1 -Pkotlin.compiler.execution.strategy=in-process

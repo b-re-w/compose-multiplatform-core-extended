@@ -1,0 +1,63 @@
+/*
+ * Copyright 2020 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+
+/**
+ * The core Material icons (Icons.Default and the other 280 icons upstream's core set has), for
+ * every target this fork builds (#342). Upstream androidx removed the module in 2024 and JetBrains
+ * froze theirs at 1.7.3 for JVM, Android, iOS, macOS and the web, so no linuxX64 or mingwX64 klib
+ * existed. src/commonMain is upstream's generated source as JetBrains published it in
+ * org.jetbrains.compose.material:material-icons-core:1.7.3 (sources jar), unchanged.
+ */
+import androidx.build.SoftwareType
+import androidx.build.PlatformIdentifier
+
+plugins {
+    id("AndroidXPlugin")
+    id("AndroidXComposePlugin")
+    id("JetBrainsAndroidXPlugin")
+}
+
+androidXMultiplatform {
+    androidLibrary {
+        namespace = "androidx.compose.material.icons"
+        compileSdk = 35
+    }
+    desktop()
+    linux()
+    mingwX64()
+    mac()
+    ios()
+    js()
+    wasmJs()
+
+    defaultPlatform(PlatformIdentifier.ANDROID)
+
+    sourceSets {
+        commonMain.dependencies {
+            api(project(":compose:ui:ui"))
+        }
+    }
+}
+
+androidx {
+    name = "Compose Material Icons Core"
+    type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
+    mavenVersion = LibraryVersions.COMPOSE
+    inceptionYear = "2020"
+    description = "Compose Material Design core icons. This module contains the most commonly used set of Material icons."
+    legacyDisableKotlinStrictApiMode = true
+}

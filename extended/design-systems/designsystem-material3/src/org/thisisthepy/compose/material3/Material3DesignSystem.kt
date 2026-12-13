@@ -110,6 +110,9 @@ class Material3DesignSystem(
         ColorRole.DiffRemovedContainer,
         ColorRole.DiffAddedEmphasis,
         ColorRole.DiffRemovedEmphasis,
+        ColorRole.HoverHighlight,
+        ColorRole.StackFrameHighlight,
+        ColorRole.FocusedStackFrameHighlight,
         -> codeColor(role, isDark)
     }
 
@@ -380,6 +383,9 @@ private val LIGHT_CODE: Map<ColorRole, Color> = mapOf(
     ColorRole.DiffRemovedContainer to Color(0xFFEBD5DD),
     ColorRole.DiffAddedEmphasis to Color(0xFFAAC7B4),
     ColorRole.DiffRemovedEmphasis to Color(0xFFE0B1B6),
+    ColorRole.HoverHighlight to Color(0x266750A4),
+    ColorRole.StackFrameHighlight to Color(0x33FFFF66),
+    ColorRole.FocusedStackFrameHighlight to Color(0x73CEE7CE),
 )
 
 private val DARK_CODE: Map<ColorRole, Color> = mapOf(
@@ -405,6 +411,9 @@ private val DARK_CODE: Map<ColorRole, Color> = mapOf(
     ColorRole.DiffRemovedContainer to Color(0xFF4B3E43),
     ColorRole.DiffAddedEmphasis to Color(0xFF5B655B),
     ColorRole.DiffRemovedEmphasis to Color(0xFF755C5F),
+    ColorRole.HoverHighlight to Color(0x40D0BCFF),
+    ColorRole.StackFrameHighlight to Color(0x33FFFF00),
+    ColorRole.FocusedStackFrameHighlight to Color(0x4D7ABD7A),
 )
 
 private fun codeColor(role: ColorRole, dark: Boolean): Color =

@@ -2,7 +2,7 @@
 #
 # This reads the header only, which the toolchain finds in include/ beside this file. The
 # object that answers the calls is the one MSVC compiles from c/win32_window.c and
-# c/win32_notifications.c. Nothing is compiled here and nothing here is linked: mingwX64 is
+# c/win32_notifications.c and c/win32_media_controls.c. Nothing is compiled here and nothing here is linked: mingwX64 is
 # only the name of Kotlin/Native's Windows target, and the application that links this klib
 # is an MSVC executable, linked by MSVC.
 package = org.thisisthepy.compose.window.windows.c

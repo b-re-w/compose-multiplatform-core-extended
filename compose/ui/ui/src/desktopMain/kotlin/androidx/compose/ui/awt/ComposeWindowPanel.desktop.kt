@@ -23,15 +23,18 @@ import androidx.compose.ui.LayerType
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.scene.ComposeContainer
-import androidx.compose.ui.window.LocalWindow
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntSize
 import androidx.savedstate.SavedState
 import java.awt.Component
 import java.awt.Container
 import java.awt.Dimension
 import java.awt.FocusTraversalPolicy
+import java.awt.Insets
 import java.awt.Window
 import java.awt.event.MouseListener
 import java.awt.event.MouseMotionListener
+import javax.swing.JLayeredPane
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import org.jetbrains.skiko.DelicateSkikoApi
@@ -47,7 +50,7 @@ internal class ComposeWindowPanel(
     skiaLayerAnalytics: SkiaLayerAnalytics,
     savedState: SavedState? = null,
     coroutineContext: CoroutineContext = EmptyCoroutineContext,
-) : JLayeredPaneWithTransparencyHack() {
+) : JLayeredPane() {
     private var isDisposed = false
 
     // AWT can leak JFrame in some cases
@@ -122,12 +125,6 @@ internal class ComposeWindowPanel(
         composeContainer.setBounds(0, 0, width, height)
     }
 
-    override fun getPreferredSize(): Dimension? = if (isPreferredSizeSet) {
-        super.getPreferredSize()
-    } else {
-        composeContainer.preferredSize
-    }
-
     override fun addNotify() {
         super.addNotify()
         _composeContainer?.addNotify()
@@ -151,7 +148,7 @@ internal class ComposeWindowPanel(
         )
         composeContainer.setContent {
             CompositionLocalProvider(
-                LocalWindow provides window
+                LocalAwtWindow provides window
             ) {
                 WindowContentLayout(modifier, content)
             }
@@ -208,4 +205,14 @@ internal class ComposeWindowPanel(
         set(value) {
             _composeContainer?.showLayoutBounds = value
         }
+
+    fun measureContent(constraints: Constraints): IntSize {
+        return composeContainer.measureContent(constraints)
+    }
+
+    fun actualizeSize(size: Dimension, insets: Insets): Dimension {
+        return composeContainer.actualizeSize(size, insets)
+    }
+
+    fun captureContentToImage() = composeContainer.captureContentToImage()
 }

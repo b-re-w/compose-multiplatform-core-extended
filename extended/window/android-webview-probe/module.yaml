@@ -1,0 +1,13 @@
+# The §9 probe of the Android webview host (docs/webview-host.md): an app that makes a WebView
+# through AndroidWebViewHost on a device or emulator, runs the checks, and writes
+# "webview probe: ..." lines to logcat (tag DxcWebViewProbe), ending in "ok" or "N failed".
+# .github/workflows/extended-window-android-webview.yml installs it on an emulator and reads them.
+product: android/app
+
+dependencies:
+  - ../android-webview
+
+settings:
+  android:
+    namespace: org.thisisthepy.compose.window.android.webview.probe
+    applicationId: org.thisisthepy.compose.window.android.webview.probe

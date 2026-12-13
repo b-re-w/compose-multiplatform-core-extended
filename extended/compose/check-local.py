@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Checks what publish-local.sh left in the local Maven repository.
 
-Usage: python3 extended/compose/check-local.py [<maven repository>]
+Usage: python3 extended/compose/check-local.py [--version <version>]... [<maven repository>]
 
-The repository defaults to ~/.m2/repository. Three things are checked, and each failure is
-printed with the file that shows it:
+The repository defaults to ~/.m2/repository. Only the versions being checked count: those
+given with --version, or by default every jetbrains.publication.version.* gradle.properties
+names, which are the ones publish-local.sh publishes. An older version left in the repository
+is not looked at. These things are checked, and each failure is printed with the file that
+shows it:
 
 1. Every dependency a published module names under org.thisisthepy.compose is in the
    repository at the version it names. One that is not sends the consumer's build to the
@@ -17,6 +20,10 @@ printed with the file that shows it:
 3. Nothing under org.jetbrains.compose or org.jetbrains.androidx carries a version of this
    fork (-ext.<N>). An artifact at JetBrains' coordinates that JetBrains did not build is one
    a consumer cannot tell from the real thing.
+4. No jar of this fork keeps a file under META-INF/androidx/, where Google's jar of the same
+   library keeps its license. A module of this fork that redirects to androidx depends on
+   Google's jar, so both land on one classpath, and ProGuard and an uber jar meet the same
+   entry twice.
 
 Exits 1 if anything failed, 0 otherwise.
 """
@@ -25,6 +32,7 @@ import json
 import os
 import re
 import sys
+import zipfile
 
 FORK = "org.thisisthepy.compose"
 # The window modules are built by Amper and checked by their own workflows, and skiko-awt is
@@ -104,8 +112,46 @@ def dependencies_of(path, repository=None, group=None, artifact=None):
     return found
 
 
+GRADLE_PROPERTIES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "gradle.properties")
+
+
+def published_versions():
+    """The versions gradle.properties gives each line of this fork (jetbrains.publication.version.*)."""
+    versions = set()
+    with open(GRADLE_PROPERTIES, encoding="utf-8") as properties:
+        for line in properties:
+            match = re.match(r"\s*jetbrains\.publication\.version\.[A-Z0-9_]+\s*=\s*(\S+)", line)
+            if match:
+                versions.add(match.group(1))
+    return versions
+
+
+def parse_arguments(arguments):
+    versions = set()
+    repository = None
+    index = 0
+    while index < len(arguments):
+        argument = arguments[index]
+        if argument == "--version":
+            if index + 1 >= len(arguments):
+                raise SystemExit("--version needs a value")
+            versions.add(arguments[index + 1])
+            index += 2
+            continue
+        if argument.startswith("-"):
+            raise SystemExit(f"unknown option {argument}")
+        if repository is not None:
+            raise SystemExit("one repository only")
+        repository = argument
+        index += 1
+    return repository or os.path.expanduser("~/.m2/repository"), versions or published_versions()
+
+
 def main():
-    repository = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser("~/.m2/repository")
+    repository, versions = parse_arguments(sys.argv[1:])
+    if not versions:
+        print(f"no version to check: none given and none in {GRADLE_PROPERTIES}")
+        return 1
     problems = []
     warnings = []
     published = 0
@@ -121,7 +167,7 @@ def main():
             if name.endswith(".pom") and os.path.isfile(path[: -len(".pom")] + ".module"):
                 continue
             group, artifact, version = coordinates_of(repository, path)
-            if group.startswith(OWN_VERSIONED):
+            if group.startswith(OWN_VERSIONED) or version not in versions:
                 continue
             published += 1
             for dep_group, dep_module, dep_version, required, metadata in dependencies_of(path, repository, group, artifact):
@@ -138,22 +184,39 @@ def main():
                         f"publishes, named by {path}"
                     )
 
+    for directory, _, files in os.walk(fork_root):
+        for name in files:
+            if not name.endswith(".jar") or name.endswith(("-sources.jar", "-javadoc.jar")):
+                continue
+            path = os.path.join(directory, name)
+            group, _, version = coordinates_of(repository, path)
+            if group.startswith(OWN_VERSIONED) or version not in versions:
+                continue
+            try:
+                with zipfile.ZipFile(path) as jar:
+                    entries = [entry for entry in jar.namelist() if entry.startswith("META-INF/androidx/")]
+            except zipfile.BadZipFile:
+                problems.append(f"{path} is not a jar")
+                continue
+            for entry in entries:
+                problems.append(f"{path} keeps {entry}, where androidx's own jar of that library keeps its own")
+
     for jetbrains in ("org.jetbrains.compose", "org.jetbrains.androidx"):
         root = os.path.join(repository, *jetbrains.split("."))
         for directory, subdirectories, _ in os.walk(root):
             for version in subdirectories:
-                if FORK_VERSION.search(version):
+                if version in versions and FORK_VERSION.search(version):
                     problems.append(f"{os.path.join(directory, version)} is a fork version at JetBrains' coordinates")
 
     if published == 0:
-        problems.append(f"nothing is published under {fork_root}")
+        problems.append(f"nothing is published under {fork_root} at {', '.join(sorted(versions))}")
     for warning in sorted(set(warnings)):
         print(f"warning: {warning} (in the shared metadata variant only)")
     for problem in sorted(set(problems)):
         print(problem)
     if problems:
         return 1
-    print(f"ok: {published} published metadata file(s) under {fork_root}")
+    print(f"ok: {published} published metadata file(s) under {fork_root} at {', '.join(sorted(versions))}")
     return 0
 
 

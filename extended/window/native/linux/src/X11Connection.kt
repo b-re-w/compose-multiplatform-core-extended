@@ -19,6 +19,11 @@ import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
+import glibpump.dxc_glib_available
+import glibpump.dxc_glib_begin
+import glibpump.dxc_glib_end
+import glibpump.dxc_glib_fds
+import glibpump.dxc_glib_polled
 import org.thisisthepy.compose.window.X11Scale
 import platform.posix.getenv
 import platform.posix.POLLIN
@@ -41,6 +46,9 @@ import x11.PropertyNotify
 import x11.XPending
 import x11.XRootWindow
 import x11.XSelectInput
+import x11.dxc_native_view_has_input_shape
+import x11.dxc_native_view_shape_version
+import x11.dxc_x11_error_trap_install
 
 /**
  * What the process has once however many windows it opens: the connection to the display
@@ -79,11 +87,36 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
     init {
         // Only this client's interest in the root window: what other clients select there is theirs.
         XSelectInput(display, root, PropertyChangeMask)
+        // The process's one X error handler, which the native views' C traps in (x11_native_views.c).
+        dxc_x11_error_trap_install()
     }
 
+    /**
+     * The server's SHAPE extension version, null where it has none. Asked once, when the
+     * connection opens, through [shapeVersionQuery].
+     */
+    val shapeVersion: Pair<Int, Int>? = shapeVersionQuery(display)
+
+    /**
+     * Whether native views can be shaped here. A hole has to pass the pointer to the scene as
+     * well as show it, and the input shape that does so came with SHAPE 1.1.
+     */
+    val hasInputShape: Boolean = shapeVersion.let { it != null && dxc_native_view_has_input_shape(it.first, it.second) != 0 }
+
+    /** Whether the line that says this server takes no native views has been written, so it is written once. */
+    var shapeRefusalWritten = false
+
     private val windows = LinkedHashMap<Window, X11Window>()
+
+    // The windows of native view slots, the caller's windows and the containers around them, by
+    // the window whose slots they are. Kept apart from [windows], which are the top levels.
+    private val slotWindows = HashMap<Window, X11Window>()
     private var references = 0
     private var reading = false
+
+    // Set while GLib's dispatch runs, so a pump from inside a GLib callback leaves GLib alone
+    // instead of iterating the context recursively (docs/x11-glib-pump.md).
+    private var dispatching = false
     private var method: XimMethod? = null
     private var methodTried = false
 
@@ -102,6 +135,15 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
 
     fun unregister(id: Window) {
         windows.remove(id)
+    }
+
+    /** Routes the events of [id], a window in one of [owner]'s native view slots, to [owner]. */
+    fun registerSlotWindow(id: Window, owner: X11Window) {
+        slotWindows[id] = owner
+    }
+
+    fun unregisterSlotWindow(id: Window) {
+        slotWindows.remove(id)
     }
 
     /** The one input method, opened when the first window asks; null where there is none. */
@@ -193,11 +235,38 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
     }
 
     /**
-     * Waits at most [timeoutMillis] for the server (or a wake of any open window), reads every
-     * event there is and routes each to its window, then lets each window deliver what it heard.
+     * Waits at most [timeoutMillis] for the server, any of [extraDescriptors] becoming readable
+     * (left unread, for the caller), a wake of any open window, an open file
+     * dialog's bus or, when the process has loaded GLib, the default GLib main context. Then it
+     * reads every event there is and routes each to its window, dispatches what GLib has ready,
+     * and lets each window deliver what it heard.
      */
-    fun pump(timeoutMillis: Long) {
-        if (timeoutMillis > 0 && XPending(display) == 0) wait(timeoutMillis)
+    fun pump(timeoutMillis: Long, extraDescriptors: IntArray) {
+        // GLib's iteration runs on every turn while GLib is there, with a wait of 0 when there is
+        // nothing to wait for, so a ready GLib source is dispatched on every turn (#358).
+        val glib = !dispatching && dxc_glib_available() != 0
+        val waitMillis = if (timeoutMillis > 0 && XPending(display) == 0) timeoutMillis else 0L
+        val glibHeld = if (waitMillis > 0 || glib) wait(waitMillis, glib, extraDescriptors) else false
+        var completed = false
+        try {
+            readEvents()
+            completed = true
+        } finally {
+            if (glibHeld) {
+                // After the X read and outside its guard, before deliver(): a GLib callback may
+                // call back into a window, even pump it.
+                dispatching = true
+                try {
+                    dxc_glib_end(if (completed) 1 else 0)
+                } finally {
+                    dispatching = false
+                }
+            }
+        }
+        for (window in openWindows()) window.deliver()
+    }
+
+    private fun readEvents() {
         for (window in openWindows()) window.drainWakes()
         if (!reading) {
             reading = true
@@ -206,7 +275,7 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
                     val event = alloc<XEvent>()
                     while (XPending(display) > 0) {
                         XNextEvent(display, event.ptr)
-                        val owner = windows[event.xany.window]
+                        val owner = windows[event.xany.window] ?: slotWindows[event.xany.window]
                         if (owner != null) {
                             owner.handle(event)
                         } else if (event.xany.window == root && event.type == PropertyNotify) {
@@ -222,24 +291,46 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
                 reading = false
             }
         }
-        for (window in openWindows()) window.deliver()
     }
 
-    private fun wait(timeoutMillis: Long) {
+    /**
+     * Polls at most [timeoutMillis]. With [glib], the first half of a GLib iteration runs around
+     * the poll (acquire, prepare, query, and the revents handed back after it), and the wait is
+     * cut to GLib's own timeout. Returns whether GLib's context is held, in which case the
+     * caller must end the iteration ([dxc_glib_end]) once.
+     */
+    private fun wait(timeoutMillis: Long, glib: Boolean, extraDescriptors: IntArray): Boolean {
         val windows = openWindows()
         // The wake pipes, and the bus sockets of open file dialogs: a dialog's answer ends
-        // the wait the way an event does, so it is not held until the next one.
+        // the wait the way an event does, so it is not held until the next one. Then the
+        // caller's extra descriptors (a WebView host's), polled and never read here.
         val others = windows.map { it.wakeDescriptor }.filter { it >= 0 } +
-            windows.flatMap { it.busDescriptors() }.filter { it >= 0 }
-        memScoped {
-            val watched = allocArray<pollfd>(1 + others.size)
+            windows.flatMap { it.busDescriptors() }.filter { it >= 0 } +
+            extraDescriptors.filter { it >= 0 }
+        return memScoped {
+            // -1 when GLib is absent or another thread owns its context: then nothing is held.
+            val glibTimeout = alloc<IntVar>()
+            val glibCount = if (glib) dxc_glib_begin(glibTimeout.ptr) else -1
+            val held = glibCount >= 0
+            val ours = 1 + others.size
+            val total = ours + glibCount.coerceAtLeast(0)
+            val watched = allocArray<pollfd>(total)
             watched[0].fd = XConnectionNumber(display)
             watched[0].events = POLLIN.toShort()
             for ((index, descriptor) in others.withIndex()) {
                 watched[index + 1].fd = descriptor
                 watched[index + 1].events = POLLIN.toShort()
             }
-            poll(watched, (1 + others.size).convert(), timeoutMillis.toInt())
+            var timeout = timeoutMillis.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            if (held) {
+                // GLib's descriptors after ours: pollfd and GPollFD share a layout on Linux.
+                if (glibCount > 0) dxc_glib_fds(watched[ours].ptr)
+                val wanted = glibTimeout.value
+                if (wanted >= 0 && wanted < timeout) timeout = wanted
+            }
+            poll(watched, total.convert(), timeout)
+            if (held && glibCount > 0) dxc_glib_polled(watched[ours].ptr)
+            held
         }
     }
 
@@ -252,6 +343,20 @@ internal class X11Connection private constructor(val display: CPointer<Display>)
         private const val RESOURCE_MAX_WORDS = 1L shl 20
 
         private var shared: X11Connection? = null
+
+        /**
+         * How a connection asks the server for its SHAPE version: major and minor, or null where
+         * the server has no SHAPE. A test replaces it to play a server without SHAPE 1.1. It is
+         * read when a connection opens, so a test that changes it opens one of its own
+         * ([forgetShared]).
+         */
+        internal var shapeVersionQuery: (CPointer<Display>) -> Pair<Int, Int>? = { display ->
+            memScoped {
+                val major = alloc<IntVar>()
+                val minor = alloc<IntVar>()
+                if (dxc_native_view_shape_version(display, major.ptr, minor.ptr) == 0) null else major.value to minor.value
+            }
+        }
 
         /** The process's connection with one more user, opening it if there is none; null where there is no display server. */
         fun acquire(): X11Connection? {

@@ -59,6 +59,10 @@ object ExtendedAwtProbe {
             androidx.compose.ui.input.key.KeyEventType.KeyDown,
         )
         check(event.awtEventOrNull == null) { "an embedder's key event is not an AWT one" }
+        // Opening a link is the toolkit's Desktop only when the toolkit is there: an image built
+        // without it must not reach java.awt.Desktop from a clicked link.
+        val uriHandler = androidx.compose.ui.platform.createPlatformUriHandler()::class.java.name
+        check(uriHandler == "androidx.compose.ui.platform.CommandUriHandler") { uriHandler }
         println("probe-ok")
     }
 }
@@ -66,7 +70,7 @@ object ExtendedAwtProbe {
 @OptIn(InternalComposeUiApi::class)
 class AwtFreeMainDispatcherTest {
     @Test
-    fun withTheToolkitSwitchedOffKeyNamesLoadNoAwtClass() {
+    fun withTheToolkitSwitchedOffKeyNamesAndLinksLoadNoAwtClass() {
         val java = File(System.getProperty("java.home"), "bin/java").path
         val process = ProcessBuilder(
             java,

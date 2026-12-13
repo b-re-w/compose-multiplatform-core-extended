@@ -27,4 +27,21 @@ class Win32TextScaleTest {
         val move = raw(WindowEvent.TEXT_SCALE_CHANGED - 1, 150f)
         assertSame(move, win32Event(move))
     }
+
+    /** FR-96: minimise and session lock reach the GraalVM window as the C side wrote them. */
+    @Test
+    fun fr96_visibility_events_pass_through_with_their_reasons() {
+        val hidden = raw(WindowEvent.WINDOW_HIDDEN, 0f).copy(keyCode = WindowEvent.HIDDEN_MINIMISED)
+        val read = win32Event(hidden)
+        assertEquals(hidden, read)
+        assertEquals(true, read.isWindowHidden)
+        assertEquals(WindowEvent.HIDDEN_MINIMISED, read.hiddenReasons)
+        val shown = raw(WindowEvent.WINDOW_SHOWN, 0f)
+        assertEquals(true, win32Event(shown).isWindowShown)
+        // The numbers the C enum (win32_window.c) gives them.
+        assertEquals(28, WindowEvent.WINDOW_HIDDEN)
+        assertEquals(29, WindowEvent.WINDOW_SHOWN)
+        assertEquals(1, WindowEvent.HIDDEN_MINIMISED)
+        assertEquals(2, WindowEvent.HIDDEN_SESSION_LOCKED)
+    }
 }

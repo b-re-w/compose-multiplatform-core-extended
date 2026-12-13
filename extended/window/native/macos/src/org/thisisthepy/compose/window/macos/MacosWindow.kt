@@ -41,6 +41,7 @@ import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.scene.ComposeWindowHost
+import platform.AppKit.NSAllRomanInputSourcesLocaleIdentifier
 import platform.AppKit.NSApplication
 import platform.AppKit.NSBackingStoreBuffered
 import platform.AppKit.NSColor
@@ -149,9 +150,24 @@ class MacosWindow(
     internal val metal = MetalSurface()
     val metalSurface: MetalSurface get() = metal
 
-    internal var frameTime: () -> Long = ::uptimeNanos
+    internal var frameTime: () -> Long = { clock.frameNanos() }
+
+    /**
+     * Called on each display tick that has a frame to draw (docs/frame-clock.md); the platform
+     * draws its host's frame from here.
+     */
+    internal var onDisplayTick: (() -> Unit)? = null
+
+    /** The one clock this window draws on: its display's. */
+    internal val clock: DisplayClock by lazy { DisplayClock(view) { onDisplayTick?.invoke() } }
 
     var onEvent: ((WindowEvent) -> Unit)? = null
+
+    // Which modifier keys are down, for flagsChanged:, which says only that one changed.
+    private val modifierKeys = org.thisisthepy.compose.window.AppKitModifierKeys()
+
+    // Whether a trackpad pan is open in the view, for scrollWheel: (#401).
+    private val scrollGesture = org.thisisthepy.compose.window.AppKitScrollGesture()
 
     /**
      * Stands in for the view's input context, for a test that has to know what the input
@@ -243,6 +259,8 @@ class MacosWindow(
         if (closed) return
         closed = true
         host = null
+        scrollGesture.clear()
+        clock.close()
         metal.close()
         window.delegate = null
         window.close()
@@ -252,30 +270,27 @@ class MacosWindow(
 
     fun listenForReader() {
         readerIsListening = true
-        view.needsDisplay = true
+        requestFrame()
     }
 
     val resizeStats = ResizeStats()
 
+    /**
+     * How long the scene's frame took, in nanoseconds, once per drawn frame: from the moment the
+     * scene is handed its canvas until its drawing has been flushed and submitted to the GPU.
+     * It is the scene's own cost, the same for every frame drawn (the display clock's, a live
+     * resize's). Not counted: waiting for the next drawable, the command buffer's commit and
+     * schedule, and the present, which follow the compositor rather than the scene.
+     */
     var onFrameRendered: ((nanos: Long) -> Unit)? = null
 
-    internal fun paintFrame(canvas: Canvas, widthInPixels: Int, heightInPixels: Int) {
-        val size = IntSize(widthInPixels, heightInPixels)
-        measured = size
-        val begun = kotlin.time.TimeSource.Monotonic.markNow()
-        host?.renderTo(canvas, widthInPixels, heightInPixels, window.backingScaleFactor.toFloat())
-        onFrameRendered?.invoke(begun.elapsedNow().inWholeNanoseconds)
-        val scale = window.backingScaleFactor
-        view.frame.useContents {
-            resizeStats.presentAgainst(
-                widthInPixels, heightInPixels, (this.size.width * scale).toInt(), (this.size.height * scale).toInt(),
-            )
-        }
-    }
-
+    /**
+     * Asks for one frame on the window's next display tick (docs/frame-clock.md). Any number of
+     * calls before it are one frame. It does not mark the view for display: that would have
+     * AppKit draw a second frame on its own.
+     */
     fun requestFrame() {
-        view.needsDisplay = true
-        host?.requestFrame()
+        clock.request()
     }
 
     /**
@@ -323,6 +338,29 @@ class MacosWindow(
 
     val caption = mutableStateOf(WindowCaption.None)
 
+    private var fullScreen = false
+    private var windowedToolbarVisibility: Boolean? = null
+
+    internal fun beginFullScreen() {
+        if (!chrome.fullSizeContentView || fullScreen) return
+        fullScreen = true
+        // AppKit draws an opaque toolbar band in full screen even when our toolbar is empty
+        // and the windowed title bar is transparent. Hide it before AppKit lays out the Space.
+        window.toolbar?.let { toolbar ->
+            windowedToolbarVisibility = toolbar.visible
+            toolbar.visible = false
+        }
+        updateCaption(WindowCaption.None)
+    }
+
+    internal fun endFullScreen() {
+        if (!fullScreen) return
+        fullScreen = false
+        windowedToolbarVisibility?.let { window.toolbar?.visible = it }
+        windowedToolbarVisibility = null
+        measureCaption()
+    }
+
     /**
      * Reads the caption off the window as it is now, and asks for a frame when it changed.
      *
@@ -336,6 +374,8 @@ class MacosWindow(
      * one transaction the layer shows the first.
      */
     internal fun measureCaption() {
+        // AppKit still returns the button objects and their frames while they are off screen.
+        if (fullScreen) return
         // A frame set without displaying leaves the title bar where it was until the window
         // is next laid out, and the rect with it.
         window.layoutIfNeeded()
@@ -348,9 +388,14 @@ class MacosWindow(
             closeMinX = close?.frame?.useContents { origin.x },
             zoomMaxX = zoom?.frame?.useContents { origin.x + size.width },
             cornerRadius = systemCornerRadius(chrome),
+            plainHeight = macosPlainTitleBarHeight(),
         ) ?: return
-        if (measured == caption.value) return
-        caption.value = measured
+        updateCaption(measured)
+    }
+
+    private fun updateCaption(next: WindowCaption) {
+        if (next == caption.value) return
+        caption.value = next
         // Content that reads the strip is laid out again by the next frame, so there has to
         // be one: a window that is not being resized draws nothing until something asks.
         requestFrame()
@@ -387,14 +432,15 @@ class MacosWindow(
             super.becomeKeyWindow()
             isTheKeyWindow = true
             if (chrome.fullSizeContentView && caption.value.height.value <= 0f) measureCaption()
-            view.needsDisplay = true
+            requestFrame()
             slots?.keyChanged(true)
         }
 
         override fun resignKeyWindow() {
             super.resignKeyWindow()
             isTheKeyWindow = false
-            view.needsDisplay = true
+            modifierKeys.clear()
+            requestFrame()
             slots?.keyChanged(false)
         }
 
@@ -413,7 +459,7 @@ class MacosWindow(
         override fun accessibilityChildren(): List<*>? {
             if (!readerIsListening) {
                 readerIsListening = true
-                view.needsDisplay = true
+                requestFrame()
             }
             host?.describeForReaders()
             val natives = slots?.accessibleViews().orEmpty()
@@ -594,19 +640,18 @@ class MacosWindow(
             val scale = window?.backingScaleFactor ?: 1.0
             bounds.useContents { metal.resize(size.width, size.height, scale) }
             ResizeMetrics.frameBegin()
-            val drew = if (host != null) {
-                metal.draw(::paintFrame)
-            } else {
-                val painted = resizePainter?.invoke() == true
-                if (painted) {
-                    frame.useContents {
-                        val w = (this.size.width * scale).toInt()
-                        val h = (this.size.height * scale).toInt()
-                        measured = IntSize(w, h)
-                        resizeStats.presentAgainst(w, h, w, h)
-                    }
+            // The same path as the display clock's frames, never a second one into this layer
+            // (docs/frame-clock.md). A frame AppKit asks for here, in a live resize or after a
+            // change of scale, is the clock's frame for this tick.
+            val drew = resizePainter?.invoke() == true
+            if (drew) {
+                clock.served()
+                frame.useContents {
+                    val w = (this.size.width * scale).toInt()
+                    val h = (this.size.height * scale).toInt()
+                    measured = IntSize(w, h)
+                    resizeStats.presentAgainst(w, h, w, h)
                 }
-                painted
             }
             bounds.useContents {
                 ResizeMetrics.frameEnd((size.width * scale).toInt(), (size.height * scale).toInt())
@@ -761,30 +806,30 @@ class MacosWindow(
         // what is under the last place it was told. A scroll before any (the window opened
         // under a pointer that has not moved since) first tells it where the pointer is now.
         //
-        // The travel is in lines, a positive y asking for what is below and a positive x for
-        // what is to the right (the convention WindowEvent.SCROLL documents). AppKit's
-        // scrollingDelta points the other way and counts lines for a wheel and points for a
-        // trackpad; ten points count as one line.
+        // A wheel's travel is in lines, a positive y asking for what is below and a positive x
+        // for what is to the right (the convention WindowEvent.SCROLL documents). AppKit's
+        // scrollingDelta points the other way. A trackpad gesture, which has a phase, is a pan
+        // in pixels with the same sign (WindowEvent.PAN_MOVE, docs/trackpad-pan.md).
         override fun scrollWheel(event: NSEvent) {
             val shown = this.window
             if (!pointerPlaced && shown != null) {
                 val now = scenePoint(this, shown.mouseLocationOutsideOfEventStream, shown.backingScaleFactor)
                 postPointerAt(event, WindowEvent.POINTER_MOVE, now)
             }
-            val divisor = if (event.hasPreciseScrollingDeltas) 10f else 1f
-            onEvent?.invoke(
-                WindowEvent(
-                    kind = WindowEvent.SCROLL,
-                    x = (-event.scrollingDeltaX.toFloat() / divisor),
-                    y = (-event.scrollingDeltaY.toFloat() / divisor),
-                    buttons = NSEvent.pressedMouseButtons.toInt(),
-                    modifiers = event.modifierFlags.toInt(),
-                    keyCode = 0,
-                    codePoint = 0,
-                    text = "",
-                    timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
-                ),
+            // A wheel is SCROLL in lines, a trackpad gesture a pan in pixels with a lift, and its
+            // momentum nothing: decided in common (appKitScroll), as the GraalVM window does.
+            val records = scrollGesture.heard(
+                phase = event.phase.toInt(),
+                momentumPhase = event.momentumPhase.toInt(),
+                precise = event.hasPreciseScrollingDeltas,
+                deltaX = event.scrollingDeltaX,
+                deltaY = event.scrollingDeltaY,
+                scale = shown?.backingScaleFactor ?: 1.0,
+                buttons = NSEvent.pressedMouseButtons.toInt(),
+                modifiers = event.modifierFlags.toInt(),
+                timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
             )
+            for (record in records) onEvent?.invoke(record)
         }
 
         override fun menuForEvent(event: NSEvent): NSMenu? = null
@@ -830,6 +875,23 @@ class MacosWindow(
             } finally {
                 inKeyDown = false
             }
+        }
+
+        // A modifier key pressed or let go alone, which AppKit sends as neither keyDown: nor
+        // keyUp: (fork #337): an unfocused code editor hears Option go down and up.
+        override fun flagsChanged(event: NSEvent) {
+            val raw = WindowEvent(
+                kind = WindowEvent.FLAGS_CHANGED,
+                x = 0f,
+                y = 0f,
+                buttons = 0,
+                modifiers = event.modifierFlags.toInt(),
+                keyCode = event.keyCode.toInt(),
+                codePoint = 0,
+                text = "",
+            )
+            modifierKeys.heard(raw)?.let { onEvent?.invoke(it) }
+            super.flagsChanged(event)
         }
 
         private fun handleByInputMethod(event: NSEvent): Boolean =
@@ -881,6 +943,29 @@ class MacosWindow(
         if (marked.isEmpty()) return
         marked = ""
         view.inputContext?.discardMarkedText()
+    }
+
+    /** What [setMaskedTextInput] last said. */
+    var maskedTextInput: Boolean = false
+        private set
+
+    /**
+     * Whether the focused field is masked, a password (#416). On: secure event input on, so no
+     * other process reads the keys, and the input method let go of and held to ASCII-capable
+     * sources, so nothing is composed. Off undoes both. Said twice it counts once, which keeps
+     * Enable and DisableSecureEventInput paired.
+     */
+    fun setMaskedTextInput(masked: Boolean) {
+        if (masked == maskedTextInput) return
+        maskedTextInput = masked
+        if (masked) {
+            org.thisisthepy.compose.window.macos.secureinput.EnableSecureEventInput()
+            endComposition()
+        } else {
+            org.thisisthepy.compose.window.macos.secureinput.DisableSecureEventInput()
+        }
+        view.inputContext?.allowedInputSourceLocales =
+            if (masked) listOf(NSAllRomanInputSourcesLocaleIdentifier) else null
     }
 
     private var windowInitialized = false
@@ -958,7 +1043,15 @@ class MacosWindow(
             content = content,
         )
         this.host = createdHost
-        createdHost.open()
+        // The first frame is drawn as the window opens, outside a tick as updateLayer's frames
+        // are (docs/frame-clock.md, "The first frame"): waiting for the link's first tick left a
+        // new window blank until it fired. It serves what opening asked for, so that is cleared
+        // first; a scene that animates asks for its next tick from drawFrame itself, and a
+        // window that could not draw yet (no drawable) waits for a tick as before.
+        if (createdHost.open()) {
+            clock.served()
+            if (!createdHost.drawFrame()) requestFrame()
+        }
 
         if (ResizeMetrics.enabled) {
             dispatch_after(
@@ -1231,7 +1324,7 @@ class MacosWindow(
             }
             else -> onEvent?.invoke(event)
         }
-        view.needsDisplay = true
+        requestFrame()
     }
 
     fun scriptedResize(toWidth: Double, toHeight: Double, steps: Int, pauseSeconds: Double) {

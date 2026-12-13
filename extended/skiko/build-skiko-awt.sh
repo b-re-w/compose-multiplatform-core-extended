@@ -9,7 +9,7 @@
 # image is built with `-Dcompose.awt=false`. Without the property nothing changes.
 #
 # Only the Kotlin half is built: the natives come from JetBrains' skiko-awt-runtime-* jars at
-# 0.144.6, which this does not touch, and the published metadata names them at that version.
+# 0.156.1, which this does not touch, and the published metadata names them at that version.
 # The package names are skiko's own; only the coordinate is this fork's.
 #
 # Why this fork's group. Everything this fork ships goes out under org.thisisthepy, the
@@ -25,14 +25,18 @@
 set -euo pipefail
 
 UPSTREAM="https://github.com/JetBrains/skiko.git"
-REVISION="9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0"
+REVISION="16bca5bed16bb926b6ae62c0a3fd937a7a159690"
 # The skiko version the sources are, the coordinate and version this build publishes as (the
 # fork's one version line, gradle.properties).
-UPSTREAM_VERSION="0.144.6"
+UPSTREAM_VERSION="0.156.1"
 PUBLISHED_GROUP="org.thisisthepy.compose.skiko"
-PUBLISHED_AS="1.11.1-ext.6"
+PUBLISHED_AS="1.13.0-rc01-ext.2"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# skiko's own Gradle build asks Maven Central itself; in CI, COMPOSE_MAVEN_MIRROR puts the
+# mirror in Central's place first (maven-mirror.init.gradle).
+mirror_init=()
+if [[ -n "${COMPOSE_MAVEN_MIRROR:-}" ]]; then mirror_init=(--init-script "$HERE/maven-mirror.init.gradle"); fi
 
 die() {
     echo "error: $1" >&2
@@ -67,7 +71,7 @@ staging="$WORK/staging"
 rm -rf "$staging"
 (
     cd "$checkout/skiko"
-    ./gradlew --no-daemon --quiet publishAwtPublicationToMavenLocal \
+    ./gradlew --no-daemon --quiet ${mirror_init[@]+"${mirror_init[@]}"} publishAwtPublicationToMavenLocal \
         -Pdeploy.version="$UPSTREAM_VERSION" -Pdeploy.release=true \
         "-Dmaven.repo.local=$staging"
 )

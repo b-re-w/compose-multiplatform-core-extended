@@ -86,8 +86,17 @@ static struct measured check_chrome(const struct style *style, NSWindow *window,
           (__bridge void *)window.toolbar);
     CHECK(strcmp(window.title.UTF8String, style->name) == 0, "%s: the title is carried, got %s",
           style->name, window.title.UTF8String);
-    float out[6];
+    float out[7];
     dxc_native_window_title_bar(view, out);
+    // FR-19.10: the plain bar, as a real titled window with no toolbar has it on this release.
+    NSWindow *plain = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                                                  styleMask:NSWindowStyleMaskTitled
+                                                    backing:NSBackingStoreBuffered
+                                                      defer:YES];
+    float plain_bar = (float)(plain.frame.size.height - plain.contentLayoutRect.size.height);
+    CHECK(plain_bar > 0, "%s: a titled window has a bar, got %.2f", style->name, plain_bar);
+    CHECK(out[6] == plain_bar, "%s: plain bar reported as %.2f, a plain window has %.2f", style->name,
+          out[6], plain_bar);
     result.bar_height = out[0] - out[1];
     result.close_min_x = out[2];
     result.zoom_max_x = out[3];
@@ -183,6 +192,35 @@ static void check_accessibility(NSWindow *window, void *view_pointer) {
     printf("AX API from this process: trusted=%d, AXWindows error=%d, windows=%d\n", trusted, error, count);
 }
 
+// #419: a combobox links to the list box holding its active option, and the list box reports
+// that option as its selected child.
+static void check_combobox(void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_ax_element elements[4];
+    elements[0] = record(11, -1, "AXComboBox", "Fruit", 0, DXC_AX_HAS_VALUE, 0);
+    strncpy(elements[0].value, "Banana", sizeof elements[0].value - 1);
+    elements[1] = record(12, -1, "AXList", "", 0, 0, 40);
+    elements[2] = record(13, 1, "AXGroup", "Apple", 0, 0, 40);
+    elements[3] = record(14, 1, "AXGroup", "Banana", 0, DXC_AX_SELECTED_CHILD, 70);
+    for (int i = 0; i < 4; i++) elements[i].linked = -1;
+    elements[0].linked = 1;
+    dxc_native_set_accessibility(elements, 4, view_pointer);
+    NSArray *roots = view.accessibilityChildren;
+    CHECK(roots.count == 2, "the combobox and the list box are in the view, got %lu", (unsigned long)roots.count);
+    if (roots.count != 2) return;
+    NSAccessibilityElement *combobox = roots[0];
+    NSAccessibilityElement *list = roots[1];
+    NSArray *linked = combobox.accessibilityLinkedUIElements;
+    CHECK(linked.count == 1 && linked[0] == list, "the combobox links to the list box");
+    NSArray *selected = list.accessibilitySelectedChildren;
+    CHECK(selected.count == 1, "one selected child, got %lu", (unsigned long)selected.count);
+    if (selected.count == 1) {
+        CHECK([((NSAccessibilityElement *)selected[0]).accessibilityLabel isEqualToString:@"Banana"],
+              "the active option is the list box's selected child");
+    }
+    CHECK(list.accessibilityLinkedUIElements.count == 0, "the list box links to nothing");
+}
+
 // The window's appearance against the application's: the theme's scheme wins, zero follows.
 static void check_appearance(NSWindow *window) {
     NSAppearance *before = NSApp.appearance;
@@ -264,6 +302,65 @@ static void check_event_time(NSWindow *window, void *view_pointer) {
           "the double-click interval is the system's, got %lld", (long long)interval);
 }
 
+// #401: a scrollWheel: is written down raw and decided on the Kotlin side (AppKitScrollGesture),
+// so the record carries AppKit's own deltas, the phase in key_code, the momentum phase in
+// code_point, and DXC_SCROLL_PRECISE in buttons for a precise (pixel) event only. The events
+// are CoreGraphics' own; its phase numbers read back as NSEvent's (docs/trackpad-pan.md).
+static NSEvent *scroll_event(int32_t vertical, CGScrollEventUnit unit, int64_t phase, int64_t momentum) {
+    CGEventRef made = CGEventCreateScrollWheelEvent2(NULL, unit, 1, vertical, 0, 0);
+    if (phase != 0) CGEventSetIntegerValueField(made, kCGScrollWheelEventScrollPhase, phase);
+    if (momentum != 0) CGEventSetIntegerValueField(made, kCGScrollWheelEventMomentumPhase, momentum);
+    NSEvent *event = [NSEvent eventWithCGEvent:made];
+    CFRelease(made);
+    return event;
+}
+
+static void check_scroll_phases(NSWindow *window, void *view_pointer) {
+    (void)window;
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    struct { int32_t vertical; CGScrollEventUnit unit; int64_t phase, momentum; int32_t key_code, code_point; int precise; } cases[] = {
+        {0, kCGScrollEventUnitPixel, 1, 0, 1, 0, 1},    // Began
+        {-40, kCGScrollEventUnitPixel, 2, 0, 4, 0, 1},  // Changed
+        {0, kCGScrollEventUnitPixel, 4, 0, 8, 0, 1},    // Ended
+        {-30, kCGScrollEventUnitPixel, 0, 1, 0, 1, 1},  // momentum Begin
+        {-20, kCGScrollEventUnitPixel, 0, 2, 0, 4, 1},  // momentum Continue
+        {0, kCGScrollEventUnitPixel, 0, 3, 0, 8, 1},    // momentum End
+        {0, kCGScrollEventUnitPixel, 128, 0, 32, 0, 1}, // MayBegin
+        {0, kCGScrollEventUnitPixel, 8, 0, 16, 0, 1},   // Cancelled
+        {-3, kCGScrollEventUnitLine, 0, 0, 0, 0, 0},    // a wheel
+    };
+    int count = (int)(sizeof cases / sizeof cases[0]);
+    for (int index = 0; index < count; index++) {
+        NSEvent *scroll = scroll_event(cases[index].vertical, cases[index].unit, cases[index].phase, cases[index].momentum);
+        [view scrollWheel:scroll];
+        int read = 0;
+        while (dxc_native_poll_event(&event)) {
+            if (event.kind == DXC_EVENT_SCROLL) {
+                CHECK(0, "case %d: a scroll is no longer decided in C", index);
+                continue;
+            }
+            if (event.kind != DXC_EVENT_APPKIT_SCROLL) continue;
+            read++;
+            CHECK(event.y == (float)cases[index].vertical,
+                  "case %d: the raw scrollingDeltaY %d, got %.2f", index, cases[index].vertical, event.y);
+            CHECK(event.x == 0.0f, "case %d: no horizontal travel, got %.2f", index, event.x);
+            CHECK(event.key_code == cases[index].key_code,
+                  "case %d: the phase is %d, got %d", index, cases[index].key_code, event.key_code);
+            CHECK(event.code_point == cases[index].code_point,
+                  "case %d: the momentum phase is %d, got %d", index, cases[index].code_point, event.code_point);
+            CHECK(((event.buttons & DXC_SCROLL_PRECISE) != 0) == cases[index].precise,
+                  "case %d: precise is %d, buttons 0x%x", index, cases[index].precise, event.buttons);
+            CHECK(event.time_millis == (int64_t)(scroll.timestamp * 1000.0),
+                  "case %d: the record has the event's time, got %lld", index, (long long)event.time_millis);
+        }
+        CHECK(read == 1, "case %d: one raw scroll record, got %d", index, read);
+    }
+    CHECK(DXC_EVENT_APPKIT_SCROLL == 64, "the raw scroll is the C-only kind 64");
+    CHECK(DXC_SCROLL_PRECISE == (1 << 24), "precise is bit 24, above every button bit");
+}
+
 // F1 to F12 and the menu key reach the queue as their own key numbers, and Shift with F10,
 // which asks for a context menu, keeps Shift in its modifiers. The renderer's key table then
 // reads these numbers; a key the view dropped or renumbered would never reach it.
@@ -306,6 +403,39 @@ static void check_function_keys(NSWindow *window, void *view_pointer) {
     }
 }
 
+// A modifier key pressed and let go alone (fork #337): AppKit sends flagsChanged:, which reaches
+// the queue as its key code and the flags after it, for the Kotlin side to call a press or a
+// release. Caps Lock goes through too; the Kotlin side drops it.
+static void check_modifier_keys(NSWindow *window, void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    // kVK_Option down, then up.
+    static const NSEventModifierFlags flags[] = {NSEventModifierFlagOption, 0};
+    for (int index = 0; index < 2; index++) {
+        NSEvent *changed = [NSEvent keyEventWithType:NSEventTypeFlagsChanged
+                                            location:NSZeroPoint
+                                       modifierFlags:flags[index]
+                                           timestamp:0
+                                        windowNumber:window.windowNumber
+                                             context:nil
+                                          characters:@""
+                         charactersIgnoringModifiers:@""
+                                           isARepeat:NO
+                                             keyCode:0x3A];
+        [view flagsChanged:changed];
+    }
+    int seen = 0;
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind != DXC_EVENT_FLAGS_CHANGED) continue;
+        CHECK(event.key_code == 0x3A, "flagsChanged arrived for key 0x%x", event.key_code);
+        CHECK(((event.modifiers & NSEventModifierFlagOption) != 0) == (seen == 0),
+              "flagsChanged %d carries the flags after it", seen);
+        seen++;
+    }
+    CHECK(seen == 2, "%d flagsChanged events for Option down and up", seen);
+}
+
 // The editing shortcuts, as AppKit offers them: to the view's key equivalents before the menu
 // bar. Command A, C, X, V, Z and Shift Command Z are claimed and reach the queue as a press
 // and a release with Command held, and type nothing; Command Q is left to the menu bar.
@@ -341,6 +471,41 @@ static void check_editing_shortcuts(NSWindow *window, void *view_pointer) {
                                  windowNumber:window.windowNumber context:nil characters:@"q"
                   charactersIgnoringModifiers:@"q" isARepeat:NO keyCode:0x0C];
     CHECK(![view performKeyEquivalent:quit], "Command Q is left to the menu bar");
+    while (dxc_native_poll_event(&event)) {}
+}
+
+// A masked field has focus (#416): secure input on, the input method held to ASCII-capable
+// sources with nothing marked, and Edit > Cut and Copy disabled. All of it back on blur.
+static BOOL validates(DxcView *view, NSMenuItem *item) {
+    return [(id<NSMenuItemValidation>)view validateMenuItem:item];
+}
+
+static void check_secure_text_input(NSWindow *window, void *view_pointer) {
+    DxcView *view = (__bridge DxcView *)view_pointer;
+    [window makeFirstResponder:view];
+    NSMenuItem *copy = [[NSMenuItem alloc] initWithTitle:@"Copy" action:@selector(copy:) keyEquivalent:@"c"];
+    NSMenuItem *cut = [[NSMenuItem alloc] initWithTitle:@"Cut" action:@selector(cut:) keyEquivalent:@"x"];
+    NSMenuItem *paste = [[NSMenuItem alloc] initWithTitle:@"Paste" action:@selector(paste:) keyEquivalent:@"v"];
+    CHECK(validates(view, copy) && validates(view, cut), "Copy and Cut start enabled");
+    CHECK(dxc_native_secure_text_input() == 0, "secure input starts off");
+
+    [view setMarkedText:@"\u3131" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+    dxc_native_set_secure_text_input(1);
+    CHECK(dxc_native_secure_text_input() == 1, "a masked field turns secure input on");
+    CHECK(IsSecureEventInputEnabled(), "the system reports secure event input on");
+    CHECK(![view hasMarkedText], "what was being composed is let go");
+    NSArray *allowed = view.inputContext.allowedInputSourceLocales;
+    CHECK(allowed.count == 1 && [allowed[0] isEqual:NSAllRomanInputSourcesLocaleIdentifier],
+          "only ASCII-capable input sources are allowed");
+    CHECK(!validates(view, copy) && !validates(view, cut), "Copy and Cut are disabled");
+    CHECK(validates(view, paste), "Paste stays");
+    dxc_native_set_secure_text_input(1);
+    dxc_native_set_secure_text_input(0);
+    CHECK(dxc_native_secure_text_input() == 0, "blur turns secure input off");
+    CHECK(!IsSecureEventInputEnabled(), "a second on was not counted twice: the system reports it off");
+    CHECK(view.inputContext.allowedInputSourceLocales == nil, "every input source is allowed again");
+    CHECK(validates(view, copy) && validates(view, cut), "Copy and Cut are enabled again");
+    struct dxc_event event;
     while (dxc_native_poll_event(&event)) {}
 }
 
@@ -474,7 +639,7 @@ static void vresize_test_draw_callback(void *context) {
     } else {
         vresize_presents_with_transaction_no++;
     }
-    float out[6];
+    float out[7];
     dxc_native_window_title_bar(vresize_test_view, out);
     float bar_height = out[0] - out[1];
     if (vresize_draw_calls == 0) {
@@ -517,7 +682,7 @@ static void check_one_step_vertical_resize_title_bar(NSWindow *window, void *vie
     CHECK(layer.presentsWithTransaction == NO,
           "layer.presentsWithTransaction should be NO before setFrameSize");
 
-    float before[6];
+    float before[7];
     dxc_native_window_title_bar(view_pointer, before);
     float initial_bar_height = before[0] - before[1];
     CHECK(initial_bar_height > 0, "initial title bar height should be positive, got %.2f",
@@ -555,12 +720,59 @@ static void check_one_step_vertical_resize_title_bar(NSWindow *window, void *vie
           initial_bar_height, vresize_min_bar_height, vresize_max_bar_height);
 
     spin(0.1);
-    float after[6];
+    float after[7];
     dxc_native_window_title_bar(view_pointer, after);
     float settled_bar_height = after[0] - after[1];
     CHECK(fabsf(settled_bar_height - initial_bar_height) < 1.0f,
           "settled title bar height should match initial: initial=%.2f, settled=%.2f",
           initial_bar_height, settled_bar_height);
+}
+
+// The window's content view is a plain root the slots hang from, with the Metal view filling
+// it (#364): a layer-hosting view takes no subviews. Everything that read the content view
+// before must now find the Metal view: the title bar refreshed by the window delegate on a
+// resize, the layer following the size, and a reader walking the window down to the records.
+static void check_slot_root(NSWindow *window, void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    NSView *root = window.contentView;
+    CHECK(root != view, "the content view is a root above the Metal view, not the Metal view");
+    CHECK(![root.layer isKindOfClass:[CAMetalLayer class]], "the root is not the Metal layer's host");
+    CHECK(view.superview == root, "the Metal view hangs from the root");
+    CHECK(root.subviews.firstObject == view, "the Metal view is the bottom of the root's views");
+    CHECK(NSEqualRects(view.frame, root.bounds), "the Metal view fills the root: %s in %s",
+          NSStringFromRect(view.frame).UTF8String, NSStringFromRect(root.bounds).UTF8String);
+    CHECK(window.firstResponder == view, "the keyboard goes to the Metal view");
+    CHECK([view.layer isKindOfClass:[CAMetalLayer class]], "the Metal view keeps its layer");
+    CHECK((view.autoresizingMask & (NSViewWidthSizable | NSViewHeightSizable)) ==
+              (NSViewWidthSizable | NSViewHeightSizable), "the Metal view follows the root's size");
+
+    // A resize: the Metal view follows, its drawable with it, and the delegate refreshes the
+    // title bar it caches (read from the cache: a read through the C would refresh it itself).
+    NSRect start = window.frame;
+    NSRect bigger = NSMakeRect(start.origin.x, start.origin.y, start.size.width + 60, start.size.height + 40);
+    [window setFrame:bigger display:YES];
+    spin(0.1);
+    CAMetalLayer *layer = (CAMetalLayer *)view.layer;
+    CGFloat scale = window.backingScaleFactor > 0 ? window.backingScaleFactor : 1;
+    CHECK(NSEqualRects(view.frame, root.bounds), "the Metal view still fills the root after a resize");
+    CHECK(layer.drawableSize.width == view.bounds.size.width * scale &&
+              layer.drawableSize.height == view.bounds.size.height * scale,
+          "the drawable follows the resize, got %.0fx%.0f", layer.drawableSize.width, layer.drawableSize.height);
+    DxcView *metal = (DxcView *)view;
+    CHECK(metal->_hasCachedTitleBar && metal->_cachedTitleBar[0] == (float)window.frame.size.height,
+          "the delegate refreshed the title bar on the resize: cached %.1f, window %.1f",
+          metal->_cachedTitleBar[0], window.frame.size.height);
+    [window setFrame:start display:YES];
+    spin(0.1);
+
+    // A reader walking the window from the top still reaches the records the view holds.
+    static char snapshot[1 << 20];
+    int32_t length = dxc_native_accessibility_snapshot(snapshot, sizeof snapshot - 1);
+    CHECK(length > 0 && length < (int32_t)sizeof snapshot, "the snapshot is %d bytes", length);
+    if (length > 0 && length < (int32_t)sizeof snapshot) {
+        snapshot[length] = 0;
+        CHECK(strstr(snapshot, "\tForm\t") != NULL, "a reader walking the window reaches the records");
+    }
 }
 
 int main(void) {
@@ -596,12 +808,17 @@ int main(void) {
             CHECK(strstr(snapshot, "AXMinimizeButton") != NULL, "a minimise button is in the snapshot");
         }
         check_accessibility(windows[0], opened[0].view);
+        check_combobox(opened[1].view);  // another window: the first keeps its form for the checks below
+        check_slot_root(windows[0], opened[0].view);
         check_appearance(windows[0]);
         check_backing_change(windows[0], opened[0].view);
         check_event_time(windows[0], opened[0].view);
+        check_scroll_phases(windows[0], opened[0].view);
         check_function_keys(windows[0], opened[0].view);
         check_editing_shortcuts(windows[0], opened[0].view);
+        check_modifier_keys(windows[0], opened[0].view);
         check_right_click_menus(windows[0], opened[0].view);
+        check_secure_text_input(windows[0], opened[0].view);
         check_popup_menu();
         check_layer_resize_sync(opened[0].view);
         check_one_step_vertical_resize_title_bar(windows[0], opened[0].view);

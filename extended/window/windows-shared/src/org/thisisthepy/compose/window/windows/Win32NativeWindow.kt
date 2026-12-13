@@ -19,6 +19,9 @@ import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.TextScale
 import org.thisisthepy.compose.window.Win32Chrome
 import org.thisisthepy.compose.window.CursorShape
+import org.thisisthepy.compose.window.InternalWindowApi
+import org.thisisthepy.compose.window.NativeViewSlots
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.WindowConfig
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
@@ -39,7 +42,6 @@ import org.thisisthepy.compose.window.windows.c.dxc_native_set_accessibility
 import org.thisisthepy.compose.window.windows.c.dxc_native_set_cursor
 import org.thisisthepy.compose.window.windows.c.dxc_native_set_cursor_id
 import org.thisisthepy.compose.window.windows.c.dxc_native_set_draw_callback
-import org.thisisthepy.compose.window.windows.c.dxc_native_set_raster_resize
 import org.thisisthepy.compose.window.windows.c.dxc_native_take_accessibility_argument
 import org.thisisthepy.compose.window.windows.c.dxc_native_text_scale_percent
 import org.thisisthepy.compose.window.windows.c.dxc_native_window
@@ -139,7 +141,15 @@ class Win32NativeWindow private constructor(
      * The platform views placed in this window, such as a web view's host window the caller
      * made against [window]. Every call names this window, so none needs it selected.
      */
-    val nativeViews: WindowsNativeViews by lazy { WindowsNativeViews(Win32CNativeViewsBackend(window)) }
+    @OptIn(InternalWindowApi::class)
+    val nativeViews: NativeViews get() = viewSlots
+
+    @OptIn(InternalWindowApi::class)
+    private val viewSlots by lazy { NativeViewSlots(Win32CNativeViewsBackend(window)) }
+
+    /** Detaches every native view, as the window is about to be destroyed. */
+    @OptIn(InternalWindowApi::class)
+    internal fun detachNativeViews() = viewSlots.detachAll()
 
     companion object {
         /**
@@ -216,8 +226,8 @@ class Win32NativeWindow private constructor(
         /**
          * Opens the window on this thread, which is then the thread its messages arrive on.
          *
-         * Null where this machine has no Direct3D 12 adapter (set `DXC_D3D12_WARP=1` to use
-         * the software one): a machine without one is not a mistake in the caller.
+         * Null where no Direct3D 12 device can be made, not even on WARP, which the window takes
+         * on its own where there is no hardware adapter: that is not a mistake in the caller.
          */
         fun open(title: String, width: Int, height: Int): Win32NativeWindow? = memScoped {
             val out = alloc<dxc_native_window>()
@@ -332,9 +342,6 @@ object Win32Loop {
 
     /** True while the window is maximised, for the caption's maximise or restore glyph. */
     fun isZoomed(): Boolean = dxc_native_window_is_zoomed() != 0
-
-    /** Whether frames during a resize are drawn on the CPU (the default) or on the GPU. */
-    fun setRasterResize(enabled: Boolean) = dxc_native_set_raster_resize(if (enabled) 1 else 0)
 
     /** True while the C side wants the frame on the CPU, from [beginRasterFrame]. */
     val rasterFrameWanted: Boolean get() = dxc_native_frame_mode() != 0

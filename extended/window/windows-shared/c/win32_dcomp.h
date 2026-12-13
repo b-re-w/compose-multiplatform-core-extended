@@ -9,8 +9,8 @@
 // void* or a plain int.
 //
 // One dxc_dcomp per window: the device, the target on the window, one visual, and the
-// visual's content, a virtual surface; under that visual, a backing of one colour
-// (dxc_dcomp_set_backing). A surface, not a swapchain: what is drawn into a
+// visual's content, a virtual surface, and nothing else: no visual reaches past the frame's
+// clip (#319). A surface, not a swapchain: what is drawn into a
 // surface, the surface's size and the visual's clip all reach the screen with the commit
 // that follows, as one change, where a swapchain's present reaches DWM on its own and can
 // land a composition before or after the commit that sizes it.
@@ -66,13 +66,10 @@ int dxc_dcomp_end_draw(dxc_dcomp *comp, void *texture);
 int dxc_dcomp_commit(dxc_dcomp *comp);
 
 /**
- * Sets the colour of the backing behind the frame (BGRA as the frame's bitmap; alpha is made
- * opaque), shown wherever the window's rectangle reaches past the frame on screen. Takes effect
- * at the next commit, with the frame. Filled again only when the colour changes. Zero on
- * success, 1 with no backing (DXC_DCOMP_BACKING=0, or it could not be made), 2 on a failed fill.
+ * Puts the visual on the window (shown 1) or takes it off (0), so the window shows its GDI
+ * redirection surface (#319). Takes effect at the next commit. Zero on success.
  */
-int dxc_dcomp_set_backing(dxc_dcomp *comp, uint32_t bgra);
-
+int dxc_dcomp_set_shown(dxc_dcomp *comp, int shown);
 /** Waits until DWM has taken the last commit (IDCompositionDevice::WaitForCommitCompletion). */
 void dxc_dcomp_wait(dxc_dcomp *comp);
 

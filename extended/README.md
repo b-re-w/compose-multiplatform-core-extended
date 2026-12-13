@@ -25,9 +25,11 @@ To package an application that uses these, see the Gradle plugin fork,
 
 This is thisisthepy's fork of
 [JetBrains/compose-multiplatform-core](https://github.com/JetBrains/compose-multiplatform-core).
-Its work lives on the `extended` branch, on top of JetBrains `release/1.11` at `73ac849`
-("Copy Jetpack Compose 1.11.2"). The repository root stays as upstream has it. What the fork
-adds is either a platform source set inside a Compose module or a script under `extended/`.
+Its work lives on the `extended` branch, on top of JetBrains' tag `v1.13.0-rc01` (`f39822e6`,
+Jetpack Compose 1.12.0-beta01 sources). The repository root stays as upstream has it, built in
+upstream's fork mode (`build-fork.gradle`, `settings-*-fork.gradle`, `buildSrc-fork/`). What the
+fork adds is either a platform source set inside a Compose module, a line in a fork-mode build
+file, or a script under `extended/`.
 
 ## What it adds
 
@@ -41,7 +43,7 @@ adds is either a platform source set inside a Compose module or a script under `
 | skiko-awt with an AWT switch, so a toolkit-free native image keeps no Swing or `UIManager` | implemented | `extended/skiko/build-skiko-awt.sh` |
 | The window modules: window, input, IME, menus and chrome for both paths | implemented for macOS and Linux; Windows open in [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32) | [`extended/window`](#window-modules) |
 | Compose's window procedure for Windows (caption, title bar, icon) | planned | branch [`feature/windows-window-chrome`](https://github.com/thisisthepy/compose-multiplatform-core-extended/tree/feature/windows-window-chrome), [DarkPyonix/compose-rust#26](https://github.com/DarkPyonix/compose-rust/issues/26) |
-| `org.thisisthepy.compose` coordinates, on one version line `1.11.1-ext.<N>` | implemented | [`extended/COORDINATES.md`](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/COORDINATES.md), [Maven coordinates](#maven-coordinates) |
+| `org.thisisthepy.compose` coordinates, on one version line `1.13.0-rc01-ext.<N>` | implemented | [`extended/COORDINATES.md`](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/COORDINATES.md), [Maven coordinates](#maven-coordinates) |
 | Six design systems and the Liquid Glass material, as compose-rust had them | imported | [`extended/design-systems`](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/design-systems/README.md) |
 | Design systems as `org.thisisthepy.compose.*` libraries | planned | [DarkPyonix/compose-rust#39](https://github.com/DarkPyonix/compose-rust/issues/39) |
 
@@ -61,7 +63,7 @@ of the platform declarations are the Linux ones. Six are Windows' own: the threa
 wheel distance, the pointer icon, the URI handler, the locale and the Win32 clipboard.
 
 skiko comes as two halves for two ABIs. The Kotlin half is built for `mingwX64` from a pinned
-skiko (v0.144.6) and a patch. The C++ half is compiled in MSVC mode into a static library,
+skiko (v0.156.1) and a patch. The C++ half is compiled in MSVC mode into a static library,
 `skiko-bridges.lib`, because JetBrains builds Skia for Windows with MSVC. The skiko README
 explains why there is no skiko fork and how the halves meet:
 [extended/skiko/README.md](https://github.com/thisisthepy/compose-multiplatform-core-extended/blob/extended/extended/skiko/README.md).
@@ -107,16 +109,21 @@ says so), so any Compose application can open a window through it.
 
 | Module | Artifact | Platforms | What it is |
 |---|---|---|---|
-| `common` | `org.thisisthepy.compose.window:common` | JVM, `macosArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | `WindowPlatform`, the event, state and policy types, and the rules every platform layer shares. No toolkit and no Compose |
+| `common` | `org.thisisthepy.compose.window:common` | JVM, Android, `macosArm64`, `iosArm64`, `iosSimulatorArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | `WindowPlatform`, the event, state and policy types, and the rules every platform layer shares. No toolkit and no Compose |
 | `scene` | `org.thisisthepy.compose.window:scene` | JVM, `macosArm64`, `linuxX64`, `linuxArm64` | Hosts a Compose scene in a window opened through `WindowPlatform`: the frame loop; pointer, key and IME text routed through Compose's platform text input; the caption (`LocalWindowCaption`, the window buttons it draws where the platform has none, moving and resizing from them); and the semantics handed to the platform's accessibility bridge while a reader listens, with a reader's actions run back on the controls |
 | `native/macos` | `org.thisisthepy.compose.window:native-macos` | `macosArm64` | The Kotlin/Native window: AppKit, Metal, the native text and edit menus, the window chrome |
+| `apple-webview` | `org.thisisthepy.compose.window:apple-webview` | `macosArm64`, `iosArm64`, `iosSimulatorArm64` | `AppleWebViewHost`: the system's WKWebView, one body of Kotlin for macOS and iOS, behind `common`'s `WebViewHost`, placed in a native view slot (docs/webview-host.md). Apart from `native/macos`; WebKit is not linked but loaded by the first webview, so an application that shows no web content never loads it (#384) |
 | `native/linux` | `org.thisisthepy.compose.window:native-linux` | `linuxX64`, `linuxArm64` | The Kotlin/Native window: Xlib, GLX, XIM, and AT-SPI over D-Bus |
 | `native/linux-scene` | `org.thisisthepy.compose.window:native-linux-scene` | `linuxX64`, `linuxArm64` | `x11WindowSurface`, the GL surface a `scene` draws into on the Kotlin/Native X11 window. Apart from `native/linux` so the window links no scene |
 | `graalvm/graalvm-macos` | `org.thisisthepy.compose.window:graalvm-macos` | JVM (native image) | The AppKit window for a native image: `appkit_window.m` and its Kotlin side, and `appKitWindowSurface`, the Metal surface a `scene` draws into |
 | `graalvm/graalvm-linux` | `org.thisisthepy.compose.window:graalvm-linux` | JVM (native image) | The X11 window for a native image: `x11_window.c` and its Kotlin side, and `x11WindowSurface`, the GL surface a `scene` draws into |
 | `graalvm/graalvm-windows` | `org.thisisthepy.compose.window:graalvm-windows` | JVM (native image) | The Win32 window for a native image: the `@CFunction` calls into `windows-shared`'s `win32_window.c`, the window object, the frame door and the upcall a resize draws through. It times its own frames from a monotonic `FrameClock` |
+| `windows-webview` | `org.thisisthepy.compose.window:windows-webview` | `mingwX64` | `WindowsWebViewHost`: WebView2 behind `common`'s `WebViewHost`, in a child window placed in a native view slot (docs/webview-host.md). Its C++ (`c/win32_webview.cpp`) is linked by the application's MSVC link with `WebView2LoaderStatic.lib`, which `fetch-webview2-sdk.sh` fetches |
+| `linux-webview` | `org.thisisthepy.compose.window:linux-webview` | `linuxX64`, `linuxArm64` | `LinuxWebViewHost`: WebKitGTK 4.1 in a GtkPlug behind `common`'s `WebViewHost`, placed in a native view slot (docs/webview-host.md). GTK, WebKitGTK and libsoup are opened with `dlopen`, so nothing is needed until a webview is made; the window loop pumps GTK while one lives |
+| `android-webview` | `org.thisisthepy.compose.window:android-webview` | Android | `AndroidWebViewHost`: android.webkit.WebView behind `common`'s `WebViewHost`, under the same `NativeWebViewHost` as the other systems, with androidx.webkit for document-start scripts, origin-aware messages and named profiles. `viewOf(handle)` gives the `WebView` to place |
+| `graalvm/graalvm-webview` | `org.thisisthepy.compose.window:graalvm-webview` | JVM (native image) | `GraalWebViewHost`: the webview host for the native image, every system's webview C (`dxc_webview.h`) called by name. What an image links on each system is in its README |
 
-Each is at the fork's one version, `1.11.1-ext.6`. The "Extended window publish" workflow publishes them to the local
+Each is at the fork's one version, `1.13.0-rc01-ext.2`. The "Extended window publish" workflow publishes them to the local
 Maven repository the way compose-rust consumes them; `native/linux` joins it in
 [#111](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/111). Nothing is on a public repository yet. The Windows window,
 `windows-shared`, is open in [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32).
@@ -160,6 +167,15 @@ material shows through. It is provisional
 ([#233](https://github.com/thisisthepy/compose-multiplatform-core-extended/issues/233)). The
 alternative not taken is a separate blur window behind the main one, which keeps the live
 blur but adds a second window to order, move and resize with the first.
+
+### Linux native views
+
+Both X11 windows, `native/linux` and `graalvm/graalvm-linux`, place native views through one C
+file, `window/linux-shared/c/x11_native_views.c` (`window/docs/linux-native-views.md`). Its SHAPE
+calls are libXext's, so an application links `-lX11 -lXext`, and a GraalVM native image that
+carries `graalvm-linux` links `-lX11 -lXext -lGL` with `x11_window.c` and `x11_native_views.c`
+compiled in. The X server needs SHAPE 1.1, checked when the first view is attached: without it
+no view is attached, and the window says so once on standard error.
 
 ### macOS window diagnostics
 
@@ -277,8 +293,7 @@ consumer is told the module does not support the platform. Material 2's navigati
 adaptive family and the navigation suite are not on the list, because each depends on a
 published artifact with no Linux variant.
 
-The runtime, `runtime-saveable` and the internal annotation and collection libraries are on
-the list although they carry no classes. They are compatibility stubs that point at the
+The runtime and `runtime-saveable` are on the list although they carry no classes. They are compatibility stubs that point at the
 androidx artifacts, as JetBrains' are, and the modules above name them at this fork's version.
 
 The CI jobs that build the window modules run this through `.github/actions/fork-compose`,
@@ -296,7 +311,7 @@ metadata found first wins and only the local one names `mingw_x64`.
 extended/skiko/build-skiko-mingw.sh <work-dir>          # add --clean to start over
 ```
 
-It publishes `org.jetbrains.skiko:skiko-mingwx64:0.144.6` and writes the C++ half to
+It publishes `org.jetbrains.skiko:skiko-mingwx64:0.156.1` and writes the C++ half to
 `<work-dir>/out/windows-x64/` (`skiko-bridges.lib`, `skia/`, `skia-include/`). It needs git,
 curl, unzip, python3, a JDK 17 or 21, Kotlin/Native's LLVM in `~/.konan`, and the MSVC runtime
 and Windows SDK as cargo-xwin lays them out (`cargo xwin build --target x86_64-pc-windows-msvc`
@@ -335,24 +350,24 @@ version differ. [`COORDINATES.md`](COORDINATES.md) lists every coordinate.
 
 | What | Coordinate |
 |---|---|
-| Compose modules | `org.thisisthepy.compose.<group>:<artifact>:1.11.1-ext.6`, for example `org.thisisthepy.compose.ui:ui:1.11.1-ext.6` and its `ui-desktop`, `ui-linuxx64`, `ui-mingwx64`, `ui-macosarm64` targets |
-| Material 3 | `org.thisisthepy.compose.material3:material3:1.11.1-ext.6` |
-| Libraries JetBrains publishes as `org.jetbrains.androidx.*` | `org.thisisthepy.compose.androidx.<library>`, for example `org.thisisthepy.compose.androidx.lifecycle:lifecycle-runtime-compose:1.11.1-ext.6` |
-| Runtime, `runtime-saveable`, annotation and collection | `org.thisisthepy.compose.runtime:runtime:1.11.1-ext.6` and the others: stubs with no classes that point at `androidx.compose.runtime`, as JetBrains' do |
-| The window modules | `org.thisisthepy.compose.window:<module>:1.11.1-ext.6` |
-| skiko for `mingwX64` | `org.thisisthepy.compose.skiko:skiko-mingwx64:1.11.1-ext.6`, with its C++ half, Skia and the ICU data as its `msvc` zip; Compose's mingwX64 modules depend on it |
-| The Compose runtime that runs | `androidx.compose.runtime:runtime` at `1.11.2` (Google's), as with JetBrains' Compose 1.11.1 |
-| skiko-awt with the AWT switch | `org.thisisthepy.compose.skiko:skiko-awt:1.11.1-ext.6`, from `extended/skiko/build-skiko-awt.sh`, standing in for `org.jetbrains.skiko:skiko-awt` |
+| Compose modules | `org.thisisthepy.compose.<group>:<artifact>:1.13.0-rc01-ext.2`, for example `org.thisisthepy.compose.ui:ui:1.13.0-rc01-ext.2` and its `ui-desktop`, `ui-linuxx64`, `ui-mingwx64`, `ui-macosarm64` targets |
+| Material 3 | `org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.2` |
+| Libraries JetBrains publishes as `org.jetbrains.androidx.*` | `org.thisisthepy.compose.androidx.<library>`, for example `org.thisisthepy.compose.androidx.navigation:navigation-compose:1.13.0-rc01-ext.2` |
+| Runtime and `runtime-saveable` | `org.thisisthepy.compose.runtime:runtime:1.13.0-rc01-ext.2` and the others: stubs with no classes that point at `androidx.compose.runtime`, as JetBrains' do |
+| The window modules | `org.thisisthepy.compose.window:<module>:1.13.0-rc01-ext.2` |
+| skiko for `mingwX64` | `org.thisisthepy.compose.skiko:skiko-mingwx64:1.13.0-rc01-ext.2`, with its C++ half, Skia and the ICU data as its `msvc` zip; Compose's mingwX64 modules depend on it |
+| The Compose runtime that runs | `androidx.compose.runtime:runtime` at `1.13.0-rc01` (Google's), as with JetBrains' Compose 1.13.0-rc01 |
+| skiko-awt with the AWT switch | `org.thisisthepy.compose.skiko:skiko-awt:1.13.0-rc01-ext.2`, from `extended/skiko/build-skiko-awt.sh`, standing in for `org.jetbrains.skiko:skiko-awt` |
 
 The runtime's classes are Google's. This fork changes nothing under `compose/runtime` relative
-to the JetBrains release it starts from, and JetBrains' own `org.jetbrains.compose.runtime:runtime:1.11.1`
-is a stub that depends on `androidx.compose.runtime:runtime:1.11.2`; the fork's stub points at
+to the JetBrains release it starts from, and JetBrains' own `org.jetbrains.compose.runtime:runtime:1.13.0-rc01`
+is a stub that depends on `androidx.compose.runtime:runtime:1.13.0-rc01`; the fork's stub points at
 the same artifact (`artifactRedirection.version.androidx.compose`). A second copy of the runtime
 beside it would be the same classes twice, so `extended/compose/consumer-check` pins that
 coordinate: on the JVM and on every Kotlin/Native target the runtime must come from
 `androidx.compose.runtime` at that version and from nothing in the fork's or JetBrains' group.
 
-Everything is on one version line, `<Compose Multiplatform version>-ext.<N>` (`1.11.1-ext.6`):
+Everything is on one version line, `<Compose Multiplatform version>-ext.<N>` (`1.13.0-rc01-ext.2`):
 the Compose libraries and every other library line, the window modules, skiko-awt and the
 Gradle plugin, so a consumer pins one set. `N` counts this fork's releases on that Compose. The
 upstream version each artifact's sources are is in its POM's description. A local build that is
@@ -363,7 +378,7 @@ skiko keeps JetBrains' group, because every Compose module asks for it there, ex
 patched skiko-awt, which is this fork's `org.thisisthepy.compose.skiko:skiko-awt`. Each variant of
 its metadata declares only its own coordinate (Amper accepts nothing else). The fork's desktop
 modules depend on it instead of on JetBrains' skiko, so only one skiko-awt reaches a class path;
-its natives are JetBrains' runtime jars at `0.144.6`.
+its natives are JetBrains' runtime jars at `0.156.1`.
 
 Nothing is on a public repository yet. A consumer puts `mavenLocal()` first:
 
@@ -383,8 +398,8 @@ dependencyResolutionManagement {
 kotlin {
     linuxX64()
     sourceSets.commonMain.dependencies {
-        implementation("org.thisisthepy.compose.foundation:foundation:1.11.1-ext.6")
-        implementation("org.thisisthepy.compose.material3:material3:1.11.1-ext.6")
+        implementation("org.thisisthepy.compose.foundation:foundation:1.13.0-rc01-ext.2")
+        implementation("org.thisisthepy.compose.material3:material3:1.13.0-rc01-ext.2")
     }
 }
 ```

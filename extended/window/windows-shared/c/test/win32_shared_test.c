@@ -9,11 +9,16 @@
 #include <string.h>
 #include <windows.h>
 #include <wchar.h>
+#include <io.h>
+#include <fcntl.h>
 
 #include "win32_buttons.h"
 #include "win32_resize.h"
+#include "win32_adapter.h"
 #include "win32_ime_text.h"
 #include "win32_wheel.h"
+#include "win32_pan.h"
+#include "win32_direct_manipulation.h"
 #include "win32_keys.h"
 #include "win32_caption.h"
 #include "win32_multi.h"
@@ -24,6 +29,7 @@
 #include "win32_popup_menu.h"
 #include "win32_dpi.h"
 #include "win32_native_views.h"
+#include "win32_media_queue.h"
 #include "win32_window.h"
 #include "win32_probe_judge.h"
 #include "win32_uia.h"
@@ -46,11 +52,19 @@ _Static_assert(offsetof(struct dxc_element, range_value) == 144, "dxc_element ra
 _Static_assert(offsetof(struct dxc_element, value) == 148, "dxc_element value starts at 148");
 _Static_assert(offsetof(struct dxc_element, hint) == 404, "dxc_element hint starts at 404");
 _Static_assert(sizeof(struct dxc_native_window) == 5 * sizeof(void *), "five pointers");
+// #401: the header's pan kinds are win32_pan.h's, and win32_window.c asserts its own copy against
+// win32_pan.h the same way; Win32RecordsTest.kt ties the header to common's WindowEvent.
+_Static_assert(DXC_EVENT_PAN_START == DXC_PAN_START, "the header's PAN_START is win32_pan.h's");
+_Static_assert(DXC_EVENT_PAN_MOVE == DXC_PAN_MOVE, "the header's PAN_MOVE is win32_pan.h's");
+_Static_assert(DXC_EVENT_PAN_END == DXC_PAN_END, "the header's PAN_END is win32_pan.h's");
+_Static_assert(DXC_PAN_START == 25 && DXC_PAN_MOVE == 26 && DXC_PAN_END == 27, "common's WindowEvent numbers");
 
 static int failures;
 
 #define CHECK(condition) \
     do { if (!(condition)) { printf("fail: %s (line %d)\n", #condition, __LINE__); failures++; } } while (0)
+
+#include "win32_route_test.h"
 
 // EXT-WIN-13: nothing under extended/window names a renderer. The toasts wake whatever the
 // application registered with dxc_notify_set_wake when an answer arrives, and no one before.
@@ -74,6 +88,102 @@ static void ext_win_13_toasts_wake_the_registered_callback(void) {
     CHECK(ext_win_13_wakes == 1);
     CHECK(dxc_notify_next_event(key, sizeof key, &value) == 2);
     CHECK(dxc_notify_next_event(key, sizeof key, &value) == 0);
+}
+
+
+// compose-rust #1168: the media transport controls' presses. The handlers run on threads of
+// the system's and push; the UI thread drains. The queue is win32_media_queue.h, checked here
+// without the Windows Runtime.
+static void media_queue_is_empty_at_first(void) {
+    struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    int64_t value = 99;
+    CHECK(dxc_media_queue_pop(&queue, &value) == 0);
+    CHECK(value == 99);  // untouched when there is nothing
+}
+
+static void media_queue_keeps_order_and_values(void) {
+    struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    int64_t value = 0;
+    dxc_media_queue_push(&queue, DXC_MEDIA_PLAY, 0);
+    dxc_media_queue_push(&queue, DXC_MEDIA_SEEK, 83000);
+    dxc_media_queue_push(&queue, DXC_MEDIA_SKIP, -15000);
+    dxc_media_queue_push(&queue, DXC_MEDIA_PAUSE, 0);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_PLAY);
+    CHECK(value == 0);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_SEEK);
+    CHECK(value == 83000);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_SKIP);
+    CHECK(value == -15000);
+    CHECK(dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_PAUSE);
+    CHECK(dxc_media_queue_pop(&queue, &value) == 0);
+    // The constants are the ones the renderer reads.
+    CHECK(DXC_MEDIA_PLAY == 1 && DXC_MEDIA_PAUSE == 2 && DXC_MEDIA_TOGGLE == 3);
+    CHECK(DXC_MEDIA_SEEK == 4 && DXC_MEDIA_SKIP == 5);
+}
+
+// A full queue forgets its oldest press rather than the newest: the latest seek is the one wanted.
+static void media_queue_drops_the_oldest_when_full(void) {
+    struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    int64_t value = 0;
+    for (int64_t i = 0; i < DXC_MEDIA_QUEUE_CAPACITY + 6; i++) dxc_media_queue_push(&queue, DXC_MEDIA_SEEK, i);
+    int count = 0;
+    int64_t first = -1, last = -1;
+    while (dxc_media_queue_pop(&queue, &value) == DXC_MEDIA_SEEK) {
+        if (count == 0) first = value;
+        last = value;
+        count++;
+    }
+    CHECK(count == DXC_MEDIA_QUEUE_CAPACITY);
+    CHECK(first == 6);
+    CHECK(last == DXC_MEDIA_QUEUE_CAPACITY + 5);
+}
+
+#define MEDIA_QUEUE_PUSHES 20000
+static DWORD WINAPI media_queue_producer(LPVOID queue) {
+    for (int64_t i = 0; i < MEDIA_QUEUE_PUSHES; i++) {
+        dxc_media_queue_push((struct dxc_media_queue *)queue, DXC_MEDIA_SEEK, i);
+        if ((i & 63) == 0) Sleep(0);
+    }
+    return 0;
+}
+
+// Pushed from another thread while this one drains: what arrives is in the order pushed, and
+// the last press always arrives.
+static void media_queue_takes_presses_from_another_thread(void) {
+    static struct dxc_media_queue queue = DXC_MEDIA_QUEUE_INIT;
+    HANDLE thread = CreateThread(NULL, 0, media_queue_producer, &queue, 0, NULL);
+    CHECK(thread != NULL);
+    if (thread == NULL) return;
+    int64_t previous = -1, value = 0;
+    int ordered = 1, done = 0;
+    while (!done) {
+        done = WaitForSingleObject(thread, 0) == WAIT_OBJECT_0;
+        int32_t kind;
+        while ((kind = dxc_media_queue_pop(&queue, &value)) != 0) {
+            if (kind != DXC_MEDIA_SEEK || value <= previous) ordered = 0;
+            previous = value;
+        }
+    }
+    CloseHandle(thread);
+    CHECK(ordered);
+    CHECK(previous == MEDIA_QUEUE_PUSHES - 1);
+}
+
+// Before start, and where there is no window to attach to, every call is a quiet no.
+static void media_controls_are_safe_without_a_window(void) {
+    int64_t value = 7;
+    dxc_media_controls_update("before start", 1, 1000, 60000, 1.0);
+    dxc_media_controls_update(NULL, 0, 0, 0, 0.0);
+    dxc_media_controls_clear();
+    CHECK(dxc_media_controls_next_event(&value) == 0);
+    dxc_media_controls_set_wake(NULL);
+    int32_t started = dxc_media_controls_start();
+    CHECK(started == 0 || started == 1);
+    dxc_media_controls_update("t\xC3\xADtulo \xF0\x9F\x8E\xB5", 1, 5000, 60000, 1.5);
+    dxc_media_controls_update("live", 0, 5000, 0, 1.0);
+    dxc_media_controls_clear();
+    CHECK(dxc_media_controls_start() == started);  // a second start answers the same
+    CHECK(dxc_media_controls_next_event(&value) == 0);
 }
 
 // The first window's outside against the work area of its monitor (#185).
@@ -121,44 +231,32 @@ static void first_window_placement(void) {
 static void resize_predraw_decisions(void) {
     struct dxc_resize resize;
     memset(&resize, 0, sizeof resize);
-    // Maximised from 624x472: drawn ahead, on the CPU.
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 1024, 728, 624, 472, 624, 472) == 1);
-    // Not without CPU frames, not while a frame is being drawn, not for a minimised window.
-    CHECK(dxc_resize_predraw_wanted(&resize, 0, 0, 1024, 728, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 1, 1024, 728, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 0, 0, 624, 472, 624, 472) == 0);
+    // Maximised from 624x472: drawn ahead (resize frames are always on the CPU).
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 1024, 728, 624, 472, 624, 472) == 1);
+    // Not while a frame is being drawn, not for a minimised window.
+    CHECK(dxc_resize_predraw_wanted(&resize, 1, 1024, 728, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 0, 0, 624, 472, 624, 472) == 0);
     // A frame change that keeps the client size, or a size already on screen: nothing to draw.
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 624, 472, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 496, 720, 624, 472, 496, 720) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 624, 472, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 496, 720, 624, 472, 496, 720) == 0);
     // Inside a drag WM_SIZE draws each step.
     dxc_resize_begin_drag(&resize);
-    CHECK(dxc_resize_predraw_wanted(&resize, 1, 0, 1024, 728, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_predraw_wanted(&resize, 0, 1024, 728, 624, 472, 624, 472) == 0);
     dxc_resize_end_drag(&resize);
 
     // Issue 245: inside a drag each step is drawn ahead too, by its own rule, so the window
     // never has a new rectangle for the length of a draw with the old picture in it.
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 616, 472, 624, 472) == 0);
     dxc_resize_begin_drag(&resize);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 616, 472, 624, 472) == 1);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 632, 480, 624, 472) == 1);
-    // Not for a move that keeps the size, an empty client area, GPU frames, a frame already
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 616, 472, 624, 472) == 1);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 632, 480, 624, 472) == 1);
+    // Not for a move that keeps the size, an empty client area, a frame already
     // being drawn, or where it is turned off.
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 624, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 1, 0, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 0, 1, 616, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 1, 1, 616, 472, 624, 472) == 0);
-    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 0, 0, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 624, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 1, 0, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 1, 1, 616, 472, 624, 472) == 0);
+    CHECK(dxc_resize_drag_predraw_wanted(&resize, 0, 0, 616, 472, 624, 472) == 0);
     dxc_resize_end_drag(&resize);
-    // The wait for a composition per step follows the compositor's generation unless asked.
-    // Every build waits unless asked not to (compose-rust#926).
-    CHECK(dxc_resize_drag_flush_wanted(-1, 20348) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 19045) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 22000) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 26100) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(-1, 0) == 1);
-    CHECK(dxc_resize_drag_flush_wanted(0, 20348) == 0);
-    CHECK(dxc_resize_drag_flush_wanted(1, 26100) == 1);
-
     struct dxc_predrawn predrawn;
     memset(&predrawn, 0, sizeof predrawn);
     CHECK(dxc_predrawn_take(&predrawn, 1024, 728) == 0);
@@ -857,6 +955,82 @@ static void pointer_events_carry_the_message_time(void) {
 // a notch away from the reader (WM_MOUSEWHEEL, positive delta) asks for what is above, a
 // negative y, and a tilt to the right (WM_MOUSEHWHEEL, positive) for what is to the right, a
 // positive x. Both in lines, the notches times the lines a notch moves in the mouse settings.
+// The lines of standard error written while [body] ran, into [into] (at most [room] bytes).
+static void capture_stderr(void (*body)(void *), void *argument, char *into, int room) {
+    const char *path = "win32_shared_test_stderr.txt";
+    fflush(stderr);
+    int saved = _dup(_fileno(stderr));
+    // Binary, so the CRT writes each line's "\n" as it is and not as "\r\n" (the file is read
+    // back with "rb" and matched against the window's exact lines).
+    int file = _open(path, _O_CREAT | _O_TRUNC | _O_WRONLY | _O_BINARY, _S_IREAD | _S_IWRITE);
+    _dup2(file, _fileno(stderr));
+    body(argument);
+    fflush(stderr);
+    _dup2(saved, _fileno(stderr));
+    _close(saved);
+    _close(file);
+    into[0] = 0;
+    FILE *read = fopen(path, "rb");
+    if (read != NULL) {
+        size_t length = fread(into, 1, (size_t)room - 1, read);
+        into[length] = 0;
+        fclose(read);
+    }
+    remove(path);
+}
+
+static int count_of(const char *text, const char *part) {
+    int count = 0;
+    for (const char *at = strstr(text, part); at != NULL; at = strstr(at + 1, part)) count++;
+    return count;
+}
+
+// Two windows: the first with DirectManipulation made to fail at CreateViewport, through the
+// test-only seam, the second as the system gives it; each pumped, resized and scrolled.
+static void dm_failure_windows(void *argument) {
+    int *scrolled = (int *)argument;
+    struct dxc_native_window failed, fine;
+    memset(&failed, 0, sizeof failed);
+    memset(&fine, 0, sizeof fine);
+    dxc_dm_fail_next_for_test("CreateViewport", (long)0x80004005L);
+    if (!open_test_window(&failed, "dm failed")) return;
+    if (!open_test_window(&fine, "dm fine")) { dxc_native_window_destroy(failed.window); return; }
+    dxc_native_window_select(failed.window);
+    pump_all();
+    SetWindowPos((HWND)failed.window, NULL, 0, 0, 400, 300, SWP_NOMOVE | SWP_NOZORDER);
+    pump_all();
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    POINT at = {20, 20};
+    ClientToScreen((HWND)failed.window, &at);
+    SendMessageW((HWND)failed.window, WM_MOUSEWHEEL, MAKEWPARAM(0, WHEEL_DELTA / 4), MAKELPARAM(at.x, at.y));
+    pump_all();
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind == DXC_EVENT_SCROLL) (*scrolled)++;
+    }
+    dxc_native_window_destroy(failed.window);
+    dxc_native_window_destroy(fine.window);
+    pump_all();
+}
+
+// #401 follow-up: DirectManipulation exists on every supported Windows, so a failure to set it
+// up is an error. The window logs it once, with the call and its HRESULT, and the touchpad
+// stays SCROLL; a window where it did not fail logs nothing.
+static void direct_manipulation_failure_is_logged_once_per_window(void) {
+    if (!real_windows_ok) { printf("skip: direct_manipulation_failure_is_logged_once_per_window\n"); return; }
+    static char log[16384];
+    int scrolled = 0;
+    capture_stderr(dm_failure_windows, &scrolled, log, (int)sizeof log);
+    CHECK(count_of(log, "DirectManipulation") == 1);
+    CHECK(count_of(log,
+        "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; trackpad stays SCROLL\n") == 1);
+    CHECK(scrolled == 1);
+    if (count_of(log, "compose-rust: error: DirectManipulation CreateViewport failed hr=0x80004005; "
+                      "trackpad stays SCROLL\n") != 1) {
+        printf("stderr was:\n%s\n", log);
+    }
+}
+
 static void wheel_messages_reach_the_scene_with_the_documented_sign(void) {
     if (!real_windows_ok) { printf("skip: wheel_messages_reach_the_scene_with_the_documented_sign\n"); return; }
     UINT lines = 3;
@@ -1461,19 +1635,109 @@ static int nv_above(HWND above, HWND below) {
     return 0;
 }
 
-// FR-81 on a real window, on the route [comp] names: two plain views of the application's (a
-// STATIC and an EDIT) attached, placed, clipped, holed, ordered, focused and detached, and
-// alive after the window closed. Pixels are not read; what the windows were given is.
-static void fr81_native_views_in_a_real_window(int comp) {
-    const char *route = comp ? "dcomp" : "gdi";
-    if (!real_windows_ok) { printf("skip: fr81_native_views_in_a_real_window %s\n", route); return; }
-    _putenv(comp ? "DXC_DCOMP=1" : "DXC_DCOMP=0");
+// DirectComposition is the window's only route (compose-rust #1175), with no swapchain child
+// window (the GDI route had one). The window keeps its redirection surface: size changes are
+// painted into it (#319), so it is not made with WS_EX_NOREDIRECTIONBITMAP. What the window took
+// is read from the window itself, not from the log.
+static int dcomp_window_is_on_composition(HWND hwnd) {
+    LONG_PTR ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if ((ex & WS_EX_NOREDIRECTIONBITMAP) != 0) {
+        printf("note: the window has no redirection surface to paint a size change into (ex style 0x%08lx)\n",
+               (unsigned long)ex);
+        return 0;
+    }
+    // The GDI route's swapchain child was of this class.
+    if (FindWindowExW(hwnd, NULL, L"ComposeRustSurface", NULL) != NULL) {
+        printf("note: the window has the GDI route's swapchain child\n");
+        return 0;
+    }
+    return 1;
+}
+
+static void dcomp_open_and_check(const char *title) {
     struct dxc_native_window w;
     memset(&w, 0, sizeof w);
-    int opened = open_test_window(&w, comp ? "native views dcomp" : "native views gdi");
+    if (!open_test_window(&w, title)) {
+        printf("fail: %s: the window could not be made\n", title);
+        failures++;
+        return;
+    }
+    pump_all();
+    CHECK(dcomp_window_is_on_composition((HWND)w.window));
+    dxc_native_window_destroy(w.window);
+    pump_all();
+    dxc_native_window_release(w.window);
+}
+
+// With nothing asked, the window opens on DirectComposition.
+/**
+ * The adapter is chosen without being asked: a hardware one where any makes a device, WARP
+ * otherwise (a VM or a CI runner with no GPU). No environment variable decides it.
+ */
+static void adapter_choice_is_hardware_else_warp(void) {
+    CHECK(dxc_adapter_choice(0) == DXC_ADAPTER_WARP);
+    CHECK(dxc_adapter_choice(1) == DXC_ADAPTER_HARDWARE);
+    CHECK(dxc_adapter_choice(3) == DXC_ADAPTER_HARDWARE);
+    CHECK(strcmp(dxc_adapter_choice_reason(0), "no hardware adapter") == 0);
+    // Software is not hardware: the flag, and the Microsoft Basic Render Driver without it
+    // (the GitHub runners, run 48233676984).
+    CHECK(dxc_adapter_is_hardware(0, 0x10DE, 0x2204));
+    CHECK(!dxc_adapter_is_hardware(DXC_ADAPTER_FLAG_SOFTWARE, 0x10DE, 0x2204));
+    CHECK(!dxc_adapter_is_hardware(0, 0x1414, 0x8C));
+    CHECK(dxc_adapter_is_hardware(0, 0x1414, 0x1234));
+}
+
+static void dcomp_is_the_only_route(void) {
+    if (!real_windows_ok) { printf("skip: dcomp_is_the_only_route\n"); return; }
     _putenv("DXC_DCOMP=");
+    dcomp_open_and_check("dcomp default");
+}
+
+// DXC_DCOMP is no longer read: neither 0 nor 1 changes the route.
+static void dcomp_switch_is_gone(void) {
+    if (!real_windows_ok) { printf("skip: dcomp_switch_is_gone\n"); return; }
+    _putenv("DXC_DCOMP=0");
+    dcomp_open_and_check("dcomp with DXC_DCOMP=0");
+    _putenv("DXC_DCOMP=1");
+    dcomp_open_and_check("dcomp with DXC_DCOMP=1");
+    _putenv("DXC_DCOMP=");
+}
+
+// The window library's test seam: while set, an open acts as if DirectComposition could not
+// be set up. Defined in win32_window.c and kept out of the public header.
+extern void dxc_test_fail_composition(int32_t fail);
+
+// Where DirectComposition cannot be set up, the open fails with DXC_OPEN_COMP_FAILED (13) and
+// leaves no window behind. There is no quiet GDI window instead.
+static void dcomp_failure_fails_the_open(void) {
+    if (!real_windows_ok) { printf("skip: dcomp_failure_fails_the_open\n"); return; }
+    int32_t before = dxc_native_window_count();
+    dxc_test_fail_composition(1);
+    struct dxc_native_window w;
+    memset(&w, 0, sizeof w);
+    int32_t result = dxc_native_window_open("dcomp failed", 320, 240, &w);
+    dxc_test_fail_composition(0);
+    CHECK(result == 13);
+    CHECK(dxc_native_window_count() == before);
+    if (result == 0) {
+        dxc_native_window_destroy(w.window);
+        pump_all();
+        dxc_native_window_release(w.window);
+    }
+    // The next open, with nothing failing, is a window on DirectComposition again.
+    dcomp_open_and_check("dcomp after a failure");
+}
+
+// FR-81 on a real window: two plain views of the application's (a
+// STATIC and an EDIT) attached, placed, clipped, holed, ordered, focused and detached, and
+// alive after the window closed. Pixels are not read; what the windows were given is.
+static void fr81_native_views_in_a_real_window(void) {
+    if (!real_windows_ok) { printf("skip: fr81_native_views_in_a_real_window\n"); return; }
+    struct dxc_native_window w;
+    memset(&w, 0, sizeof w);
+    int opened = open_test_window(&w, "native views");
     if (!opened) {
-        printf("fail: fr81 the window could not be made on the %s route\n", route);
+        printf("fail: fr81 the window could not be made\n");
         failures++;
         return;
     }
@@ -1543,18 +1807,10 @@ static void fr81_native_views_in_a_real_window(int comp) {
     dxc_native_view_set_visible(w.window, 2, 1);
     pump_all();
     CHECK(nv_above(field_box, box));
-    // The composition route has no swapchain child; a machine without composition falls back
-    // to the GDI route, which has one.
-    HWND surface = FindWindowExW(hwnd, NULL, L"ComposeRustSurface", NULL);
-    if (comp && surface != NULL) printf("note: fr81 asked for dcomp, the window took the gdi route\n");
-    if (surface == NULL) {
-        CHECK(comp);
-        printf("note: fr81 dcomp container layered=%d\n",
-               (GetWindowLongPtrW(box, GWL_EXSTYLE) & WS_EX_LAYERED) != 0 ? 1 : 0);
-    } else {
-        CHECK(nv_above(box, surface));
-        CHECK((GetWindowLongPtrW(surface, GWL_STYLE) & WS_CLIPSIBLINGS) != 0);
-    }
+    // DirectComposition is the only route: no swapchain child, and the containers are layered.
+    CHECK(FindWindowExW(hwnd, NULL, L"ComposeRustSurface", NULL) == NULL);
+    printf("note: fr81 dcomp container layered=%d\n",
+           (GetWindowLongPtrW(box, GWL_EXSTYLE) & WS_EX_LAYERED) != 0 ? 1 : 0);
 
     // The pointer over a view: the window sets no cursor and the scene hears it leave, once;
     // back over the scene, it hears it come in before the move.
@@ -1570,7 +1826,7 @@ static void fr81_native_views_in_a_real_window(int comp) {
     SendMessageW(hwnd, WM_ACTIVATE, WA_ACTIVE, 0);
     nv_events(kinds, ids, 16);
     if (GetFocus() != hwnd) {
-        printf("skip: fr81 focus on the %s route (the window has no keyboard here)\n", route);
+        printf("skip: fr81 focus (the window has no keyboard here)\n");
     } else {
         int32_t id = -1;
         dxc_native_view_focus(w.window, 2);
@@ -1670,6 +1926,16 @@ static void function_keys_reach_the_scene(void) {
         CHECK(!dxc_key_passes_to_system(message, VK_SHIFT));
     }
     CHECK(VK_F10 == 0x79 && VK_APPS == 0x5D);
+    // A modifier pressed alone reaches the scene with its side (fork #337): the right Alt and
+    // Control by the extended bit, the right Shift by its scan code.
+    CHECK(dxc_sided_key(VK_MENU, (LPARAM)(0x38 << 16)) == VK_LMENU);
+    CHECK(dxc_sided_key(VK_MENU, (LPARAM)((0x38 << 16) | (1 << 24))) == VK_RMENU);
+    CHECK(dxc_sided_key(VK_CONTROL, (LPARAM)(0x1D << 16)) == VK_LCONTROL);
+    CHECK(dxc_sided_key(VK_CONTROL, (LPARAM)((0x1D << 16) | (1 << 24))) == VK_RCONTROL);
+    CHECK(dxc_sided_key(VK_SHIFT, (LPARAM)(0x2A << 16)) == VK_LSHIFT);
+    CHECK(dxc_sided_key(VK_SHIFT, (LPARAM)(0x36 << 16)) == VK_RSHIFT);
+    CHECK(dxc_sided_key(VK_LWIN, (LPARAM)((0x5B << 16) | (1 << 24))) == VK_LWIN);
+    CHECK(dxc_sided_key('A', (LPARAM)(0x1E << 16)) == 'A');
     CHECK(!dxc_key_is_press(WM_CHAR));
     CHECK(!dxc_key_is_press(WM_SYSCHAR));
 }
@@ -1751,6 +2017,12 @@ static void edit_menu_entries(void) {
     // An empty field: only Paste, and only with something to paste.
     dxc_edit_menu_entries(DXC_EDIT_MENU_ON | DXC_EDIT_MENU_KNOWN | DXC_EDIT_MENU_EDITABLE, 0, e);
     CHECK(!e[0].enabled && !e[1].enabled && !e[2].enabled && !e[3].enabled);
+    // A masked field (#416): Cut and Copy greyed even with a selection, the rest as before.
+    dxc_edit_menu_entries(editing | DXC_EDIT_MENU_SELECTION | DXC_EDIT_MENU_MASKED, 1, e);
+    CHECK(entry_is(e[0], DXC_EDIT_CUT, 0, 0) && entry_is(e[1], DXC_EDIT_COPY, 0, 0));
+    CHECK(e[2].enabled && e[3].enabled);
+    dxc_edit_menu_entries(DXC_EDIT_MENU_ON | DXC_EDIT_MENU_MASKED, 1, e);
+    CHECK(!e[0].enabled && !e[1].enabled && e[2].enabled && e[3].enabled);
 
     // A choice presses Control and the entry's letter; a dismissed menu (0) presses nothing.
     CHECK(dxc_edit_menu_key(DXC_EDIT_CUT) == 'X' && dxc_edit_menu_key(DXC_EDIT_COPY) == 'C');
@@ -2090,6 +2362,36 @@ static void nfr8_uia_states_read_as_uia_states(void) {
     CHECK(DXC_UIA_EXPANDED == sdk[2] && DXC_UIA_LEAF == sdk[3]);
 }
 
+// #419: a combobox points at the option its value names, while focus stays in the field. The
+// option offers SelectionItem, so the window can raise ElementSelected on it, and the combobox
+// opens and closes.
+static void issue419_uia_the_combobox_value_names_the_active_option(void) {
+    struct dxc_element els[5];
+    els[0] = uia_element(1, -1, DXC_ROLE_COMBO_BOX, "Fruit", 0, 0,
+                         DXC_STATE_ENABLED | DXC_STATE_FOCUSED | DXC_STATE_EXPANDABLE | DXC_STATE_EXPANDED,
+                         DXC_ACTION_PRESS);
+    strncpy_s(els[0].value, sizeof els[0].value, "Banana", _TRUNCATE);
+    els[0].flags = DXC_ELEMENT_HAS_VALUE;
+    els[1] = uia_element(2, -1, DXC_ROLE_LIST, "", 0, 30, DXC_STATE_ENABLED, 0);
+    els[2] = uia_element(3, 2, DXC_ROLE_LIST_ITEM, "Apple", 0, 30, DXC_STATE_ENABLED, DXC_ACTION_PRESS);
+    els[3] = uia_element(4, 2, DXC_ROLE_LIST_ITEM, "Banana", 0, 60, DXC_STATE_ENABLED, DXC_ACTION_PRESS);
+    els[4] = uia_element(5, 2, DXC_ROLE_LIST_ITEM, "Banana", 0, 90, DXC_STATE_ENABLED | DXC_STATE_SELECTED,
+                         DXC_ACTION_PRESS);
+    // Of two options with the name, the selected one.
+    CHECK(dxc_uia_active_option(els, 5, 0) == 4);
+    els[4].states = DXC_STATE_ENABLED;
+    CHECK(dxc_uia_active_option(els, 5, 0) == 3);
+    CHECK(dxc_uia_patterns(&els[3]) & DXC_UIA_SELECTION_ITEM);
+    CHECK(dxc_uia_patterns(&els[0]) & DXC_UIA_EXPAND_COLLAPSE);
+    CHECK(dxc_uia_expand_state(els[0].states) == DXC_UIA_EXPANDED);
+    // Only a combobox points, and only at a name an option has.
+    CHECK(dxc_uia_active_option(els, 5, 1) == -1);
+    strncpy_s(els[0].value, sizeof els[0].value, "Durian", _TRUNCATE);
+    CHECK(dxc_uia_active_option(els, 5, 0) == -1);
+    els[0].flags = 0;
+    CHECK(dxc_uia_active_option(els, 5, 0) == -1);
+}
+
 // Expand and Collapse use the control's own action, then a press that would change the state.
 static void nfr8_uia_expand_and_collapse_become_actions(void) {
     struct dxc_element row = uia_element(1, -1, DXC_ROLE_OUTLINE_ROW, "r", 0, 0,
@@ -2260,9 +2562,253 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     dxc_native_window_release(window.window);
 }
 
+// FR-96: a window that cannot be seen says so (it reports state only; a desktop player keeps
+// playing while hidden or minimised). Minimised or behind a locked session is hidden; WINDOW_HIDDEN comes
+// when the first of the two begins and WINDOW_SHOWN when the last ends, with what still hides
+// the window in key_code. The lock is the message WTSRegisterSessionNotification delivers, sent
+// here directly since a runner cannot lock its own session.
+static int visibility_events(struct dxc_native_window *window, int32_t *kinds, int32_t *reasons, int room) {
+    int count = 0;
+    struct dxc_event event;
+    pump_all();
+    dxc_native_window_select(window->window);
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind != DXC_EVENT_WINDOW_HIDDEN && event.kind != DXC_EVENT_WINDOW_SHOWN) continue;
+        if (count < room) {
+            kinds[count] = event.kind;
+            reasons[count] = event.key_code;
+        }
+        count++;
+    }
+    return count;
+}
+
+static void fr96_minimise_and_session_lock_hide_the_window(void) {
+    if (!real_windows_ok) { printf("skip: fr96_minimise_and_session_lock_hide_the_window\n"); return; }
+    struct dxc_native_window w;
+    memset(&w, 0, sizeof w);
+    if (!open_test_window(&w, "visibility")) return;
+    HWND hwnd = (HWND)w.window;
+    int32_t kinds[4];
+    int32_t reasons[4];
+    ShowWindow(hwnd, SW_SHOWNORMAL);
+    (void)visibility_events(&w, kinds, reasons, 4);
+
+    // Minimised, then restored.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_HIDDEN && reasons[0] == DXC_HIDDEN_MINIMISED);
+    // Minimised again: already hidden, nothing new.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN && reasons[0] == 0);
+
+    // Minimised, then maximised: shown too.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    ShowWindow(hwnd, SW_MAXIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN);
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+
+    // The session locked and unlocked.
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_HIDDEN && reasons[0] == DXC_HIDDEN_SESSION_LOCKED);
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN && reasons[0] == 0);
+
+    // Locked while minimised: shown only once both are over.
+    ShowWindow(hwnd, SW_MINIMIZE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+    ShowWindow(hwnd, SW_RESTORE);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 1);
+    CHECK(kinds[0] == DXC_EVENT_WINDOW_SHOWN);
+
+    // Any other session change says nothing about whether the window can be seen.
+    SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, 0);
+    CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
+
+    dxc_native_window_destroy(w.window);
+    pump_all();
+    dxc_native_window_release(w.window);
+}
+
+// #401: what a DirectManipulation viewport's status changes and content updates become
+// (win32_pan.h), fed as the viewport reports them. A pan record is (kind, x, y).
+struct pan_record { int32_t kind; float x, y; };
+
+struct pan_run {
+    struct dxc_pan pan;
+    int32_t status;
+    struct pan_record records[32];
+    int count;
+};
+
+static void pan_status(struct pan_run *run, int32_t current) {
+    int32_t kinds[2];
+    int32_t written = dxc_pan_status(&run->pan, run->status, current, kinds);
+    for (int32_t index = 0; index < written; index++) {
+        struct pan_record record = {kinds[index], 0.0f, 0.0f};
+        run->records[run->count++] = record;
+    }
+    run->status = current;
+}
+
+static void pan_content(struct pan_run *run, float tx, float ty) {
+    float x = 0.0f, y = 0.0f;
+    int32_t kind = dxc_pan_content(&run->pan, tx, ty, &x, &y);
+    if (kind != 0) {
+        struct pan_record record = {kind, x, y};
+        run->records[run->count++] = record;
+    }
+}
+
+static void pan_begin(struct pan_run *run) {
+    memset(run, 0, sizeof *run);
+    run->status = DXC_DM_READY;
+}
+
+static int pan_is(const struct pan_run *run, const struct pan_record *expected, int count) {
+    if (run->count != count) return 0;
+    for (int index = 0; index < count; index++) {
+        if (run->records[index].kind != expected[index].kind || run->records[index].x != expected[index].x ||
+            run->records[index].y != expected[index].y) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static void trackpad_pan_from_direct_manipulation(void) {
+    const struct pan_record start = {DXC_PAN_START, 0.0f, 0.0f};
+    const struct pan_record end = {DXC_PAN_END, 0.0f, 0.0f};
+    const struct pan_record move = {DXC_PAN_MOVE, 0.0f, 40.0f};
+    struct pan_run run;
+
+    CHECK(DXC_DM_BUILDING == 0 && DXC_DM_ENABLED == 1 && DXC_DM_DISABLED == 2 && DXC_DM_RUNNING == 3);
+    CHECK(DXC_DM_INERTIA == 4 && DXC_DM_READY == 5 && DXC_DM_SUSPENDED == 6);
+
+    // READY -> RUNNING, the content follows the fingers up 40 pixels three times, RUNNING -> READY.
+    // The content moving up asks for what is below: a positive y, the sign of SCROLL.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_content(&run, 0.0f, -80.0f);
+    pan_content(&run, 0.0f, -120.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, move, move, end};
+        CHECK(pan_is(&run, expected, 5));
+    }
+    // The reset to the start after READY (ZoomToRect) updates the content too: nothing.
+    pan_content(&run, 0.0f, 0.0f);
+    CHECK(run.count == 5);
+
+    // RUNNING -> INERTIA lifts; the inertia's updates and INERTIA -> READY send nothing.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_INERTIA);
+    pan_content(&run, 0.0f, -60.0f);
+    pan_content(&run, 0.0f, -70.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, end};
+        CHECK(pan_is(&run, expected, 3));
+    }
+
+    // RUNNING -> SUSPENDED, and RUNNING -> ENABLED or DISABLED, end the pan.
+    const int32_t enders[] = {DXC_DM_SUSPENDED, DXC_DM_ENABLED, DXC_DM_DISABLED};
+    for (int index = 0; index < 3; index++) {
+        pan_begin(&run);
+        pan_status(&run, DXC_DM_RUNNING);
+        pan_status(&run, enders[index]);
+        const struct pan_record expected[] = {start, end};
+        CHECK(pan_is(&run, expected, 2));
+    }
+
+    // An update that does not move sends nothing; RUNNING heard twice starts once.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, 0.0f);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_content(&run, 0.0f, -40.0f);
+    {
+        const struct pan_record expected[] = {start, move};
+        CHECK(pan_is(&run, expected, 2));
+    }
+
+    // INERTIA -> RUNNING: the fingers came back down, a new pan.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_status(&run, DXC_DM_INERTIA);
+    pan_status(&run, DXC_DM_RUNNING);
+    {
+        const struct pan_record expected[] = {start, end, start};
+        CHECK(pan_is(&run, expected, 3));
+    }
+
+    // A horizontal pan: the content moving left asks for what is to the right.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, -25.0f, 0.0f);
+    {
+        const struct pan_record expected[] = {start, {DXC_PAN_MOVE, 25.0f, 0.0f}};
+        CHECK(pan_is(&run, expected, 2));
+    }
+
+    // The four gestures of docs/trackpad-pan.md ("Parity"); common's WindowParityTest runs the
+    // same four through appKitScroll and expects these records.
+    // 1. Down, move 3 x 40, lift: above.
+    // 2. Down, rest, lift with no move.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, 0.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, end};
+        CHECK(pan_is(&run, expected, 2));
+    }
+    // 3. Down, move, lift, momentum.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_INERTIA);
+    pan_content(&run, 0.0f, -65.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, end};
+        CHECK(pan_is(&run, expected, 3));
+    }
+    // 4. Two gestures in a row, the content reset between them.
+    pan_begin(&run);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_READY);
+    pan_content(&run, 0.0f, 0.0f);
+    pan_status(&run, DXC_DM_RUNNING);
+    pan_content(&run, 0.0f, -40.0f);
+    pan_status(&run, DXC_DM_READY);
+    {
+        const struct pan_record expected[] = {start, move, end, start, move, end};
+        CHECK(pan_is(&run, expected, 6));
+    }
+}
+
 int main(int argc, char **argv) {
     ext_win_13_toasts_wake_the_registered_callback();
     resize_decisions();
+    route_tests();
     resize_predraw_decisions();
     probe_judge_arithmetic();
     function_keys_reach_the_scene();
@@ -2270,6 +2816,7 @@ int main(int argc, char **argv) {
     first_window_placement();
     open_window_scheme();
     wheel_direction();
+    trackpad_pan_from_direct_manipulation();
     utf8_conversion();
     caption_zones();
     fr19_9_app_caption_decisions();
@@ -2289,10 +2836,11 @@ int main(int argc, char **argv) {
     nfr8_uia_each_control_offers_its_patterns();
     nfr8_uia_states_read_as_uia_states();
     nfr8_uia_expand_and_collapse_become_actions();
+    issue419_uia_the_combobox_value_names_the_active_option();
     nfr8_uia_runtime_ids_follow_the_scene_id();
     nfr8_uia_focus_and_hit_test();
-    // The software adapter, for a runner with no GPU.
-    _putenv("DXC_D3D12_WARP=1");
+    // No GPU on a runner: the window takes WARP on its own (dxc_adapter_choice).
+    adapter_choice_is_hardware_else_warp();
     fr19_9_app_caption_strip_is_client_area();
     fr53_two_windows_have_independent_state();
     fr53_window_position_round_trips();
@@ -2300,13 +2848,22 @@ int main(int argc, char **argv) {
     fr82_maximised_window_stays_maximised_across_a_dpi_change();
     pointer_events_carry_the_message_time();
     wheel_messages_reach_the_scene_with_the_documented_sign();
+    direct_manipulation_failure_is_logged_once_per_window();
     fr53_close_request_reaches_only_its_window();
     fr53_destroying_one_window_does_not_quit();
     fr53_activate_reports_focus();
-    fr81_native_views_in_a_real_window(0);
-    fr81_native_views_in_a_real_window(1);
+    fr96_minimise_and_session_lock_hide_the_window();
+    fr81_native_views_in_a_real_window();
+    dcomp_is_the_only_route();
+    dcomp_switch_is_gone();
+    dcomp_failure_fails_the_open();
     nfr8_uia_reader_requests_reach_the_scene();
     fr72_filter_lines_become_dialog_patterns();
+    media_queue_is_empty_at_first();
+    media_queue_keeps_order_and_values();
+    media_queue_drops_the_oldest_when_full();
+    media_queue_takes_presses_from_another_thread();
+    media_controls_are_safe_without_a_window();
     fr72_a_dialog_that_cannot_start_answers_nothing();
     fr72_an_open_dialog_does_not_hold_the_loop_and_answers_once();
     fr72_dialogs_answer_what_the_reader_chose();
@@ -2321,7 +2878,6 @@ int main(int argc, char **argv) {
         dxc_native_poll_event(NULL);
         dxc_native_clipboard_write(argv[0]);
         dxc_native_set_edit_menu(NULL, 0);
-        dxc_native_set_raster_resize(1);
         (void)dxc_native_window_is_zoomed();
         void *pixels = NULL;
         int32_t row_bytes = 0, width = 0, height = 0;
@@ -2337,6 +2893,7 @@ int main(int argc, char **argv) {
         (void)dxc_native_frame_time_nanos();
         dxc_native_wake();
         dxc_notify_start();
+        dxc_media_controls_start();
         dxc_native_file_dialog_show(window.window, 1, DXC_FILE_DIALOG_OPEN_FILE, argv[0], argv[0], argv[0], argv[0], 0);
         dxc_native_file_dialog_cancel(1);
         dxc_native_file_dialog_next(NULL, NULL, NULL, NULL, NULL);

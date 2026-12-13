@@ -3,6 +3,9 @@ on:
   workflow_call: {}
 
 env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
   # backoff. These are JVM system properties read by Gradle's repository transport, so
   # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
@@ -14,7 +17,9 @@ env:
 
 jobs:
   check-public-api:
-    runs-on: macos-15
+    # Compiles only: on the x86_64 image, which has the Xcode setup-xcode selects (26.3). The
+    # arm64 runners are kept for what runs an arm64 binary (extended/compose/tests/macos_runners_test.py).
+    runs-on: macos-15-intel
     name: Check Public API
     steps:
       - name: Checkout Repository
@@ -26,7 +31,35 @@ jobs:
       - name: Setup Xcode
         uses: ./.github/actions/setup-xcode
 
-      - name: Check Public API
+      # The fork compiles Compose for mingwX64 too, against a skiko that skiko does not publish
+      # for it. Only the Kotlin half is needed to compile (and dump) a klib's API; it goes to the
+      # local Maven repository, which the build reads skiko from first (buildSrc-fork/repos.gradle).
+      - name: skiko for mingwX64, the Kotlin half
         run: |
+          ./extended/compose/retry-network.sh \
+            ./extended/skiko/build-skiko-mingw.sh "$RUNNER_TEMP/skiko-mingw" --kotlin-only
+
+      - name: Check Public API
+        id: check
+        run: |
+          # --continue: every module's check, not the first failure only, so one run shows all.
           ./gradlew jbApiCheck \
-            --no-daemon --stacktrace
+            --no-daemon --stacktrace --continue
+
+      # What the dumps should be for this tree, so a change to the API (or to the targets a
+      # module has) is fixed by applying the patch rather than by a local build of every target.
+      - name: Write the dumps this tree gives
+        if: failure() && steps.check.outcome == 'failure'
+        run: |
+          ./gradlew jbApiDump --no-daemon --stacktrace --continue || true
+          git add -A -- ':(glob)**/api/**' ':(glob)**/bcv/**'
+          git diff --cached --binary > "$RUNNER_TEMP/api-dumps.patch"
+          git diff --cached --stat | tail -1
+
+      - name: Upload the dumps
+        if: failure() && steps.check.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: api-dumps
+          path: ${{ runner.temp }}/api-dumps.patch
+          if-no-files-found: ignore

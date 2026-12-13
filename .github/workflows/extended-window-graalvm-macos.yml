@@ -13,6 +13,12 @@ permissions:
   contents: read
 
 env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
   # backoff. These are JVM system properties read by Gradle's repository transport, so
   # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
@@ -86,6 +92,11 @@ jobs:
             }
           done
 
+      - name: The resize probe finds only a full-height marker square
+        run: |
+          cc -O2 -Wall -Werror -o build/native/appkit_vprobe_marker_test macos-shared/c/test/appkit_vprobe_marker_test.c
+          build/native/appkit_vprobe_marker_test
+
       - name: The frame time follows the display link's schedule
         run: |
           cc -O2 -Wall -Werror -o build/native/appkit_frame_time_test graalvm/graalvm-macos/native/appkit_frame_time_test.c
@@ -100,6 +111,15 @@ jobs:
             -framework AppKit -framework Metal -framework QuartzCore -framework CoreVideo \
             -framework Carbon -framework ApplicationServices
           build/native/appkit_window_test
+
+      - name: The window's native view slots on a real window
+        # Places, cuts, shows, focuses and detaches NSViews in the window's slot root, and checks
+        # where clicks, moves and scrolls go (#364; the twin of native/macos's NativeViewSlotTest).
+        run: |
+          cc -O0 -fobjc-arc -o build/native/appkit_native_views_test graalvm/graalvm-macos/native/appkit_native_views_test.m \
+            -framework AppKit -framework Metal -framework QuartzCore -framework CoreVideo \
+            -framework Carbon -framework ApplicationServices
+          build/native/appkit_native_views_test
 
       - name: Cache the Kotlin toolchain and Maven dependencies
         uses: actions/cache@v4

@@ -8,6 +8,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
   # backoff. These are JVM system properties read by Gradle's repository transport, so
   # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
@@ -19,7 +22,9 @@ env:
 
 jobs:
   compose-native-publish:
-    runs-on: macos-15
+    # Compiles and publishes to a local repository only: on the x86_64 image, which has the Xcode setup-xcode selects (26.3). The
+    # arm64 runners are kept for what runs an arm64 binary (extended/compose/tests/macos_runners_test.py).
+    runs-on: macos-15-intel
     name: Dry Run Compose Publish Darwin + Native Linux
     steps:
       - name: Checkout Repository

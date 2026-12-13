@@ -17,6 +17,12 @@ permissions:
   contents: read
 
 env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   # Retry transient dependency download failures (TLS handshake resets, timeouts) with
   # backoff. These are JVM system properties read by Gradle's repository transport, so
   # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
@@ -33,7 +39,7 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            modules: "common scene native/macos graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
+            modules: "common scene native/macos apple-webview linux-webview android-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview"
             compose: "desktop macosArm64"
           # The scene is published from macOS only: it compiles against this fork's Compose
           # for macosArm64 as well as the JVM, and only a Mac builds the former. The GraalVM
@@ -126,13 +132,13 @@ jobs:
           base=~/.m2/repository/org/thisisthepy/compose/window
           for artifact in native-linux native-linux-scene; do
             for arch in linuxx64 linuxarm64; do
-              dir="$base/$artifact-$arch/1.11.1-ext.6"
-              for file in "$artifact-$arch-1.11.1-ext.6.klib" "$artifact-$arch-1.11.1-ext.6.module" "$artifact-$arch-1.11.1-ext.6.pom"; do
+              dir="$base/$artifact-$arch/1.13.0-rc01-ext.2"
+              for file in "$artifact-$arch-1.13.0-rc01-ext.2.klib" "$artifact-$arch-1.13.0-rc01-ext.2.module" "$artifact-$arch-1.13.0-rc01-ext.2.pom"; do
                 test -s "$dir/$file" || { echo "missing $dir/$file" >&2; exit 1; }
               done
               echo "ok    $artifact-$arch is published as its own coordinate"
             done
-            root="$base/$artifact/1.11.1-ext.6/$artifact-1.11.1-ext.6.module"
+            root="$base/$artifact/1.13.0-rc01-ext.2/$artifact-1.13.0-rc01-ext.2.module"
             test -s "$root" || { echo "missing the root module $root" >&2; exit 1; }
             cat "$root"
             for arch in linuxx64 linuxarm64; do

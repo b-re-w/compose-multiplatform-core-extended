@@ -37,6 +37,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.Modifier
@@ -62,7 +63,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.use
-import androidx.compose.ui.useInUiThread
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import java.util.concurrent.Executors
@@ -82,7 +82,7 @@ class MouseMoveTest {
         width = 100,
         height = 100,
         density = Density(2f)
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
 
         scene.setContent {
@@ -109,7 +109,7 @@ class MouseMoveTest {
         width = 100,
         height = 100,
         density = Density(2f)
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
 
         scene.setContent {
@@ -131,7 +131,7 @@ class MouseMoveTest {
     fun `move between two components`() = ImageComposeScene(
         width = 100,
         height = 100
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector1 = EventCollector()
         val collector2 = EventCollector()
 
@@ -171,7 +171,7 @@ class MouseMoveTest {
     fun `move between two overlapped components`() = ImageComposeScene(
         width = 200,
         height = 200
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector1 = EventCollector()
         val collector2 = EventCollector()
 
@@ -209,7 +209,7 @@ class MouseMoveTest {
     fun `move between two nested components`() = ImageComposeScene(
         width = 200,
         height = 200
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector1 = EventCollector()
         val collector2 = EventCollector()
 
@@ -250,37 +250,41 @@ class MouseMoveTest {
 
     @Test
     @OptIn(ExperimentalComposeUiApi::class)
-    fun `shouldn't send a move events with same position`() = ImageComposeScene(
-        width = 100,
-        height = 100
-    ).useInUiThread { scene ->
-        val collector = EventCollector()
-        var pressCount = 0
+    fun `shouldn't send a move events with same position`() = withTriggerMoveEventsWhenLocationHasNotChanged(
+        enabled = false
+    ) {
+        ImageComposeScene(
+            width = 100,
+            height = 100
+        ).use { scene ->
+            val collector = EventCollector()
+            var pressCount = 0
 
-        scene.setContent {
-            Box(
-                modifier = Modifier
-                    .size(10.dp)
-                    .collectPointerEvents(collector)
-                    .onPointerEvent(PointerEventType.Press) { pressCount++ }
-            )
+            scene.setContent {
+                Box(
+                    modifier = Modifier
+                        .size(10.dp)
+                        .collectPointerEvents(collector)
+                        .onPointerEvent(PointerEventType.Press) { pressCount++ }
+                )
+            }
+
+            scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
+            collector.assertCounts(enter = 1, exit = 0, move = 0)
+
+            scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
+            collector.assertCounts(enter = 1, exit = 0, move = 0)
+
+            scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
+            collector.assertCounts(enter = 1, exit = 0, move = 0)
         }
-
-        scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
-        collector.assertCounts(enter = 1, exit = 0, move = 0)
-
-        scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
-        collector.assertCounts(enter = 1, exit = 0, move = 0)
-
-        scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
-        collector.assertCounts(enter = 1, exit = 0, move = 0)
     }
 
     @Test
     fun `should send a press with same position`() = ImageComposeScene(
         width = 100,
         height = 100
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
 
         scene.setContent {
@@ -298,7 +302,7 @@ class MouseMoveTest {
         collector.assertCounts(enter = 1, exit = 0, move = 0, press = 1)
 
         scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
-        collector.assertCounts(enter = 1, exit = 0, move = 0, press = 1)
+        collector.assertCounts(enter = 1, exit = 0, move = movesWithSamePosition(1), press = 1)
     }
 
     @Test
@@ -306,7 +310,7 @@ class MouseMoveTest {
     fun `should send a synthetic move when component moves`() = ImageComposeScene(
         width = 100,
         height = 100
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
         
         var x by mutableStateOf(0)
@@ -333,6 +337,7 @@ class MouseMoveTest {
         collector.assertPositions(move = Offset(2f, 0f))
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun `hover on scroll`() = runSkikoComposeUiTest(
         size = Size(100f, 100f),
@@ -371,6 +376,7 @@ class MouseMoveTest {
         collector2.assertCounts(enter = 1, exit = 1)
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun `hover on scroll in lazy list`() = runSkikoComposeUiTest(
         size = Size(100f, 100f),
@@ -411,7 +417,7 @@ class MouseMoveTest {
     fun `consuming move events with same position shouldn't affect hover()`() = ImageComposeScene(
         width = 100,
         height = 100
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector1 = EventCollector()
         val collector2 = EventCollector()
 
@@ -433,20 +439,20 @@ class MouseMoveTest {
 
         scene.sendPointerEvent(PointerEventType.Enter, Offset(0f, 0f))
         scene.sendPointerEvent(PointerEventType.Move, Offset(0f, 0f))
-        collector1.assertCounts(enter = 1, exit = 0, move = 0)
+        collector1.assertCounts(enter = 1, exit = 0, move = movesWithSamePosition(1))
         collector2.assertCounts(enter = 0, exit = 0, move = 0)
 
         scene.sendPointerEvent(PointerEventType.Move, Offset(10f, 0f))
-        collector1.assertCounts(enter = 1, exit = 1, move = 0)
+        collector1.assertCounts(enter = 1, exit = 1, move = movesWithSamePosition(1))
         collector2.assertCounts(enter = 1, exit = 0, move = 0)
 
         scene.sendPointerEvent(PointerEventType.Move, Offset(10f, 0f))
-        collector1.assertCounts(enter = 1, exit = 1, move = 0)
-        collector2.assertCounts(enter = 1, exit = 0, move = 0)
+        collector1.assertCounts(enter = 1, exit = 1, move = movesWithSamePosition(1))
+        collector2.assertCounts(enter = 1, exit = 0, move = movesWithSamePosition(1))
 
         scene.sendPointerEvent(PointerEventType.Move, Offset(9f, 0f))
-        collector1.assertCounts(enter = 2, exit = 1, move = 0)
-        collector2.assertCounts(enter = 1, exit = 1, move = 0)
+        collector1.assertCounts(enter = 2, exit = 1, move = movesWithSamePosition(1))
+        collector2.assertCounts(enter = 1, exit = 1, move = movesWithSamePosition(1))
     }
 
     // bug https://youtrack.jetbrains.com/issue/CMP-2147
@@ -514,7 +520,7 @@ class MouseMoveTest {
     fun `only one rect can be hovered in random moves in random rects`() = ImageComposeScene(
         width = 8,
         height = 8
-    ).useInUiThread { scene ->
+    ).use { scene ->
         fun log(obj: Any) = Unit
 //        fun log(obj: Any) = println(obj)
 
@@ -603,7 +609,7 @@ class MouseMoveTest {
     fun `window exit followed by layout does not trigger mouse enter`() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
         var yOffset by mutableStateOf(0.dp)
         scene.setContent {
@@ -633,7 +639,7 @@ class MouseMoveTest {
     fun `window exit while pressed followed by layout triggers mouse move`() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
         var yOffset by mutableStateOf(0.dp)
         scene.setContent {
@@ -665,7 +671,7 @@ class MouseMoveTest {
     fun `window exit while pressed followed by mouse up and layout does not trigger mouse move`() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
         var yOffset by mutableStateOf(0.dp)
         scene.setContent {
@@ -700,7 +706,7 @@ class MouseMoveTest {
     fun `window exit while pressed continues to send mouse events to target element`() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val collector = EventCollector()
         scene.setContent {
             Box(
@@ -727,7 +733,7 @@ class MouseMoveTest {
     fun `window exit clears lastKnownPointerPosition`() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         lateinit var composeScene: ComposeScene
         scene.setContent {
             composeScene = LocalComposeScene.current!!
@@ -746,7 +752,7 @@ class MouseMoveTest {
     fun magicMouseScenario() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         var clicksCount = 0
         scene.setContent {
             Box(modifier = Modifier
@@ -776,7 +782,7 @@ class MouseMoveTest {
     fun allNativeMouseEventsAreSent1() = ImageComposeScene(
         width = 100,
         height = 100,
-    ).useInUiThread { scene ->
+    ).use { scene ->
         val nativeEventsReceived = mutableListOf<Any>()
         scene.setContent {
             Box(modifier = Modifier
@@ -798,6 +804,25 @@ class MouseMoveTest {
         scene.sendPointerEvent(PointerEventType.Release, Offset(10f, 10f), nativeEvent = 4)
 
         assertContentEquals(listOf(1, 2, 3, 4), nativeEventsReceived)
+    }
+}
+
+/**
+ * Expected number of Move events without position change.
+ * They are delivered only if [ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled]
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+private fun movesWithSamePosition(count: Int) =
+    if (ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled) count else 0
+
+@OptIn(ExperimentalComposeUiApi::class)
+private fun withTriggerMoveEventsWhenLocationHasNotChanged(enabled: Boolean, block: () -> Unit) {
+    val previousValue = ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled
+    try {
+        ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled = enabled
+        block()
+    } finally {
+        ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled = previousValue
     }
 }
 

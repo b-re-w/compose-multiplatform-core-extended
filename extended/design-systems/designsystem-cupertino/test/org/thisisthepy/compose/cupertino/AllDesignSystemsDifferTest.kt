@@ -436,6 +436,72 @@ class LayeringIsVisibleTest {
     }
 
     /**
+     * The highlight behind a hovered or found range (compose-rust #1090, ColorRole 46): each
+     * system's accent at Code-OSS's 15 % light and 25 % dark (Fluent: Code-OSS's own
+     * `editor.hoverHighlightBackground`), see-through so the text and the selection show.
+     * compose-rust's design_system_parity.rs compares the same ARGB values.
+     */
+    @Test
+    fun fr13_1_hover_highlight_is_each_systems_accent_seen_through() {
+        val expected = mapOf(
+            DesignSystemId.Material3 to (0x266750A4L to 0x40D0BCFFL),
+            DesignSystemId.Cupertino to (0x26007AFFL to 0x400A84FFL),
+            DesignSystemId.Fluent to (0x26ADD6FFL to 0x40264F78L),
+            DesignSystemId.Gnome to (0x263584E4L to 0x403584E4L),
+            DesignSystemId.Breeze to (0x263DAEE9L to 0x403DAEE9L),
+            DesignSystemId.Deepin to (0x260081FFL to 0x403BA2FFL),
+        )
+        assertEquals(ColorRole.DiffRemovedEmphasis.ordinal + 1, ColorRole.HoverHighlight.ordinal)
+        for (dark in listOf(false, true)) {
+            for ((_, system) in systems(dark)) {
+                val (light, night) = expected.getValue(system.id)
+                val color = system.color(ColorRole.HoverHighlight)
+                assertEquals(Color(if (dark) night else light), color, "${system.id} dark=$dark")
+                assertTrue(color.alpha < 0.5f, "${system.id} hides the text under its hover highlight")
+            }
+        }
+    }
+
+    /**
+     * The highlights behind a debugger's paused stack frame line and its focused frame
+     * (compose-rust #1082, ColorRole 47 and 48): every system takes Code-OSS's own
+     * `editor.stackFrameHighlightBackground` and `editor.focusedStackFrameHighlightBackground`,
+     * see-through so the text and the selection show. compose-rust's design_system_parity.rs
+     * compares the same ARGB values.
+     */
+    @Test
+    fun fr13_2_stack_frame_highlights_are_code_oss_own() {
+        // compose-rust counts ColorRole from 1: its 46, 47 and 48 are ordinals 45, 46 and 47.
+        assertEquals(45, ColorRole.HoverHighlight.ordinal)
+        assertEquals(ColorRole.HoverHighlight.ordinal + 1, ColorRole.StackFrameHighlight.ordinal)
+        assertEquals(ColorRole.HoverHighlight.ordinal + 2, ColorRole.FocusedStackFrameHighlight.ordinal)
+        assertEquals(ColorRole.FocusedStackFrameHighlight, ColorRole.entries.last())
+        val expected = mapOf(
+            ColorRole.StackFrameHighlight to (0x33FFFF66L to 0x33FFFF00L),
+            ColorRole.FocusedStackFrameHighlight to (0x73CEE7CEL to 0x4D7ABD7AL),
+        )
+        val ids = mutableSetOf<DesignSystemId>()
+        for (dark in listOf(false, true)) {
+            for ((_, system) in systems(dark)) {
+                ids += system.id
+                for ((role, values) in expected) {
+                    val (light, night) = values
+                    val color = system.color(role)
+                    assertEquals(Color(if (dark) night else light), color, "${system.id} $role dark=$dark")
+                    assertTrue(color.alpha < 0.5f, "${system.id} hides the text under $role")
+                }
+            }
+        }
+        assertEquals(
+            setOf(
+                DesignSystemId.Material3, DesignSystemId.Cupertino, DesignSystemId.Fluent,
+                DesignSystemId.Gnome, DesignSystemId.Breeze, DesignSystemId.Deepin,
+            ),
+            ids,
+        )
+    }
+
+    /**
      * The divider is not drawn alike everywhere, a medium width does not get the same answer
      * everywhere, and every system stacks a compact place.
      */

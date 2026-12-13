@@ -24,38 +24,35 @@
 import androidx.build.KotlinTarget
 import androidx.build.SoftwareType
 import androidx.build.PlatformIdentifier
-import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 plugins {
     id("AndroidXPlugin")
     id("AndroidXComposePlugin")
-    id("JetBrainsAndroidXPlugin")
 }
 
 androidXMultiplatform {
     androidLibrary {
-        compileSdk = 35
+        compileSdk { version = release(35) }
         namespace = "androidx.compose.material3.adaptive"
     }
-    desktop()
-    mac()
-    ios()
-    js()
-    wasmJs()
+    jvmStubs()
+    linuxX64Stubs()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
         commonMain.dependencies {
-            implementation(project(":compose:foundation:foundation"))
-            implementation(project(":compose:ui:ui"))
-            api("org.jetbrains.androidx.window:window-core:1.5.0")
+            implementation("androidx.compose.foundation:foundation:1.10.0")
+            implementation("androidx.compose.ui:ui:1.10.0")
+            api("androidx.window:window-core:1.5.0")
         }
 
         androidMain.dependencies {
             api("androidx.annotation:annotation:1.9.1")
             api("androidx.annotation:annotation-experimental:1.5.1")
             api("androidx.window:window:1.5.0")
+            // Older versions of lifecycle-runtime lint checks use a deleted lint API
+            implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
         }
 
         androidDeviceTest.dependencies {
@@ -72,38 +69,6 @@ androidXMultiplatform {
             implementation(libs.testRunner)
             implementation(libs.truth)
         }
-
-        nonAndroidMain {
-            dependsOn(commonMain)
-        }
-
-        nonAndroidTest {
-            dependsOn(commonTest)
-        }
-
-        desktopMain {
-            dependsOn(nonAndroidMain)
-        }
-
-        desktopTest {
-            dependsOn(nonAndroidTest)
-        }
-
-        nativeMain {
-            dependsOn(nonAndroidMain)
-        }
-
-        nativeTest {
-            dependsOn(nonAndroidTest)
-        }
-
-        webMain {
-            dependsOn(nonAndroidMain)
-        }
-
-        webTest {
-            dependsOn(nonAndroidTest)
-        }
     }
 }
 
@@ -112,5 +77,4 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
     inceptionYear = "2023"
     description = "Compose Material Design Adaptive Library"
-    legacyDisableKotlinStrictApiMode = true
 }

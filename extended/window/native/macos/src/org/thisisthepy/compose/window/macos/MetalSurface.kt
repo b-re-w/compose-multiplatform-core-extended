@@ -247,7 +247,7 @@ class MetalSurface {
      * buffers it keeps so the next frame need not make them again. The next frame that needs
      * them makes them again, once.
      *
-     * The skiko this fork uses (0.144.6) has no purge call on [DirectContext]; Skia's own
+     * The skiko this fork uses (0.156.1) has no purge call on [DirectContext]; Skia's own
      * `purgeUnlockedResources` is not bound. Setting the cache's limit makes Skia purge what
      * it can until the cache is under the new limit (`GrResourceCache::setLimit`), so the
      * limit is set to nothing and put back. Resources a frame in flight still refers to are

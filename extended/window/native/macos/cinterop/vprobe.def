@@ -1,0 +1,12 @@
+# The vertical resize probe's marker search (DXC_VRESIZE_PROBE=1), as VerticalResizeProbe.kt
+# calls it.
+#
+# The Kotlin Toolchain finds a definition file by looking in this directory: there is nothing
+# to declare in module.yaml. The header is found in include/ beside this file and points at
+# macos-shared/c/appkit_vprobe_marker.h, the file the GraalVM probe includes too, so both
+# probes run one implementation of the rule. Its functions are static inline, so there is
+# nothing to compile or link here.
+package = org.thisisthepy.compose.window.macos.vprobe
+
+headers = dxc_vprobe_marker.h
+headerFilter = dxc_vprobe_marker.h **/macos-shared/c/appkit_vprobe_marker.h

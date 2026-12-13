@@ -18,6 +18,7 @@ public final class androidx/compose/ui/test/ActionsKt {
 	public static final fun performTouchInput (Landroidx/compose/ui/test/SemanticsNodeInteraction;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun performTrackpadInput (Landroidx/compose/ui/test/SemanticsNodeInteraction;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun requestFocus (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun sendIndirectPointerInput-O3Q2Zgs (Landroidx/compose/ui/test/SemanticsNodeInteractionsProvider;IJLkotlin/jvm/functions/Function1;)V
 	public static final fun tryPerformAccessibilityChecks (Landroidx/compose/ui/test/SemanticsNodeInteractionCollection;)Landroidx/compose/ui/test/SemanticsNodeInteractionCollection;
 }
 
@@ -51,8 +52,10 @@ public final class androidx/compose/ui/test/AssertionsKt {
 	public static final fun assertRangeInfoEquals (Landroidx/compose/ui/test/SemanticsNodeInteraction;Landroidx/compose/ui/semantics/ProgressBarRangeInfo;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun assertTextContains (Landroidx/compose/ui/test/SemanticsNodeInteraction;Ljava/lang/String;ZZ)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static synthetic fun assertTextContains$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;Ljava/lang/String;ZZILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertTextEquals (Landroidx/compose/ui/test/SemanticsNodeInteraction;[Ljava/lang/String;Z)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertTextEquals (Landroidx/compose/ui/test/SemanticsNodeInteraction;[Ljava/lang/String;Z)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertTextEquals (Landroidx/compose/ui/test/SemanticsNodeInteraction;[Ljava/lang/String;ZZ)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static synthetic fun assertTextEquals$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;[Ljava/lang/String;ZILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertTextEquals$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;[Ljava/lang/String;ZZILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun assertValueEquals (Landroidx/compose/ui/test/SemanticsNodeInteraction;Ljava/lang/String;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun isDisplayed (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Z
 	public static final fun isNotDisplayed (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Z
@@ -60,16 +63,30 @@ public final class androidx/compose/ui/test/AssertionsKt {
 
 public final class androidx/compose/ui/test/BoundsAssertionsKt {
 	public static final fun assertHeightIsAtLeast-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertHeightIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertHeightIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertHeightIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertHeightIsEqualTo-VpY3zN4$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun assertIsEqualTo-cWfXhoU (FFLjava/lang/String;F)V
 	public static synthetic fun assertIsEqualTo-cWfXhoU$default (FFLjava/lang/String;FILjava/lang/Object;)V
-	public static final fun assertLeftPositionInRootIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertPositionInRootIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertTopPositionInRootIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertTouchHeightIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertTouchWidthIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertLeftPositionInRootIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertLeftPositionInRootIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertLeftPositionInRootIsEqualTo-VpY3zN4$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertPositionInRootIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertPositionInRootIsEqualTo-qQh39rQ (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertPositionInRootIsEqualTo-qQh39rQ$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertTopPositionInRootIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertTopPositionInRootIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertTopPositionInRootIsEqualTo-VpY3zN4$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertTouchHeightIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertTouchHeightIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertTouchHeightIsEqualTo-VpY3zN4$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertTouchWidthIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertTouchWidthIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertTouchWidthIsEqualTo-VpY3zN4$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun assertWidthIsAtLeast-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
-	public static final fun assertWidthIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final synthetic fun assertWidthIsEqualTo-3ABfNKs (Landroidx/compose/ui/test/SemanticsNodeInteraction;F)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static final fun assertWidthIsEqualTo-VpY3zN4 (Landroidx/compose/ui/test/SemanticsNodeInteraction;FF)Landroidx/compose/ui/test/SemanticsNodeInteraction;
+	public static synthetic fun assertWidthIsEqualTo-VpY3zN4$default (Landroidx/compose/ui/test/SemanticsNodeInteraction;FFILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun getAlignmentLinePosition (Landroidx/compose/ui/test/SemanticsNodeInteraction;Landroidx/compose/ui/layout/AlignmentLine;)F
 	public static final fun getBoundsInRoot (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Landroidx/compose/ui/unit/DpRect;
 	public static final fun getFirstLinkBounds (Landroidx/compose/ui/test/SemanticsNodeInteraction;Lkotlin/jvm/functions/Function1;)Landroidx/compose/ui/geometry/Rect;
@@ -80,6 +97,49 @@ public final class androidx/compose/ui/test/BoundsAssertionsKt {
 public final class androidx/compose/ui/test/ComposeTimeoutException : java/lang/Throwable {
 	public static final field $stable I
 	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class androidx/compose/ui/test/ComposeUiTest : androidx/compose/ui/test/SemanticsNodeInteractionsProvider {
+	public abstract fun awaitIdle (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public abstract fun getDensity ()Landroidx/compose/ui/unit/Density;
+	public abstract fun getMainClock ()Landroidx/compose/ui/test/MainTestClock;
+	public abstract fun hasPendingWork ()Z
+	public abstract fun runOnIdle (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public abstract fun runOnUiThread (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public abstract fun runWithoutImplicitWait (Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public abstract fun setContent (Lkotlin/jvm/functions/Function2;)V
+	public abstract fun waitForIdle ()V
+	public abstract fun waitUntil (Ljava/lang/String;JLkotlin/jvm/functions/Function0;)V
+	public static synthetic fun waitUntil$default (Landroidx/compose/ui/test/ComposeUiTest;Ljava/lang/String;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)V
+}
+
+public final class androidx/compose/ui/test/ComposeUiTestConfig {
+	public static final field $stable I
+	public fun <init> ()V
+	public synthetic fun <init> (Lkotlin/coroutines/CoroutineContext;Lkotlin/coroutines/CoroutineContext;JILandroidx/compose/ui/test/TestFailurePolicy;FILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lkotlin/coroutines/CoroutineContext;Lkotlin/coroutines/CoroutineContext;JILandroidx/compose/ui/test/TestFailurePolicy;FLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBoundsAssertionTolerance-D9Ej5fM ()F
+	public final fun getEffectContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getFailurePolicy ()Landroidx/compose/ui/test/TestFailurePolicy;
+	public final fun getInputMode-aOaMEAU ()I
+	public final fun getRunTestContext ()Lkotlin/coroutines/CoroutineContext;
+	public final fun getTestTimeout-UwyO8pc ()J
+	public fun hashCode ()I
+}
+
+public final class androidx/compose/ui/test/ComposeUiTestKt {
+	public static final fun isIdlingResourceSupported (Landroidx/compose/ui/test/ComposeUiTest;)Z
+	public static final fun registerIdlingResource (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/IdlingResource;)Z
+	public static final fun unregisterIdlingResource (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/IdlingResource;)Z
+	public static final fun waitUntilAtLeastOneExists (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;JZ)V
+	public static synthetic fun waitUntilAtLeastOneExists$default (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;JZILjava/lang/Object;)V
+	public static final fun waitUntilDoesNotExist (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;JZ)V
+	public static synthetic fun waitUntilDoesNotExist$default (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;JZILjava/lang/Object;)V
+	public static final fun waitUntilExactlyOneExists (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;JZ)V
+	public static synthetic fun waitUntilExactlyOneExists$default (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;JZILjava/lang/Object;)V
+	public static final fun waitUntilNodeCount (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;IJZ)V
+	public static synthetic fun waitUntilNodeCount$default (Landroidx/compose/ui/test/ComposeUiTest;Landroidx/compose/ui/test/SemanticsMatcher;IJZILjava/lang/Object;)V
 }
 
 public abstract interface class androidx/compose/ui/test/DeviceConfigurationOverride {
@@ -103,6 +163,38 @@ public final class androidx/compose/ui/test/DeviceConfigurationOverride_skikoKt 
 }
 
 public abstract interface annotation class androidx/compose/ui/test/ExperimentalTestApi : java/lang/annotation/Annotation {
+}
+
+public final class androidx/compose/ui/test/FailureArtifact {
+	public static final field $stable I
+	public synthetic fun <init> (ILjava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getFileName ()Ljava/lang/String;
+	public final fun getType-CPZAQgk ()I
+}
+
+public final class androidx/compose/ui/test/FailureArtifact$Type {
+	public static final field Companion Landroidx/compose/ui/test/FailureArtifact$Type$Companion;
+	public static final synthetic fun box-impl (I)Landroidx/compose/ui/test/FailureArtifact$Type;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (ILjava/lang/Object;)Z
+	public static final fun equals-impl0 (II)Z
+	public fun hashCode ()I
+	public static fun hashCode-impl (I)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (I)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()I
+}
+
+public final class androidx/compose/ui/test/FailureArtifact$Type$Companion {
+	public final fun getScreenshot-CPZAQgk ()I
+	public final fun getUiHierarchy-CPZAQgk ()I
+}
+
+public final class androidx/compose/ui/test/FailureContext {
+	public static final field $stable I
+	public fun <init> (Ljava/lang/Throwable;Ljava/util/List;)V
+	public final fun getArtifacts ()Ljava/util/List;
+	public final fun getError ()Ljava/lang/Throwable;
 }
 
 public final class androidx/compose/ui/test/FiltersKt {
@@ -131,8 +223,10 @@ public final class androidx/compose/ui/test/FiltersKt {
 	public static final fun hasTestTag (Ljava/lang/String;)Landroidx/compose/ui/test/SemanticsMatcher;
 	public static final fun hasText (Ljava/lang/String;ZZ)Landroidx/compose/ui/test/SemanticsMatcher;
 	public static synthetic fun hasText$default (Ljava/lang/String;ZZILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsMatcher;
-	public static final fun hasTextExactly ([Ljava/lang/String;Z)Landroidx/compose/ui/test/SemanticsMatcher;
+	public static final synthetic fun hasTextExactly ([Ljava/lang/String;Z)Landroidx/compose/ui/test/SemanticsMatcher;
+	public static final fun hasTextExactly ([Ljava/lang/String;ZZ)Landroidx/compose/ui/test/SemanticsMatcher;
 	public static synthetic fun hasTextExactly$default ([Ljava/lang/String;ZILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsMatcher;
+	public static synthetic fun hasTextExactly$default ([Ljava/lang/String;ZZILjava/lang/Object;)Landroidx/compose/ui/test/SemanticsMatcher;
 	public static final fun isDialog ()Landroidx/compose/ui/test/SemanticsMatcher;
 	public static final fun isEditable ()Landroidx/compose/ui/test/SemanticsMatcher;
 	public static final fun isEnabled ()Landroidx/compose/ui/test/SemanticsMatcher;
@@ -234,6 +328,127 @@ public abstract interface class androidx/compose/ui/test/IdlingResource {
 
 public final class androidx/compose/ui/test/IdlingResource$DefaultImpls {
 	public static fun getDiagnosticMessageIfBusy (Landroidx/compose/ui/test/IdlingResource;)Ljava/lang/String;
+}
+
+public abstract interface class androidx/compose/ui/test/IdlingResourceOwner {
+	public abstract fun registerIdlingResource (Landroidx/compose/ui/test/IdlingResource;)V
+	public abstract fun unregisterIdlingResource (Landroidx/compose/ui/test/IdlingResource;)V
+}
+
+public abstract interface class androidx/compose/ui/test/IndirectPointerInjectionScope : androidx/compose/ui/unit/Density {
+	public abstract fun advanceEventTime (J)V
+	public static synthetic fun advanceEventTime$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public abstract fun cancel (J)V
+	public static synthetic fun cancel$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public abstract fun currentPosition-x-9fifI (I)Landroidx/compose/ui/geometry/Offset;
+	public static synthetic fun currentPosition-x-9fifI$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IILjava/lang/Object;)Landroidx/compose/ui/geometry/Offset;
+	public abstract fun down-Uv8p0NA (IJ)V
+	public fun down-k-4lQ0M (J)V
+	public fun getEventPeriodMillis ()J
+	public abstract fun getIndirectPointerEventPrimaryDirectionalMotionAxis-nZO2Niw ()I
+	public abstract fun getInputDeviceSize-YbymL2g ()J
+	public abstract fun getViewConfiguration ()Landroidx/compose/ui/platform/ViewConfiguration;
+	public abstract fun move (J)V
+	public static synthetic fun move$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public fun moveBy-3MmeM6k (JJ)V
+	public static synthetic fun moveBy-3MmeM6k$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJILjava/lang/Object;)V
+	public fun moveBy-d-4ec7I (IJJ)V
+	public static synthetic fun moveBy-d-4ec7I$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJJILjava/lang/Object;)V
+	public fun moveTo-3MmeM6k (JJ)V
+	public static synthetic fun moveTo-3MmeM6k$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJILjava/lang/Object;)V
+	public fun moveTo-d-4ec7I (IJJ)V
+	public static synthetic fun moveTo-d-4ec7I$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJJILjava/lang/Object;)V
+	public fun moveWithHistory (Ljava/util/List;Ljava/util/List;J)V
+	public static synthetic fun moveWithHistory$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;Ljava/util/List;JILjava/lang/Object;)V
+	public abstract fun moveWithHistoryMultiPointer (Ljava/util/List;Ljava/util/List;J)V
+	public static synthetic fun moveWithHistoryMultiPointer$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;Ljava/util/List;JILjava/lang/Object;)V
+	public abstract fun up (I)V
+	public static synthetic fun up$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IILjava/lang/Object;)V
+	public fun updatePointerBy-Uv8p0NA (IJ)V
+	public fun updatePointerBy-k-4lQ0M (J)V
+	public abstract fun updatePointerTo-Uv8p0NA (IJ)V
+	public fun updatePointerTo-k-4lQ0M (J)V
+}
+
+public final class androidx/compose/ui/test/IndirectPointerInjectionScope$DefaultImpls {
+	public static synthetic fun advanceEventTime$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public static synthetic fun cancel$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public static synthetic fun currentPosition-x-9fifI$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IILjava/lang/Object;)Landroidx/compose/ui/geometry/Offset;
+	public static fun down-k-4lQ0M (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)V
+	public static fun getEventPeriodMillis (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static synthetic fun move$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public static fun moveBy-3MmeM6k (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJ)V
+	public static synthetic fun moveBy-3MmeM6k$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJILjava/lang/Object;)V
+	public static fun moveBy-d-4ec7I (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJJ)V
+	public static synthetic fun moveBy-d-4ec7I$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJJILjava/lang/Object;)V
+	public static fun moveTo-3MmeM6k (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJ)V
+	public static synthetic fun moveTo-3MmeM6k$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJILjava/lang/Object;)V
+	public static fun moveTo-d-4ec7I (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJJ)V
+	public static synthetic fun moveTo-d-4ec7I$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJJILjava/lang/Object;)V
+	public static fun moveWithHistory (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;Ljava/util/List;J)V
+	public static synthetic fun moveWithHistory$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;Ljava/util/List;JILjava/lang/Object;)V
+	public static synthetic fun moveWithHistoryMultiPointer$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;Ljava/util/List;JILjava/lang/Object;)V
+	public static fun roundToPx--R2X_6o (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)I
+	public static fun roundToPx-0680j_4 (Landroidx/compose/ui/test/IndirectPointerInjectionScope;F)I
+	public static fun toDp-GaN1DYA (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)F
+	public static fun toDp-u2uoSUM (Landroidx/compose/ui/test/IndirectPointerInjectionScope;F)F
+	public static fun toDp-u2uoSUM (Landroidx/compose/ui/test/IndirectPointerInjectionScope;I)F
+	public static fun toDpSize-k-rfVVM (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)J
+	public static fun toPx--R2X_6o (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)F
+	public static fun toPx-0680j_4 (Landroidx/compose/ui/test/IndirectPointerInjectionScope;F)F
+	public static fun toRect (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Landroidx/compose/ui/unit/DpRect;)Landroidx/compose/ui/geometry/Rect;
+	public static fun toSize-XkaWNTQ (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)J
+	public static fun toSp-0xMU5do (Landroidx/compose/ui/test/IndirectPointerInjectionScope;F)J
+	public static fun toSp-kPz2Gy4 (Landroidx/compose/ui/test/IndirectPointerInjectionScope;F)J
+	public static fun toSp-kPz2Gy4 (Landroidx/compose/ui/test/IndirectPointerInjectionScope;I)J
+	public static synthetic fun up$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IILjava/lang/Object;)V
+	public static fun updatePointerBy-Uv8p0NA (Landroidx/compose/ui/test/IndirectPointerInjectionScope;IJ)V
+	public static fun updatePointerBy-k-4lQ0M (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)V
+	public static fun updatePointerTo-k-4lQ0M (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)V
+}
+
+public final class androidx/compose/ui/test/IndirectPointerInjectionScopeKt {
+	public static final fun click-Uv8p0NA (Landroidx/compose/ui/test/IndirectPointerInjectionScope;J)V
+	public static synthetic fun click-Uv8p0NA$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JILjava/lang/Object;)V
+	public static final fun doubleClick-d-4ec7I (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJ)V
+	public static synthetic fun doubleClick-d-4ec7I$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJILjava/lang/Object;)V
+	public static final fun getInputDeviceBottom (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)F
+	public static final fun getInputDeviceBottomCenter (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceBottomLeft (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceBottomRight (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceCenter (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceCenterLeft (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceCenterRight (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceCenterX (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)F
+	public static final fun getInputDeviceCenterY (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)F
+	public static final fun getInputDeviceHeight (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)I
+	public static final fun getInputDeviceLeft (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)F
+	public static final fun getInputDeviceRight (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)F
+	public static final fun getInputDeviceTop (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)F
+	public static final fun getInputDeviceTopCenter (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceTopLeft (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceTopRight (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)J
+	public static final fun getInputDeviceWidth (Landroidx/compose/ui/test/IndirectPointerInjectionScope;)I
+	public static final fun longClick-d-4ec7I (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJ)V
+	public static synthetic fun longClick-d-4ec7I$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJILjava/lang/Object;)V
+	public static final fun multiTouchSwipe (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;JLjava/util/List;)V
+	public static synthetic fun multiTouchSwipe$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Ljava/util/List;JLjava/util/List;ILjava/lang/Object;)V
+	public static final fun pinch-_QUENCA (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJJJJ)V
+	public static synthetic fun pinch-_QUENCA$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJJJJILjava/lang/Object;)V
+	public static final fun swipe (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Lkotlin/jvm/functions/Function1;JLjava/util/List;)V
+	public static synthetic fun swipe$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;Lkotlin/jvm/functions/Function1;JLjava/util/List;ILjava/lang/Object;)V
+	public static final fun swipe-DUneCvk (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJJ)V
+	public static synthetic fun swipe-DUneCvk$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJJILjava/lang/Object;)V
+	public static final fun swipeDown (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJ)V
+	public static synthetic fun swipeDown$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJILjava/lang/Object;)V
+	public static final fun swipeLeft (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJ)V
+	public static synthetic fun swipeLeft$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJILjava/lang/Object;)V
+	public static final fun swipeRight (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJ)V
+	public static synthetic fun swipeRight$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJILjava/lang/Object;)V
+	public static final fun swipeUp (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJ)V
+	public static synthetic fun swipeUp$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;FFJILjava/lang/Object;)V
+	public static final fun swipeWithVelocity-5iVPX68 (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJFJ)V
+	public static synthetic fun swipeWithVelocity-5iVPX68$default (Landroidx/compose/ui/test/IndirectPointerInjectionScope;JJFJILjava/lang/Object;)V
 }
 
 public abstract interface class androidx/compose/ui/test/InjectionScope : androidx/compose/ui/unit/Density {
@@ -451,6 +666,7 @@ public final class androidx/compose/ui/test/MouseInjectionScopeKt {
 }
 
 public abstract interface class androidx/compose/ui/test/MultiModalInjectionScope : androidx/compose/ui/test/InjectionScope {
+	public abstract fun indirectPointer-RaavUB8 (IJLkotlin/jvm/functions/Function1;)V
 	public abstract fun key (Lkotlin/jvm/functions/Function1;)V
 	public abstract fun mouse (Lkotlin/jvm/functions/Function1;)V
 	public abstract fun rotary (Lkotlin/jvm/functions/Function1;)V
@@ -508,6 +724,7 @@ public final class androidx/compose/ui/test/SelectorsKt {
 	public static final fun onChild (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun onChildAt (Landroidx/compose/ui/test/SemanticsNodeInteraction;I)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun onChildren (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Landroidx/compose/ui/test/SemanticsNodeInteractionCollection;
+	public static final fun onDescendants (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Landroidx/compose/ui/test/SemanticsNodeInteractionCollection;
 	public static final fun onFirst (Landroidx/compose/ui/test/SemanticsNodeInteractionCollection;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun onLast (Landroidx/compose/ui/test/SemanticsNodeInteractionCollection;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
 	public static final fun onParent (Landroidx/compose/ui/test/SemanticsNodeInteraction;)Landroidx/compose/ui/test/SemanticsNodeInteraction;
@@ -581,6 +798,42 @@ public final class androidx/compose/ui/test/SkikoImageHelpersKt {
 
 public final class androidx/compose/ui/test/TestContext {
 	public static final field $stable I
+	public synthetic fun <init> (Landroidx/compose/ui/test/TestOwner;FILkotlin/jvm/internal/DefaultConstructorMarker;)V
+}
+
+public abstract interface class androidx/compose/ui/test/TestFailureHandler {
+	public abstract fun onTestFailed (Landroidx/compose/ui/test/FailureContext;)V
+}
+
+public final class androidx/compose/ui/test/TestFailurePolicy {
+	public static final field $stable I
+	public fun <init> ()V
+	public synthetic fun <init> (IILjava/util/List;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (IILjava/util/List;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getFailureHandlers ()Ljava/util/List;
+	public final fun getScreenshotCaptureMode-zYtJLZc ()I
+	public final fun getUiHierarchyCaptureMode-zYtJLZc ()I
+	public fun hashCode ()I
+}
+
+public final class androidx/compose/ui/test/TestFailurePolicy$CaptureMode {
+	public static final field Companion Landroidx/compose/ui/test/TestFailurePolicy$CaptureMode$Companion;
+	public static final synthetic fun box-impl (I)Landroidx/compose/ui/test/TestFailurePolicy$CaptureMode;
+	public fun equals (Ljava/lang/Object;)Z
+	public static fun equals-impl (ILjava/lang/Object;)Z
+	public static final fun equals-impl0 (II)Z
+	public fun hashCode ()I
+	public static fun hashCode-impl (I)I
+	public fun toString ()Ljava/lang/String;
+	public static fun toString-impl (I)Ljava/lang/String;
+	public final synthetic fun unbox-impl ()I
+}
+
+public final class androidx/compose/ui/test/TestFailurePolicy$CaptureMode$Companion {
+	public final fun getDisabled-zYtJLZc ()I
+	public final fun getEnabled-zYtJLZc ()I
+	public final fun getUnspecified-zYtJLZc ()I
 }
 
 public final class androidx/compose/ui/test/TextActionsKt {
@@ -613,6 +866,7 @@ public abstract interface class androidx/compose/ui/test/TouchInjectionScope : a
 	public abstract fun up (I)V
 	public static synthetic fun up$default (Landroidx/compose/ui/test/TouchInjectionScope;IILjava/lang/Object;)V
 	public fun updatePointerBy-Uv8p0NA (IJ)V
+	public fun updatePointerBy-k-4lQ0M (J)V
 	public abstract fun updatePointerTo-Uv8p0NA (IJ)V
 }
 
@@ -664,6 +918,7 @@ public final class androidx/compose/ui/test/TouchInjectionScope$DefaultImpls {
 	public static fun toSp-kPz2Gy4 (Landroidx/compose/ui/test/TouchInjectionScope;I)J
 	public static synthetic fun up$default (Landroidx/compose/ui/test/TouchInjectionScope;IILjava/lang/Object;)V
 	public static fun updatePointerBy-Uv8p0NA (Landroidx/compose/ui/test/TouchInjectionScope;IJ)V
+	public static fun updatePointerBy-k-4lQ0M (Landroidx/compose/ui/test/TouchInjectionScope;J)V
 }
 
 public final class androidx/compose/ui/test/TouchInjectionScopeKt {
@@ -769,5 +1024,9 @@ public final class androidx/compose/ui/test/TrackpadInjectionScopeKt {
 	public static final fun scale (Landroidx/compose/ui/test/TrackpadInjectionScope;F)V
 	public static final fun tripleClick-8c717Hs (Landroidx/compose/ui/test/TrackpadInjectionScope;JI)V
 	public static synthetic fun tripleClick-8c717Hs$default (Landroidx/compose/ui/test/TrackpadInjectionScope;JIILjava/lang/Object;)V
+}
+
+public final class androidx/compose/ui/test/v2/ComposeUiTest_skikoKt {
+	public static final fun runComposeUiTest (Lkotlin/jvm/functions/Function2;)V
 }
 
