@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Checks what publish-local.sh left in the local Maven repository.
 
-Usage: python3 extended/compose/check-local.py [--version <version>]... [<maven repository>]
+Usage: python3 extended/compose/check-local.py [--version <version>]... [--targets "<target>..."]
+           [<maven repository>]
 
 The repository defaults to ~/.m2/repository. Only the versions being checked count: those
 given with --version, or by default every jetbrains.publication.version.* gradle.properties
@@ -25,6 +26,13 @@ shows it:
    Google's jar, so both land on one classpath, and ProGuard and an uber jar meet the same
    entry twice.
 
+5. With --targets (desktop, android, js, wasmJs, iosArm64 and so on, as publish-local.sh names
+   them): every root of ROOTS_FOR_EVERY_TARGET lists each of those targets, and every root
+   that lists one has that target's own module beside it at the version checked. A root
+   written by a build that did not configure a target does not list it, and a consumer's
+   shared source set then cannot see the library for that target at all, with no error until
+   its own build.
+
 Exits 1 if anything failed, 0 otherwise.
 """
 
@@ -46,6 +54,15 @@ TAKEN_FROM_JETBRAINS = {
     "org.jetbrains.compose.collection-internal",
 }
 FORK_VERSION = re.compile(r"-ext\.\d+(-dev)?$")
+# The libraries published for every target (publish-local.sh's common modules): a root of one
+# of these that misses a target is a root written without it.
+ROOTS_FOR_EVERY_TARGET = (
+    ("org.thisisthepy.compose.runtime", "runtime"),
+    ("org.thisisthepy.compose.ui", "ui"),
+    ("org.thisisthepy.compose.foundation", "foundation"),
+    ("org.thisisthepy.compose.animation", "animation"),
+    ("org.thisisthepy.compose.material3", "material3"),
+)
 
 
 def coordinates_of(repository, path):
@@ -126,8 +143,53 @@ def published_versions():
     return versions
 
 
+def targets_of_root(path):
+    """What a root's .module says of each target it lists: {target in lower case: the module
+    its variants are available at}. Empty for a file that is not a root."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            variants = json.load(handle).get("variants", [])
+    except (OSError, ValueError):
+        return {}
+    found = {}
+    for variant in variants:
+        match = VARIANT_TARGET.match(variant.get("name", ""))
+        module = variant.get("available-at", {}).get("module")
+        if match and module and match.group(1) != "metadata":
+            found[match.group(1).lower()] = module
+    return found
+
+
+def check_targets(repository, versions, targets):
+    """Check 5: the roots list every target asked for, and what they list is published."""
+    problems = []
+    wanted = {target.lower() for target in targets}
+    fork_root = os.path.join(repository, *FORK.split("."))
+    for version in sorted(versions):
+        for group, artifact in ROOTS_FOR_EVERY_TARGET:
+            root = os.path.join(repository, *group.split("."), artifact, version, f"{artifact}-{version}.module")
+            if not os.path.isfile(root):
+                problems.append(f"{group}:{artifact}:{version} has no root, so no target of it can be checked")
+                continue
+            for target in sorted(wanted - set(targets_of_root(root))):
+                problems.append(f"{root} lists no {target} variant")
+    for directory, _, files in os.walk(fork_root):
+        for name in files:
+            if not name.endswith(".module"):
+                continue
+            path = os.path.join(directory, name)
+            group, artifact, version = coordinates_of(repository, path)
+            if group.startswith(OWN_VERSIONED) or version not in versions:
+                continue
+            for target, module in sorted(targets_of_root(path).items()):
+                if target in wanted and not has(repository, group, module, version):
+                    problems.append(f"{group}:{module}:{version} is not published, the {target} variant of {path}")
+    return problems
+
+
 def parse_arguments(arguments):
     versions = set()
+    targets = []
     repository = None
     index = 0
     while index < len(arguments):
@@ -138,17 +200,23 @@ def parse_arguments(arguments):
             versions.add(arguments[index + 1])
             index += 2
             continue
+        if argument == "--targets":
+            if index + 1 >= len(arguments):
+                raise SystemExit("--targets needs a value")
+            targets.extend(arguments[index + 1].split())
+            index += 2
+            continue
         if argument.startswith("-"):
             raise SystemExit(f"unknown option {argument}")
         if repository is not None:
             raise SystemExit("one repository only")
         repository = argument
         index += 1
-    return repository or os.path.expanduser("~/.m2/repository"), versions or published_versions()
+    return repository or os.path.expanduser("~/.m2/repository"), versions or published_versions(), targets
 
 
 def main():
-    repository, versions = parse_arguments(sys.argv[1:])
+    repository, versions, targets = parse_arguments(sys.argv[1:])
     if not versions:
         print(f"no version to check: none given and none in {GRADLE_PROPERTIES}")
         return 1
@@ -208,6 +276,8 @@ def main():
                 if version in versions and FORK_VERSION.search(version):
                     problems.append(f"{os.path.join(directory, version)} is a fork version at JetBrains' coordinates")
 
+    if targets:
+        problems.extend(check_targets(repository, versions, targets))
     if published == 0:
         problems.append(f"nothing is published under {fork_root} at {', '.join(sorted(versions))}")
     for warning in sorted(set(warnings)):

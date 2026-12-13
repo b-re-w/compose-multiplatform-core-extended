@@ -104,8 +104,60 @@ dev_only="$work/dev-only"
 module "$dev_only" org/thisisthepy/compose/ui ui "$current-dev" ""
 python3 -I "$compose/check-local.py" --version "$current-dev" "$dev_only" >/dev/null || fail "a repository holding only the -dev version fails when that version is the one checked"
 python3 -I "$compose/check-local.py" "$dev_only" >/dev/null 2>&1 && fail "a repository holding only the -dev version passes for the version gradle.properties names"
-grep -qxF 'python3 "$here/compose/check-local.py" --version "$version"' "$compose/../publish-local-all.sh" ||
-    fail "publish-local-all.sh does not tell check-local.py the version it published"
+grep -qxF 'python3 "$here/compose/check-local.py" --version "$version" --targets "android $targets"' "$compose/../publish-local-all.sh" ||
+    fail "publish-local-all.sh does not tell check-local.py the version and the targets it published"
+
+# With --targets, every root of the libraries published for every target lists each target
+# named, and a target a root lists has its own module beside it. The Mac's roots once listed
+# no js, wasmJs or iOS variant, because its build had not configured them, and nothing said so
+# until a consumer's shared source set could not see the library.
+root_of() { # <repo> <group path> <artifact> <target>...
+    local repo="$1" path="$2" artifact="$3" variants="" target
+    shift 3
+    for target in "$@"; do
+        local suffix
+        suffix="$(tr '[:upper:]' '[:lower:]' <<< "$target")"
+        [[ "$target" == wasmJs ]] && suffix="wasm-js"
+        variants="${variants:+$variants,}$(printf '{"name":"%sApiElements-published","available-at":{"module":"%s-%s"}}' "$target" "$artifact" "$suffix")"
+        mkdir -p "$repo/$path/$artifact-$suffix/1.11.1-ext.1"
+        printf '{"variants":[]}\n' > "$repo/$path/$artifact-$suffix/1.11.1-ext.1/$artifact-$suffix-1.11.1-ext.1.module"
+    done
+    mkdir -p "$repo/$path/$artifact/1.11.1-ext.1"
+    printf '{"variants":[{"name":"metadataApiElements"},%s]}\n' "$variants" > "$repo/$path/$artifact/1.11.1-ext.1/$artifact-1.11.1-ext.1.module"
+}
+every_root() { # <repo> <target>...
+    local repo="$1" pair
+    shift
+    for pair in runtime/runtime ui/ui foundation/foundation animation/animation material3/material3; do
+        root_of "$repo" "org/thisisthepy/compose/${pair%/*}" "${pair#*/}" "$@"
+    done
+}
+wanted="desktop android js wasmJs iosArm64 iosSimulatorArm64 macosArm64"
+full="$work/full"
+# shellcheck disable=SC2086
+every_root "$full" $wanted
+check --targets "$wanted" "$full" >/dev/null || fail "roots that list every target named are reported as broken"
+narrow="$work/narrow"
+every_root "$narrow" desktop android macosArm64
+check "$narrow" >/dev/null || fail "without --targets, a root with fewer targets is reported"
+out="$(check --targets "$wanted" "$narrow" || true)"
+for target in js wasmjs iosarm64 iossimulatorarm64; do
+    grep -q "runtime-1.11.1-ext.1.module lists no $target variant" <<< "$out" || fail "a root with no $target variant is not reported"
+done
+grep -q "lists no desktop variant" <<< "$out" && fail "a target the root lists is reported as missing"
+unbuilt="$work/unbuilt"
+# shellcheck disable=SC2086
+every_root "$unbuilt" $wanted
+rm -r "$unbuilt/org/thisisthepy/compose/ui/ui-wasm-js"
+out="$(check --targets "$wanted" "$unbuilt" || true)"
+grep -q "org.thisisthepy.compose.ui:ui-wasm-js:1.11.1-ext.1 is not published, the wasmjs variant" <<< "$out" ||
+    fail "a target a root lists and nobody published is not reported"
+rootless="$work/rootless"
+# shellcheck disable=SC2086
+every_root "$rootless" $wanted
+rm -r "$rootless/org/thisisthepy/compose/material3/material3"
+out="$(check --targets "$wanted" "$rootless" || true)"
+grep -q "org.thisisthepy.compose.material3:material3:1.11.1-ext.1 has no root" <<< "$out" || fail "a library with no root is not reported"
 
 echo "publish-local.sh --list"
 
