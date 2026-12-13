@@ -34,6 +34,7 @@ import java.nio.file.Files
 import kotlin.io.path.readBytes
 import kotlin.io.path.writeBytes
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -47,6 +48,7 @@ import org.jetbrains.skia.Image
 @OptIn(ExperimentalTestApi::class)
 class DesktopTestsTest {
 
+    @Suppress("DEPRECATION")
     @Test
     fun testNodeInDialogWindow() = runComposeUiTest {
         var show by mutableStateOf(true)
@@ -69,6 +71,7 @@ class DesktopTestsTest {
         onNodeWithTag("tag").assertDoesNotExist()
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testNodeInWindow() = runComposeUiTest {
         var show by mutableStateOf(true)
@@ -91,6 +94,7 @@ class DesktopTestsTest {
         onNodeWithTag("tag").assertDoesNotExist()
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testIsDialogOnDialogWindow() = runComposeUiTest {
         setContent {
@@ -108,6 +112,7 @@ class DesktopTestsTest {
         onNodeWithTag("tag").assert(hasAnyAncestor(isDialog()))
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testDrawSquare() = runDesktopComposeUiTest(10, 10) {
         setContent {
@@ -130,6 +135,7 @@ class DesktopTestsTest {
         }
     }
 
+    @Suppress("DEPRECATION")
     @Test
     fun testIdlingResource() = runDesktopComposeUiTest {
         var text by mutableStateOf("")
@@ -150,7 +156,7 @@ class DesktopTestsTest {
             text = "first"
             isIdle = false
             val job = CoroutineScope(Dispatchers.Default).launch {
-                delay(1000)
+                delay(1.seconds)
                 text = "second"
                 isIdle = true
             }

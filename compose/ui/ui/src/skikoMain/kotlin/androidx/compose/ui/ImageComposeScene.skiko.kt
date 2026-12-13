@@ -24,7 +24,7 @@ import androidx.compose.runtime.mutableStateSetOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.graphics.SkiaCanvasHolder
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
@@ -34,9 +34,13 @@ import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.platform.WindowInfoImpl
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeScenePointer
+import androidx.compose.ui.scene.hasInvalidations
+import androidx.compose.ui.scene.unconstrainedSize
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -44,6 +48,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toDpSize
+import androidx.compose.ui.unit.toMaxConstraints
 import androidx.compose.ui.unit.toSize
 import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmName
@@ -158,9 +163,12 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
         containerDpSize = imageSize.toSize().toDpSize(density)
     }
 
+    private val canvasHolder = SkiaCanvasHolder(surface.canvas)
+
+    private val frameRecomposer = FrameRecomposer(coroutineContext)
+
     private val _platformContext = object : PlatformContext by PlatformContext.Empty(),
         PlatformContext.SemanticsOwnerListener {
-
         val semanticsOwners = mutableStateSetOf<SemanticsOwner>()
 
         override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) {
@@ -182,11 +190,15 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
             get() = _windowInfo
     }
 
+    init {
+        registerSkikoComposeImplementation()
+    }
+
     private val scene = CanvasLayersComposeScene(
+        frameRecomposer = frameRecomposer,
         density = density,
         layoutDirection = layoutDirection,
         size = imageSize,
-        coroutineContext = coroutineContext,
         platformContext = _platformContext
     ).also {
         it.setContent(content = content)
@@ -202,10 +214,10 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
      * Returns the [SemanticsOwner]s corresponding to the roots of the semantics trees in this
      * [ImageComposeScene].
      *
-     * This is backed by snapshot state, so reading this property in a restartable function (e.g., a
-     * composable function) will cause the function to restart when set of semantics owners changes.
+     * This is backed by Snapshot state, so reading this property in a restartable function (e.g., a
+     * composable function) will cause the function to restart when the set of semantics owners
+     * changes.
      */
-    @ExperimentalComposeUiApi
     val semanticsOwners: Collection<SemanticsOwner>
         get() = _platformContext.semanticsOwners
 
@@ -218,13 +230,16 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
      *
      * After calling this method, you cannot call any other method of this [ImageComposeScene].
      */
-    fun close(): Unit = scene.close()
+    fun close(): Unit {
+        scene.close()
+        frameRecomposer.close()
+    }
 
     /**
      * Constraints used to measure and layout content.
      */
     var constraints: Constraints
-        get() = scene.size?.toConstraints() ?: Constraints()
+        get() = scene.size.toMaxConstraints()
         set(value) { scene.size = value.toIntSize() }
 
     /**
@@ -236,10 +251,12 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
      * ```
      * !Snapshot.current.hasPendingChanges()
      *     && !Snapshot.isApplyObserverNotificationPending
+     *     && !frameRecomposer.hasPendingWork()
      *     && !scene.hasInvalidations()
      * ```
      */
-    fun hasInvalidations() = scene.hasInvalidations()
+    fun hasInvalidations(): Boolean =
+        frameRecomposer.hasPendingWork() || scene.hasInvalidations()
 
     /**
      * Update the composition with the content described by the [content] composable. After this
@@ -258,7 +275,7 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
      */
     @Deprecated("Use calculateContentSize() instead", replaceWith = ReplaceWith("calculateContentSize()"))
     val contentSize: IntSize
-        get() = scene.calculateContentSize()
+        get() = scene.unconstrainedSize()
 
     /**
      * Returns the current content size in infinity constraints.
@@ -268,7 +285,7 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
      */
     @ExperimentalComposeUiApi
     fun calculateContentSize(): IntSize {
-        return scene.calculateContentSize()
+        return scene.unconstrainedSize()
     }
 
     /**
@@ -277,7 +294,9 @@ class ImageComposeScene @ExperimentalComposeUiApi constructor(
      */
     fun render(nanoTime: Long = 0): Image {
         surface.canvas.clear(Color.TRANSPARENT)
-        scene.render(surface.canvas.asComposeCanvas(), nanoTime)
+        frameRecomposer.performFrame(nanoTime)
+        scene.measureAndLayout()
+        canvasHolder.drawInto(surface.canvas, scene::draw)
         return surface.makeImageSnapshot()
     }
 
@@ -392,5 +411,3 @@ private fun Constraints.toIntSize() =
     } else {
         null
     }
-
-private fun IntSize.toConstraints() = Constraints(maxWidth = width, maxHeight = height)

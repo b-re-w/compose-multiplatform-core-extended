@@ -59,6 +59,10 @@ class AppKitWindowPlatform : WindowPlatform {
     /** The window the platform opened, for the surface that draws into it. */
     val nativeWindow: NativeWindow? get() = window
 
+    /** The open window's native views ([NativeWindow.nativeViews]), null until it opens. */
+    @OptIn(org.thisisthepy.compose.window.InternalWindowApi::class)
+    override val nativeViews: org.thisisthepy.compose.window.NativeViews? get() = window?.nativeViews
+
     override fun open(config: WindowConfig, listener: WindowListener): Boolean {
         val bar = MacosTitleBar.of(config)
         titleBar = bar
@@ -99,7 +103,9 @@ class AppKitWindowPlatform : WindowPlatform {
         val current = window ?: return
         val sink = listener ?: return
         pumpWindowEvents(timeoutMillis / 1000.0)
-        for (event in drainWindowEvents()) {
+        @OptIn(org.thisisthepy.compose.window.InternalWindowApi::class)
+        val drained = current.drainEvents()
+        for (event in drained) {
             deliver(event, sink)
         }
         val theme = systemTheme()
@@ -244,6 +250,8 @@ class AppKitWindowPlatform : WindowPlatform {
 
     override fun endComposition() = endNativeComposition()
 
+    override fun setMaskedTextInput(masked: Boolean) = setNativeSecureTextInput(masked)
+
     /**
      * Compose's context menus are the system's here: the scene hands [showContextMenu] what a
      * field's menu holds, and draws none of its own.
@@ -270,6 +278,7 @@ class AppKitWindowPlatform : WindowPlatform {
             closeMinX = bar.closeMinX?.toDouble(),
             zoomMaxX = bar.zoomMaxX?.toDouble(),
             cornerRadius = bar.cornerRadius?.toDouble(),
+            plainHeight = bar.plainHeight?.toDouble(),
         )
         if (measured != null) lastCaption = measured
         return lastCaption

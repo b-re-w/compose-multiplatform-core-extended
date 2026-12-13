@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Checks that every workflow running this fork's Gradle build names the Maven mirror
-# (COMPOSE_MAVEN_MIRROR, which buildSrc/repos.gradle asks before Maven Central), and every one
+# (COMPOSE_MAVEN_MIRROR, which buildSrc-fork/repos.gradle asks before Maven Central), and every one
 # running the Kotlin toolchain (Amper: ./kotlin, kotlin.bat) points its Maven Central at it
 # (KOTLIN_DEFAULT_MAVEN_CENTRAL_URL, which Amper reads in place of repo1.maven.org), in its own
 # top-level env. A workflow called with workflow_call does not inherit its caller's env, so each
@@ -33,7 +33,7 @@ for workflow in "$workflows"/*.yml; do
         fail "$(basename "$workflow") runs the Gradle build and does not set COMPOSE_MAVEN_MIRROR in its top-level env"
     # The Gradle Plugin Portal answers what it does not host with a redirect to Maven Central,
     # so as a mirror it hands Central's 429 back and Gradle disables it, failing the build
-    # (fork-train-23). buildSrc/repos.gradle asks it for the one module it hosts that Google's
+    # (fork-train-23). buildSrc-fork/repos.gradle asks it for the one module it hosts that Google's
     # copy of Central lacks, and nothing else.
     elif top_level_env "$workflow" | grep -E '^  COMPOSE_MAVEN_MIRROR:' | grep -qF "$plugin_portal"; then
         fail "$(basename "$workflow") names $plugin_portal in COMPOSE_MAVEN_MIRROR, which redirects to Maven Central"
@@ -59,6 +59,21 @@ for workflow in "$workflows"/*.yml; do
     fi
 done
 [[ $amper -gt 0 ]] || fail "no workflow under $workflows runs the Kotlin toolchain"
+
+# The fork's scripts that download from Maven Central themselves (curl), outside Gradle and
+# Amper: each asks the mirror the build names, and repo1.maven.org only as the default for when it
+# is not set (compose-rust TRAIN 32: build-skiko-mingw.sh asked repo1 and got 429). A URL of
+# repo1 is allowed only as that default, `${MIRROR_VARIABLE:-https://repo1...}` (`%VAR%` with a
+# default in a .bat), never as a download address of its own. Tests and documents are not scripts
+# that download; the publish scripts name repo1 for what was published there, which is the point.
+direct="$(cd "$repo" && grep -rnE 'https://repo1\.maven\.org' extended \
+    --include='*.sh' --include='*.bat' --include='kotlin' \
+    | grep -vE '/tests/|^extended/publish/' \
+    | grep -vE '\$\{(COMPOSE_MAVEN_MIRROR|KOTLIN_DEFAULT_MAVEN_CENTRAL_URL):-https://repo1\.maven\.org/maven2\}' \
+    | grep -vE 'set "central=https://repo1\.maven\.org/maven2"' || true)"
+if [[ -n "$direct" ]]; then
+    while IFS= read -r line; do fail "downloads from repo1.maven.org, not the mirror: ${line:0:160}"; done <<<"$direct"
+fi
 
 if [[ $failures -gt 0 ]]; then
     echo "$failures failed" >&2

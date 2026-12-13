@@ -30,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".github", "workflows"))
 
 ARM64_BUDGET = 19
+# The Xcode both macOS images carry, and setup-xcode selects (macos-15-intel and macos-15 arm64).
+XCODE = "26.3"
 INTEL = "macos-15-intel"
 # (workflow file, job id, matrix cell's platform or None): compile, link or publish only.
 COMPILE_ONLY = {
@@ -37,6 +39,13 @@ COMPILE_ONLY = {
     ("compose-publish-dry-run.yml", "compose-native-publish", None),
     # The device slice is linked, never run.
     ("design-systems.yml", "build", "iosArm64"),
+    # Publishes the design systems to the local repository the bundle reads; runs nothing. The
+    # ext.1 release waited eleven attempts for an arm64 runner here (47101633613).
+    ("extended-publish.yml", "design-systems", None),
+    # The release's macOS publications: Compose for the Apple targets and mingwX64 (skiko for it
+    # with Kotlin/Native's own clang), and the window modules, to the local repository. It ran
+    # only on the tenth attempt of 47101633613 for want of an arm64 runner.
+    ("extended-publish.yml", "build", None),
 }
 
 
@@ -91,6 +100,14 @@ class MacosRunnersTest(unittest.TestCase):
                 job = yaml.safe_load(f)["jobs"][job_id]
             uses = [step.get("uses", "") for step in job.get("steps", [])]
             self.assertIn("./.github/actions/setup-xcode", uses, f"{workflow} {job_id} selects no Xcode")
+
+    def test_setup_xcode_selects_the_xcode_the_images_have(self):
+        # Upstream's action defaults to an Xcode newer than this fork's macOS images carry, and
+        # xcode-select then fails before anything is built (#355's first check_public_api run).
+        action = os.path.join(WORKFLOWS, "..", "actions", "setup-xcode", "action.yml")
+        with open(action) as f:
+            default = yaml.safe_load(f)["inputs"]["xcode-path"]["default"]
+        self.assertEqual(f"/Applications/Xcode_{XCODE}.app", default)
 
     def test_setup_xcode_caches_only_on_arm64(self):
         # irgaly/xcode-cache ships its native module for darwin-arm64 only: on Intel it fails

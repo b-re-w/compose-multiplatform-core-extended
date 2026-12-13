@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text.intl
 
+import androidx.compose.ui.InternalComposeUiApi
 import java.util.Locale as JavaLocale
 
 internal actual fun createPlatformLocaleDelegate() = object : PlatformLocaleDelegate {
@@ -31,4 +32,5 @@ internal actual fun createPlatformLocaleDelegate() = object : PlatformLocaleDele
 // the JDK list may not carry under those codes, so they are listed next to "iw" and "ji".
 private val rtlLanguages = setOf("iw", "he", "ar", "fa", "ur", "yi", "ji")
 
-internal actual fun Locale.isRtl(): Boolean = platformLocale.language in rtlLanguages
+@InternalComposeUiApi
+actual fun Locale.isRtl(): Boolean = platformLocale.language in rtlLanguages

@@ -463,7 +463,7 @@ internal class SlotTable(
 
         fun validateSlotRange(group: Int, slotRange: SlotRange) {
             if (slotRange == NULL_ADDRESS) return
-            addressSpace.slotAddressAndSize(slotRange) { address, size ->
+            addressSpace.slotAddressAndSize(slotRange) { address, _ ->
                 if (address < 0 || address >= slots.size) {
                     error("Slot index for group $group out of bounds: $address")
                 }
@@ -581,10 +581,11 @@ internal class SlotTable(
         }
 
     @Suppress("UNUSED") // Used during debugging
-    internal fun toDebugTree() =
-        sequence { traverseSiblings(root) { yield(DebugGroup(it)) } }
-            .toList()
-            .let { if (it.size == 1) it.first() else it }
+    internal fun toDebugTree() = sequence {
+        traverseSiblings(root) { yield(DebugGroup(it)) }
+    }
+        .toList()
+        .let { if (it.size == 1) it.first() else it }
 
     @Suppress("UNUSED", "MemberVisibilityCanBePrivate") // Used during debugging
     internal inner class DebugGroup(val address: GroupAddress) {
@@ -592,15 +593,13 @@ internal class SlotTable(
             get() = sequence { traverseChildren(address) { yield(DebugGroup(it)) } }.toList()
 
         val slots
-            get() =
-                sequence {
-                        val range = slotRange
-                        for (address in
-                            range.address + utilitySlotsCountForFlags(flags) until range.end) {
-                            yield(this@SlotTable.slots[address])
-                        }
-                    }
-                    .toList()
+            get() = sequence {
+                val range = slotRange
+                for (address in range.address + utilitySlotsCountForFlags(flags) until range.end) {
+                    yield(this@SlotTable.slots[address])
+                }
+            }
+                .toList()
 
         val key
             get() = groups.groupKey(address)
@@ -810,9 +809,7 @@ private class SlotTableGroup(
         get() = table.groupObjectKey(group) ?: table.groupKeyOf(group)
 
     override val sourceInfo: String?
-        get() =
-            if (table.groupHasAux(group)) table.groupAux(group) as? String
-            else table.addressSpace.sourceInformationOf(group)?.sourceInformation
+        get() = table.addressSpace.sourceInformationOf(group)?.sourceInformation
 
     override val node: Any?
         get() = table.groupNode(group)
@@ -1091,7 +1088,7 @@ internal fun nodeIndexOf(groupAddress: GroupAddress, table: SlotTable): Int {
         run {
             addressSpace.traverseChildren(parent) {
                 if (it == current) return@run
-                nodeIndex += groups.groupNodeCount(current)
+                nodeIndex += groups.groupNodeCount(it)
             }
         }
         if (IsNodeFlag in groups.groupFlags(parent)) break

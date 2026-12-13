@@ -1,17 +1,41 @@
 import groovy.transform.Field
 
 pluginManagement {
-    // The plugins come from the repositories the build's dependencies come from
-    // (buildSrc/repos.gradle): COMPOSE_MAVEN_MIRROR before Maven Central, and what Central
-    // does not have never asked there. A list of its own went to Central directly and a 429
-    // ended the lookup (fork-train-18: com.android.settings; fork-train-23b: kotlin-serialization).
-    settings.ext.supportRootFolder = settings.settingsDir
-    apply(from: "buildSrc/repos.gradle")
-    settings.repos.addMavenRepositories(repositories)
+    def isForkModeEnabled = System.getenv().get("PROJECT_MODE") != "AOSP"
+    if (isForkModeEnabled) {
+        apply from: "settings-plugin-management-fork.gradle"
+        this.ext.configureForkPluginManagement.call(delegate)
+        return
+    }
+
+    repositories {
+        /*
+        maven {
+            url = new File(buildscript.sourceFile.parent + "/../../prebuilts/androidx/external").getCanonicalFile()
+        }
+        maven {
+            url = new File(buildscript.sourceFile.parent + "/../../prebuilts/androidx/internal").getCanonicalFile()
+        }
+         */
+        if (true /* In JetBrains Fork */) {
+            mavenCentral()
+            google()
+            maven {
+                url = "https://plugins.gradle.org/m2/"
+            }
+        }
+    }
     includeBuild("androidx-settings-plugins")
 }
 
 buildscript {
+    def isForkModeEnabled = System.getenv().get("PROJECT_MODE") != "AOSP"
+    if (isForkModeEnabled) {
+        apply from: "settings-buildscript-fork.gradle"
+        this.ext.configureForkBuildscript.call(delegate)
+        return
+    }
+
     ext.supportRootFolder = buildscript.sourceFile.getParentFile()
     apply(from: "buildSrc/repos.gradle")
     apply(from: "buildSrc/settingsScripts/project-dependency-graph.groovy")
@@ -35,6 +59,12 @@ buildscript {
         // set guava version to be compatible with Depdendency analysis gradle plugin
         classpath("com.google.guava:guava:33.3.1-jre")
     }
+}
+
+def isForkModeEnabled = System.getenv().get("PROJECT_MODE") != "AOSP"
+if (isForkModeEnabled) {
+    apply from: "settings-fork.gradle"
+    return
 }
 
 enableFeaturePreview "STABLE_CONFIGURATION_CACHE"
@@ -386,24 +416,6 @@ def includeProject(String name, filePath, List<BuildType> filter = []) {
 //  ideally this list should be same as in AOSP, but there should be another mode or a root project that loads projects
 //  needed only for the fork
 
-// Stubbed projects:
-// see /mpp/docs/Stubbed Projects.md
-includeProject(":annotation:annotation", "annotation/annotation-compatibility-stub")
-includeProject(":collection:collection", "collection/collection-compatibility-stub")
-includeProject(":compose:runtime:runtime", "compose/runtime/runtime-compatibility-stub")
-includeProject(":compose:runtime:runtime-saveable", "compose/runtime/runtime-saveable-compatibility-stub")
-includeProject(":lifecycle:lifecycle-common", "lifecycle/lifecycle-common-compatibility-stub")
-includeProject(":lifecycle:lifecycle-runtime", "lifecycle/lifecycle-runtime-compatibility-stub")
-includeProject(":lifecycle:lifecycle-runtime-compose", "lifecycle/lifecycle-runtime-compose-compatibility-stub")
-includeProject(":lifecycle:lifecycle-viewmodel", "lifecycle/lifecycle-viewmodel-compatibility-stub")
-includeProject(":lifecycle:lifecycle-viewmodel-compose", "lifecycle/lifecycle-viewmodel-compose-compatibility-stub")
-includeProject(":lifecycle:lifecycle-viewmodel-navigation3", "lifecycle/lifecycle-viewmodel-navigation3-compatibility-stub")
-includeProject(":lifecycle:lifecycle-viewmodel-savedstate", "lifecycle/lifecycle-viewmodel-savedstate-compatibility-stub")
-includeProject(":navigationevent:navigationevent-compose", "navigationevent/navigationevent-compose-compatibility-stub")
-includeProject(":savedstate:savedstate", "savedstate/savedstate-compatibility-stub")
-includeProject(":savedstate:savedstate-compose", "savedstate/savedstate-compose-compatibility-stub")
-includeProject(":window:window-core", "window/window-core-compatibility-stub")
-
 includeProject(":annotation:annotation-sampled")
 includeProject(":compose:animation")
 includeProject(":compose:animation:animation")
@@ -420,7 +432,6 @@ includeProject(":compose:animation:animation-graphics:animation-graphics-samples
 includeProject(":compose:desktop")
 includeProject(":compose:desktop:desktop")
 includeProject(":compose:desktop:desktop:desktop-samples", "compose/desktop/desktop/samples")
-includeProject(":compose:desktop:desktop:desktop-samples-material3", "compose/desktop/desktop/samples-material3")
 includeProject(":compose:mpp")
 includeProject(":compose:mpp:demo")
 includeProject(":compose:mpp:demo-swiftui")
@@ -455,7 +466,6 @@ includeProject(":compose:material3:material3-window-size-class:material3-window-
 includeProject(":compose:material:material")
 includeProject(":compose:material:material-lint")
 includeProject(":compose:material:material-navigation")
-includeProject(":compose:material:material-icons-core")
 includeProject(":compose:material:material-ripple")
 // on an empty project it causes an error during sync in IDEA
 //  Corrupt serialized resolution result. Cannot find selected module (287) for releaseVariantReleaseRuntimePublication -> androidx.lifecycle:lifecycle-common-java8:2.5.1
@@ -466,6 +476,7 @@ includeProject(":compose:material:material-ripple")
 includeProject(":compose:material:material:material-samples", "compose/material/material/samples")
 includeProject(":compose:material3:material3:material3-samples", "compose/material3/material3/samples")
 includeProject(":compose:runtime")
+includeProject(":compose:runtime:runtime")
 includeProject(":compose:runtime:runtime-lint")
 includeProject(":compose:runtime:runtime-livedata")
 includeProject(":compose:runtime:runtime-livedata:runtime-livedata-samples", "compose/runtime/runtime-livedata/samples")
@@ -474,6 +485,7 @@ includeProject(":compose:runtime:runtime-rxjava2")
 includeProject(":compose:runtime:runtime-rxjava2:runtime-rxjava2-samples", "compose/runtime/runtime-rxjava2/samples")
 includeProject(":compose:runtime:runtime-rxjava3")
 includeProject(":compose:runtime:runtime-rxjava3:runtime-rxjava3-samples", "compose/runtime/runtime-rxjava3/samples")
+includeProject(":compose:runtime:runtime-saveable")
 includeProject(":compose:runtime:runtime-test-utils")
 includeProject(":compose:runtime:runtime:integration-tests")
 includeProject(":compose:runtime:runtime:runtime-samples", "compose/runtime/runtime/samples")
@@ -493,6 +505,7 @@ includeProject(":compose:ui:ui-test-manifest")
 includeProject(":compose:ui:ui-test-manifest-lint")
 includeProject(":compose:ui:ui-text")
 includeProject(":compose:ui:ui-text-google-fonts")
+includeProject(":compose:ui:ui-text-google-fonts:ui-text-google-fonts-samples", "compose/ui/ui-text-google-fonts/samples")
 includeProject(":compose:ui:ui-text:ui-text-samples", "compose/ui/ui-text/samples")
 includeProject(":compose:ui:ui-tooling")
 includeProject(":compose:ui:ui-tooling-data")
@@ -513,15 +526,25 @@ includeProject(":kruth:kruth")
 includeProject(":lint-checks")
 includeProject(":lint-checks:integration-tests")
 
+includeProject(":lifecycle:lifecycle-common")
+includeProject(":lifecycle:lifecycle-runtime")
+includeProject(":lifecycle:lifecycle-runtime-compose")
 includeProject(":lifecycle:lifecycle-runtime-lint")
 includeProject(":lifecycle:lifecycle-runtime-testing")
 includeProject(":lifecycle:lifecycle-runtime-testing-lint")
+includeProject(":lifecycle:lifecycle-viewmodel")
+includeProject(":lifecycle:lifecycle-viewmodel-compose")
+includeProject(":lifecycle:lifecycle-viewmodel-navigation3")
+includeProject(":lifecycle:lifecycle-viewmodel-savedstate")
 includeProject(":lifecycle:lifecycle-viewmodel-testing")
 includeProject(":navigation:navigation-common")
 includeProject(":navigation:navigation-compose")
 includeProject(":navigation:navigation-runtime")
 includeProject(":navigation:navigation-testing")
 includeProject(":navigation3:navigation3-ui")
+includeProject(":navigationevent:navigationevent-compose")
+includeProject(":savedstate:savedstate")
+includeProject(":savedstate:savedstate-compose")
 
 includeProject(":internal-testutils-common", "testutils/testutils-common",)
 includeProject(":internal-testutils-runtime", "testutils/testutils-runtime")
@@ -542,38 +565,40 @@ includeBuild("placeholder")
 includeProject(":mpp")
 
 // stubs needed for android source sets (Android currently doesn't work in the fork)
-includeProject(":test:screenshot:screenshot", "mpp/stub-project")
-includeProject(":lifecycle:lifecycle-livedata-core", "mpp/stub-project")
+includeProject(":activity:activity", "mpp/stub-project")
+includeProject(":activity:activity-compose", "mpp/stub-project")
+includeProject(":appcompat:appcompat", "mpp/stub-project")
+includeProject(":compose:integration-tests:demos", "mpp/stub-project")
+includeProject(":compose:material3:adaptive:adaptive-samples", "mpp/stub-project")
+includeProject(":compose:material3:material3-adaptive-navigation-suite:material3-adaptive-navigation-suite-samples", "mpp/stub-project")
+includeProject(":compose:material3:material3:integration-tests:material3-catalog", "mpp/stub-project")
+includeProject(":compose:material3:material3:integration-tests:material3-demos", "mpp/stub-project")
+includeProject(":compose:material:material-navigation-samples", "mpp/stub-project")
+includeProject(":compose:material:material:integration-tests:material-catalog", "mpp/stub-project")
+includeProject(":compose:material:material:integration-tests:material-demos", "mpp/stub-project")
+includeProject(":compose:ui:ui-test-manifest:integration-tests:testapp", "mpp/stub-project")
+includeProject(":compose:ui:ui-text-lint", "mpp/stub-project")
+includeProject(":constraintlayout:constraintlayout-compose", "mpp/stub-project")
 includeProject(":lifecycle:lifecycle-common-java8", "mpp/stub-project")
+includeProject(":lifecycle:lifecycle-livedata-core", "mpp/stub-project")
 includeProject(":lifecycle:lifecycle-viewmodel-compose-lint", "mpp/stub-project")
 includeProject(":lifecycle:lifecycle-viewmodel-compose:lifecycle-viewmodel-compose-samples", "mpp/stub-project")
 includeProject(":lint-checks:integration-tests", "mpp/stub-project")
-includeProject(":savedstate:savedstate-ktx", "mpp/stub-project")
+includeProject(":navigation3:navigation3-ui:integration-tests:navigation3-demos", "mpp/stub-project")
+includeProject(":navigation3:navigation3-ui:navigation3-ui-samples", "mpp/stub-project")
 includeProject(":navigation:navigation-common-lint", "mpp/stub-project")
 includeProject(":navigation:navigation-compose-lint", "mpp/stub-project")
+includeProject(":navigation:navigation-compose:integration-tests:navigation-demos", "mpp/stub-project")
 includeProject(":navigation:navigation-compose:navigation-compose-samples", "mpp/stub-project")
 includeProject(":navigation:navigation-runtime-lint", "mpp/stub-project")
-includeProject(":navigation3:navigation3-ui:navigation3-ui-samples", "mpp/stub-project")
 includeProject(":navigationevent:navigationevent-samples", "mpp/stub-project")
-includeProject(":constraintlayout:constraintlayout-compose", "mpp/stub-project")
-includeProject(":compose:material:material:integration-tests:material-demos", "mpp/stub-project")
-includeProject(":compose:material3:material3:integration-tests:material3-demos", "mpp/stub-project")
-includeProject(":navigation:navigation-compose:integration-tests:navigation-demos", "mpp/stub-project")
-includeProject(":navigation3:navigation3-ui:integration-tests:navigation3-demos", "mpp/stub-project")
+includeProject(":paging:paging-compose", "mpp/stub-project")
 includeProject(":paging:paging-compose:integration-tests", "mpp/stub-project")
 includeProject(":paging:paging-compose:integration-tests:paging-demos", "mpp/stub-project")
-includeProject(":paging:paging-compose", "mpp/stub-project")
-includeProject(":activity:activity", "mpp/stub-project")
-includeProject(":activity:activity-compose", "mpp/stub-project")
-includeProject(":compose:integration-tests:demos", "mpp/stub-project")
-includeProject(":compose:material:material:integration-tests:material-catalog", "mpp/stub-project")
-includeProject(":compose:material3:material3:integration-tests:material3-catalog", "mpp/stub-project")
-includeProject(":compose:material:material-navigation-samples", "mpp/stub-project")
+includeProject(":savedstate:savedstate-ktx", "mpp/stub-project")
+includeProject(":test:screenshot:screenshot", "mpp/stub-project")
+includeProject(":window:window-core", "mpp/stub-project")
 includeProject(":window:window-testing", "mpp/stub-project")
-includeProject(":compose:material3:material3-adaptive-navigation-suite:material3-adaptive-navigation-suite-samples", "mpp/stub-project")
-includeProject(":compose:ui:ui-text-lint", "mpp/stub-project")
-includeProject(":compose:material3:adaptive:adaptive-samples", "mpp/stub-project")
-includeProject(":compose:ui:ui-test-manifest:integration-tests:testapp", "mpp/stub-project")
 
 // ---------------------------------------------------------------------
 // --- there should be no includeProject additions after this line -----

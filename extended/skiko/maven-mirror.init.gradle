@@ -1,5 +1,5 @@
 // An init script for skiko's own Gradle build (build-skiko-*.sh), which declares Maven Central
-// itself and does not read COMPOSE_MAVEN_MIRROR the way this repository's buildSrc/repos.gradle
+// itself and does not read COMPOSE_MAVEN_MIRROR the way this repository's buildSrc-fork/repos.gradle
 // does. Central answers 429 Too Many Requests when runners share an address, and a 429 stops
 // the resolution there: the repositories after Central are never asked (fork-train-18,
 // static-archive on ubuntu-latest).

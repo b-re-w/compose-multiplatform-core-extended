@@ -17,6 +17,10 @@ import kotlinx.cinterop.usePinned
 import org.thisisthepy.compose.window.PixelRect
 import org.thisisthepy.compose.window.PixelRoundRect
 import org.thisisthepy.compose.window.WindowEvent
+import org.thisisthepy.compose.window.WebView
+import org.thisisthepy.compose.window.WebViewConfig
+import org.thisisthepy.compose.window.WebViewListener
+import org.thisisthepy.compose.window.apple.webview.AppleWebViewHost
 import platform.AppKit.NSApplication
 import platform.AppKit.NSApplicationActivationPolicy
 import platform.AppKit.NSBitmapImageFileType
@@ -238,6 +242,33 @@ class NativeViewSlotTest {
             listOf(SLOT_X.toDouble(), height - SLOT_Y - SLOT_H, SLOT_W.toDouble(), (SLOT_H - 40).toDouble(), 0.0, 0.0, SLOT_W.toDouble(), SLOT_H.toDouble()),
             placed(),
         )
+    }
+
+    @Test
+    fun a_frame_and_region_set_before_the_view_is_attached_are_applied_when_it_is() = withSlot { f, _ ->
+        // As the scene does when it lays out before the caller attaches: the placing comes first.
+        val content = f.window.window.contentView!!
+        val height = content.bounds.useContents { size.height }
+        f.views.setFrame(7, f.px(SLOT_X + 10), f.px(SLOT_Y + 5), f.px(SLOT_W - 20), f.px(SLOT_H))
+        f.views.setVisibleRegion(7, PixelRect(0, 0, f.px(400), f.px(SLOT_Y + 5 + SLOT_H / 2)), emptyList())
+        val late = SolidView()
+        assertTrue(f.views.attach(7, late.objcPtr().toLong()), "a second view can be attached")
+        val region = f.views.slot(7)!!.region
+        assertEquals(PixelRect(f.px(SLOT_X + 10), f.px(SLOT_Y + 5), f.px(SLOT_W - 20), f.px(SLOT_H)), region.frame)
+        assertEquals(PixelRect(0, 0, f.px(400), f.px(SLOT_Y + 5 + SLOT_H / 2)), region.clip)
+        val frame = late.superview!!.frame
+        frame.useContents {
+            assertEquals((SLOT_X + 10).toDouble(), origin.x, "x of the placing made before attach")
+            assertEquals(height - SLOT_Y - 5 - SLOT_H / 2, origin.y, "y, from the top, of what shows")
+            assertEquals((SLOT_W - 20).toDouble(), size.width)
+            assertEquals((SLOT_H / 2).toDouble(), size.height, "the clip set before attach")
+        }
+
+        // Detached, the slot's placing is forgotten: attached again, it starts unplaced.
+        f.views.detach(7)
+        assertTrue(f.views.attach(7, late.objcPtr().toLong()), "attached again")
+        assertEquals(PixelRect(0, 0, 0, 0), f.views.slot(7)!!.region.frame)
+        f.views.detach(7)
     }
 
     @Test
@@ -626,6 +657,49 @@ class NativeViewSlotTest {
 
     private fun WindowEvent.isFocusEvent() =
         kind == WindowEvent.NATIVE_VIEW_FOCUS_IN || kind == WindowEvent.NATIVE_VIEW_FOCUS_OUT
+
+    @Test
+    fun a_web_view_is_placed_and_cut_by_a_hole_like_any_view() = withSlot { f, _ ->
+        // The webview host's §9 placement probe (extended/window/docs/webview-host.md): a
+        // WKWebView from AppleWebViewHost, red, in slot 2 where slot 1 was, with a menu's hole.
+        f.views.setVisible(1, false)
+        var ready: WebView? = null
+        var loaded = false
+        val web = AppleWebViewHost().create(
+            WebViewConfig(html = "<!doctype html><style>html,body{margin:0;height:100%;background:#ff0000}</style>"),
+            object : WebViewListener {
+                override fun onReady(view: WebView) {
+                    ready = view
+                }
+
+                override fun onLoadFinished(url: String, success: Boolean) {
+                    loaded = success
+                }
+            },
+        )
+        try {
+            val begun = kotlin.time.TimeSource.Monotonic.markNow()
+            while (ready == null || !loaded) {
+                check(begun.elapsedNow().inWholeSeconds < 20) { "the web view did not load" }
+                turn(0.05)
+            }
+            assertTrue(f.views.attach(2, web.handle), "the web view's handle is a view a slot takes")
+            f.views.setFrameAndVisibleRegion(
+                2, f.px(SLOT_X), f.px(SLOT_Y), f.px(SLOT_W), f.px(SLOT_H),
+                clip = null,
+                holes = listOf(PixelRoundRect(f.px(SLOT_X + 10), f.px(SLOT_Y + 10), f.px(60), f.px(40))),
+            )
+            f.views.setVisible(2, true)
+            turn(0.5)
+            val image = f.image() ?: return@withSlot println("native view: no image of the window to look at")
+            assertEquals('V', image.at(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10), "the page")
+            assertEquals('S', image.at(SLOT_X + 40, SLOT_Y + 30), "the scene through the hole")
+            assertEquals('S', image.at(SLOT_X + SLOT_W + 4, SLOT_Y + 20), "the scene beside the view")
+        } finally {
+            f.views.detach(2)
+            web.destroy()
+        }
+    }
 
     private companion object {
         // The slot, in content points.

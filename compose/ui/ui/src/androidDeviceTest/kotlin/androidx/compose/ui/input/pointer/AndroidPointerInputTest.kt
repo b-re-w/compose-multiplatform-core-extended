@@ -40,6 +40,7 @@ import android.view.MotionEvent.TOOL_TYPE_MOUSE
 import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.RequiresApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -62,9 +63,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ComposeUiFlags
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.OpenComposeView
-import androidx.compose.ui.background
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.scale
@@ -110,6 +112,7 @@ import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -440,7 +443,11 @@ class AndroidPointerInputTest {
             androidComposeView.dispatchTouchEvent(upBottomBoxEvent)
 
             // Assert
-            assertThat(pointerEventsLog).hasSize(8)
+            // moveBottomBoxEvent (non-moving Move) is processed instead of skipped due to
+            // isTriggerMoveEventsWhenLocationHasNotChangedEnabled
+            @OptIn(ExperimentalComposeUiApi::class)
+            val hasExtraMove = ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled
+            assertThat(pointerEventsLog).hasSize(if (hasExtraMove) 9 else 8)
 
             for (pointerEvent in pointerEventsLog) {
                 assertThat(pointerEvent.internalPointerEvent).isNotNull()
@@ -453,9 +460,16 @@ class AndroidPointerInputTest {
             assertThat(pointerEventsLog[3].type).isEqualTo(PointerEventType.Move)
             assertThat(pointerEventsLog[4].type).isEqualTo(PointerEventType.Move)
 
-            assertThat(pointerEventsLog[5].type).isEqualTo(PointerEventType.Release)
-            assertThat(pointerEventsLog[6].type).isEqualTo(PointerEventType.Release)
-            assertThat(pointerEventsLog[7].type).isEqualTo(PointerEventType.Release)
+            if (hasExtraMove) {
+                assertThat(pointerEventsLog[5].type).isEqualTo(PointerEventType.Move)
+                assertThat(pointerEventsLog[6].type).isEqualTo(PointerEventType.Move)
+                assertThat(pointerEventsLog[7].type).isEqualTo(PointerEventType.Release)
+                assertThat(pointerEventsLog[8].type).isEqualTo(PointerEventType.Release)
+            } else {
+                assertThat(pointerEventsLog[5].type).isEqualTo(PointerEventType.Release)
+                assertThat(pointerEventsLog[6].type).isEqualTo(PointerEventType.Release)
+                assertThat(pointerEventsLog[7].type).isEqualTo(PointerEventType.Release)
+            }
         }
     }
 
@@ -1087,10 +1101,18 @@ class AndroidPointerInputTest {
         assertThat(event.type).isEqualTo(expectedHoverType)
     }
 
-    private fun assertScrollEvent(event: PointerEvent, scrollExpected: Offset) {
+    private fun assertScrollEvent(
+        event: PointerEvent,
+        scrollExpected: Offset,
+        buttonPressed: Boolean = false,
+    ) {
         assertThat(event.changes).hasSize(1)
         val change = event.changes[0]
-        assertThat(change.pressed).isFalse()
+        if (buttonPressed) {
+            assertThat(change.pressed).isTrue()
+        } else {
+            assertThat(change.pressed).isFalse()
+        }
         assertThat(event.type).isEqualTo(PointerEventType.Scroll)
         // we agreed to reverse Y in android to be in line with other platforms
         assertThat(change.scrollDelta).isEqualTo(scrollExpected.copy(y = scrollExpected.y * -1))
@@ -1102,10 +1124,21 @@ class AndroidPointerInputTest {
         offset: Offset = Offset.Zero,
         scrollDelta: Offset = Offset.Zero,
         eventTime: Int = 0,
+        buttonState: Int = -1,
     ) {
         rule.runOnUiThread {
             val root = layoutCoordinates.findRootCoordinates()
             val pos = root.localPositionOf(layoutCoordinates, offset)
+
+            val buttonState: Int =
+                if (buttonState >= 0) {
+                    buttonState
+                } else if (action == ACTION_DOWN || action == ACTION_MOVE) {
+                    MotionEvent.BUTTON_PRIMARY
+                } else {
+                    0
+                }
+
             val event =
                 MotionEvent(
                     eventTime,
@@ -1114,6 +1147,7 @@ class AndroidPointerInputTest {
                     0,
                     arrayOf(PointerProperties(0).also { it.toolType = TOOL_TYPE_MOUSE }),
                     arrayOf(PointerCoords(pos.x, pos.y, scrollDelta.x, scrollDelta.y)),
+                    buttonState,
                 )
 
             val androidComposeView = findAndroidComposeView(container) as AndroidComposeView
@@ -1613,6 +1647,7 @@ class AndroidPointerInputTest {
      * in U. (Thus, why this test request at least that version.)
      */
     @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun motionEventDispatch_withValidClassification_shouldMatchInPointerEvent() {
         // --> Arrange
@@ -1791,6 +1826,236 @@ class AndroidPointerInputTest {
             assertThat(pointerEvent).isNotNull()
             assertThat(pointerEvent!!.classification).isEqualTo(motionEventClassification)
         }
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @Test
+    fun trackpadPinch_initialDown_returnsTrue() {
+        // --> Arrange
+        var boxLayoutCoordinates: LayoutCoordinates? = null
+        val setUpFinishedLatch = CountDownLatch(1)
+
+        rule.runOnUiThread {
+            container.setContent {
+                Box(
+                    Modifier.fillMaxSize()
+                        .onGloballyPositioned {
+                            setUpFinishedLatch.countDown()
+                            boxLayoutCoordinates = it
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent()
+                                }
+                            }
+                        }
+                ) {}
+            }
+        }
+
+        // Ensure Arrange (setup) step is finished
+        assertTrue(setUpFinishedLatch.await(2, TimeUnit.SECONDS))
+
+        var position: Offset?
+        val numPointers = 1
+        val actionIndex = 0
+        val pointerProperties =
+            arrayOf(PointerProperties(0).also { it.toolType = MotionEvent.TOOL_TYPE_FINGER })
+        var pointerCoords: Array<PointerCoords>?
+
+        // --> Act
+        var dispatchResult = false
+        rule.runOnUiThread {
+            val root = boxLayoutCoordinates!!.findRootCoordinates()
+            position = root.localPositionOf(boxLayoutCoordinates!!, Offset.Zero)
+            pointerCoords =
+                arrayOf(PointerCoords(position!!.x, position!!.y, Offset.Zero.x, Offset.Zero.y))
+
+            val downEvent =
+                MotionEvent(
+                    eventTime = 0,
+                    action = ACTION_DOWN,
+                    numPointers = numPointers,
+                    actionIndex = actionIndex,
+                    pointerProperties = pointerProperties,
+                    pointerCoords = pointerCoords!!,
+                    classification = MotionEvent.CLASSIFICATION_PINCH,
+                )
+
+            val androidComposeView = findAndroidComposeView(container) as AndroidComposeView
+            dispatchResult = androidComposeView.dispatchTouchEvent(downEvent)
+        }
+
+        // --> Assert
+        assertThat(dispatchResult).isTrue()
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @Test
+    fun trackpadPinch_initialDown_usesHoverPosition() {
+        var boxLayoutCoordinates: LayoutCoordinates? = null
+        val setUpFinishedLatch = CountDownLatch(1)
+        var receivedPosition: Offset? = null
+        var receivedType: PointerType? = null
+        var receivedEventType: PointerEventType? = null
+
+        rule.runOnUiThread {
+            container.setContent {
+                Box(
+                    Modifier.fillMaxSize()
+                        .onGloballyPositioned {
+                            setUpFinishedLatch.countDown()
+                            boxLayoutCoordinates = it
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                var event = awaitPointerEvent()
+                                while (
+                                    event.type == PointerEventType.Enter ||
+                                        event.type == PointerEventType.Move ||
+                                        event.type == PointerEventType.Exit
+                                ) {
+                                    event = awaitPointerEvent()
+                                }
+                                receivedPosition = event.changes[0].position
+                                receivedType = event.changes[0].type
+                                receivedEventType = event.type
+                            }
+                        }
+                ) {}
+            }
+        }
+
+        assertTrue(setUpFinishedLatch.await(2, TimeUnit.SECONDS))
+
+        var position: Offset?
+        val pointerProperties =
+            arrayOf(PointerProperties(0).also { it.toolType = MotionEvent.TOOL_TYPE_FINGER })
+
+        var dispatchResult = false
+        rule.runOnUiThread {
+            val root = boxLayoutCoordinates!!.findRootCoordinates()
+            position = root.localPositionOf(boxLayoutCoordinates!!, Offset.Zero)
+
+            val hoverPosition = position!!.plus(Offset(15f, 25f))
+            val hoverCoords = arrayOf(PointerCoords(hoverPosition.x, hoverPosition.y))
+            val hoverEvent =
+                MotionEvent(
+                    eventTime = 0,
+                    action = ACTION_HOVER_MOVE,
+                    numPointers = 1,
+                    actionIndex = 0,
+                    pointerProperties =
+                        arrayOf(
+                            PointerProperties(0).also { it.toolType = MotionEvent.TOOL_TYPE_MOUSE }
+                        ),
+                    pointerCoords = hoverCoords,
+                )
+            val androidComposeView = findAndroidComposeView(container) as AndroidComposeView
+            androidComposeView.dispatchGenericMotionEvent(hoverEvent)
+
+            val pinchPosition = position!!.plus(Offset(100f, 100f))
+            val pinchCoords = arrayOf(PointerCoords(pinchPosition.x, pinchPosition.y))
+            val downEvent =
+                MotionEvent.obtain(
+                    0,
+                    1L,
+                    ACTION_DOWN,
+                    1,
+                    pointerProperties,
+                    pinchCoords,
+                    0,
+                    0,
+                    0f,
+                    0f,
+                    0,
+                    0,
+                    InputDevice.SOURCE_MOUSE,
+                    0,
+                    0,
+                    MotionEvent.CLASSIFICATION_PINCH,
+                )!!
+
+            dispatchResult = androidComposeView.dispatchTouchEvent(downEvent)
+        }
+
+        assertThat(dispatchResult).isTrue()
+        assertThat(receivedPosition).isEqualTo(Offset(15f, 25f))
+        assertThat(receivedType).isEqualTo(PointerType.Mouse)
+        assertThat(receivedEventType).isEqualTo(PointerEventType.ScaleStart)
+    }
+
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @Test
+    fun trackpadPinch_noHover_doesNotReinterpret() {
+        var boxLayoutCoordinates: LayoutCoordinates? = null
+        val setUpFinishedLatch = CountDownLatch(1)
+        var receivedPosition: Offset? = null
+        var receivedType: PointerType? = null
+        var receivedEventType: PointerEventType? = null
+
+        rule.runOnUiThread {
+            container.setContent {
+                Box(
+                    Modifier.fillMaxSize()
+                        .onGloballyPositioned {
+                            setUpFinishedLatch.countDown()
+                            boxLayoutCoordinates = it
+                        }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                val event = awaitPointerEvent()
+                                receivedPosition = event.changes[0].position
+                                receivedType = event.changes[0].type
+                                receivedEventType = event.type
+                            }
+                        }
+                ) {}
+            }
+        }
+
+        assertTrue(setUpFinishedLatch.await(2, TimeUnit.SECONDS))
+
+        var position: Offset?
+        val pointerProperties =
+            arrayOf(PointerProperties(0).also { it.toolType = MotionEvent.TOOL_TYPE_FINGER })
+
+        var dispatchResult = false
+        rule.runOnUiThread {
+            val root = boxLayoutCoordinates!!.findRootCoordinates()
+            position = root.localPositionOf(boxLayoutCoordinates!!, Offset.Zero)
+
+            val pinchPosition = position!!.plus(Offset(100f, 100f))
+            val pinchCoords = arrayOf(PointerCoords(pinchPosition.x, pinchPosition.y))
+            val downEvent =
+                MotionEvent.obtain(
+                    0,
+                    1L,
+                    ACTION_DOWN,
+                    1,
+                    pointerProperties,
+                    pinchCoords,
+                    0,
+                    0,
+                    0f,
+                    0f,
+                    0,
+                    0,
+                    InputDevice.SOURCE_MOUSE,
+                    0,
+                    0,
+                    MotionEvent.CLASSIFICATION_PINCH,
+                )!!
+
+            val androidComposeView = findAndroidComposeView(container) as AndroidComposeView
+            dispatchResult = androidComposeView.dispatchTouchEvent(downEvent)
+        }
+
+        assertThat(dispatchResult).isTrue()
+        assertThat(receivedPosition).isEqualTo(Offset(100f, 100f))
+        assertThat(receivedType).isEqualTo(PointerType.Touch)
+        assertThat(receivedEventType).isEqualTo(PointerEventType.ScaleStart)
     }
 
     /*
@@ -3750,6 +4015,7 @@ class AndroidPointerInputTest {
      *
      * Should NOT trigger any additional events (like an extra press or exit)!
      */
+    @OptIn(ExperimentalComposeUiApi::class)
     @Test
     fun mouseEventsAndPointerIds_completeMouseEventCycle_pointerIdsShouldMatchAcrossAllEvents() {
         // --> Arrange
@@ -3765,6 +4031,7 @@ class AndroidPointerInputTest {
         // mouse. These events happen between the normal press and release events.
         var unknownCount = 0
         var upCount = 0
+        var moveCount = 0
 
         // We want to assert that each updated pointer id matches the original pointer id that
         // starts the sequence of MotionEvents.
@@ -3811,6 +4078,9 @@ class AndroidPointerInputTest {
                                         PointerEventType.Unknown -> {
                                             ++unknownCount
                                         }
+                                        PointerEventType.Move -> {
+                                            ++moveCount
+                                        }
                                         else -> {
                                             eventsThatShouldNotTrigger = true
                                         }
@@ -3834,6 +4104,7 @@ class AndroidPointerInputTest {
             assertThat(downCount).isEqualTo(0)
             assertThat(unknownCount).isEqualTo(0)
             assertThat(upCount).isEqualTo(0)
+            assertThat(moveCount).isEqualTo(0)
 
             assertThat(pointerEvent).isNotNull()
             assertThat(eventsThatShouldNotTrigger).isFalse()
@@ -3855,6 +4126,7 @@ class AndroidPointerInputTest {
             assertThat(downCount).isEqualTo(1)
             assertThat(unknownCount).isEqualTo(0)
             assertThat(upCount).isEqualTo(0)
+            assertThat(moveCount).isEqualTo(0)
 
             assertThat(pointerEvent).isNotNull()
             assertThat(eventsThatShouldNotTrigger).isFalse()
@@ -3872,6 +4144,7 @@ class AndroidPointerInputTest {
             // mouse. These events happen between the normal press and release events.
             assertThat(unknownCount).isEqualTo(1)
             assertThat(upCount).isEqualTo(0)
+            assertThat(moveCount).isEqualTo(0)
 
             assertThat(pointerEvent).isNotNull()
             assertThat(eventsThatShouldNotTrigger).isFalse()
@@ -3888,6 +4161,7 @@ class AndroidPointerInputTest {
             // mouse. These events happen between the normal press and release events.
             assertThat(unknownCount).isEqualTo(2)
             assertThat(upCount).isEqualTo(0)
+            assertThat(moveCount).isEqualTo(0)
 
             assertThat(pointerEvent).isNotNull()
             assertThat(eventsThatShouldNotTrigger).isFalse()
@@ -3906,6 +4180,9 @@ class AndroidPointerInputTest {
             assertThat(downCount).isEqualTo(1)
             assertThat(unknownCount).isEqualTo(2)
             assertThat(upCount).isEqualTo(1)
+            val expectedMoves =
+                if (ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled) 1 else 0
+            assertThat(moveCount).isEqualTo(expectedMoves)
 
             assertThat(pointerEvent).isNotNull()
             assertThat(eventsThatShouldNotTrigger).isFalse()
@@ -3924,6 +4201,9 @@ class AndroidPointerInputTest {
             assertThat(downCount).isEqualTo(1)
             assertThat(unknownCount).isEqualTo(2)
             assertThat(upCount).isEqualTo(1)
+            val expectedMoves =
+                if (ComposeUiFlags.isTriggerMoveEventsWhenLocationHasNotChangedEnabled) 1 else 0
+            assertThat(moveCount).isEqualTo(expectedMoves)
 
             assertThat(pointerEvent).isNotNull()
             assertThat(eventsThatShouldNotTrigger).isFalse()
@@ -4260,12 +4540,21 @@ class AndroidPointerInputTest {
         assertTrue(latch.await(1, TimeUnit.SECONDS))
         // press the button first before scroll
         dispatchMouseEvent(ACTION_DOWN, layoutCoordinates!!)
-        dispatchMouseEvent(ACTION_SCROLL, layoutCoordinates!!, scrollDelta = scrollDelta)
+
+        dispatchMouseEvent(
+            action = ACTION_SCROLL,
+            layoutCoordinates = layoutCoordinates!!,
+            offset = Offset.Zero,
+            scrollDelta = scrollDelta,
+            eventTime = 0,
+            buttonState = MotionEvent.BUTTON_PRIMARY,
+        )
         rule.runOnUiThread {
-            assertThat(events).hasSize(3) // synthetic enter, button down, scroll
+            // synthetic enter, button down, scroll
+            assertThat(events).hasSize(3)
             assertHoverEvent(events[0], isEnter = true)
             assert(events[1].changes.fastAll { it.changedToDownIgnoreConsumed() })
-            assertScrollEvent(events[2], scrollExpected = scrollDelta)
+            assertScrollEvent(events[2], scrollExpected = scrollDelta, buttonPressed = true)
         }
     }
 
@@ -4303,12 +4592,16 @@ class AndroidPointerInputTest {
             dispatchMouseEvent(ACTION_SCROLL, layoutCoordinates!!, scrollDelta = it)
         }
         rule.runOnUiThread {
-            assertThat(events).hasSize(5) // 4 + synthetic enter
+            // 4 + synthetic enter/exits (4)
+            assertThat(events).hasSize(8)
             assertHoverEvent(events[0], isEnter = true)
             assertScrollEvent(events[1], scrollExpected = scrollDelta1)
-            assertScrollEvent(events[2], scrollExpected = scrollDelta2)
-            assertScrollEvent(events[3], scrollExpected = scrollDelta3)
-            assertScrollEvent(events[4], scrollExpected = scrollDelta4)
+            assertHoverEvent(events[2], isExit = true)
+            assertScrollEvent(events[3], scrollExpected = scrollDelta2)
+            assertHoverEvent(events[4], isExit = true)
+            assertScrollEvent(events[5], scrollExpected = scrollDelta3)
+            assertHoverEvent(events[6], isExit = true)
+            assertScrollEvent(events[7], scrollExpected = scrollDelta4)
         }
     }
 
@@ -7058,6 +7351,143 @@ class AndroidPointerInputTest {
             assertThat(event1).isNotNull()
             assertThat(event2).isNotNull()
             assertThat(pointerInputCancellations).isFalse()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @OptIn(ExperimentalComposeUiApi::class)
+    fun trackpadPan_relayoutDuringPan_doesNotDispatchDuplicatePanMove() {
+        assumeTrue(ComposeUiFlags.isTrackpadPanHoverFixEnabled)
+        var showChild by mutableStateOf(true)
+        val parentEvents = mutableListOf<Pair<PointerEventType, Offset>>()
+        val latch = CountDownLatch(1)
+
+        rule.runOnUiThread {
+            container.setContent {
+                Box(
+                    Modifier.fillMaxSize()
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Final)
+                                    val unconsumedPan =
+                                        if (
+                                            event.type == PointerEventType.PanMove &&
+                                                event.changes.none { it.isConsumed }
+                                        ) {
+                                            event.changes.firstOrNull()?.panOffset ?: Offset.Zero
+                                        } else {
+                                            Offset.Zero
+                                        }
+                                    parentEvents += event.type to unconsumedPan
+                                }
+                            }
+                        }
+                        .onGloballyPositioned { latch.countDown() }
+                ) {
+                    if (showChild) {
+                        Box(
+                            Modifier.fillMaxSize().pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        val event = awaitPointerEvent(PointerEventPass.Main)
+                                        if (event.type == PointerEventType.PanMove) {
+                                            event.changes.fastForEach { it.consume() }
+                                        }
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+        assertTrue(latch.await(1, TimeUnit.SECONDS))
+
+        val locationInWindow = IntArray(2)
+        rule.runOnUiThread {
+            container.getLocationInWindow(locationInWindow)
+            val x = locationInWindow[0] + 10f
+            val y = locationInWindow[1] + 10f
+            val androidComposeView = findAndroidComposeView(container) as AndroidComposeView
+
+            // 1. Start trackpad pan and send initial pan move (consumed by child)
+            val panDown =
+                MotionEvent(
+                    eventTime = 10,
+                    action = ACTION_DOWN,
+                    numPointers = 1,
+                    actionIndex = 0,
+                    pointerProperties =
+                        arrayOf(PointerProperties(0).apply { toolType = TOOL_TYPE_FINGER }),
+                    pointerCoords =
+                        arrayOf(
+                            PointerCoords(x, y).apply {
+                                setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, 0f)
+                                setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, 0f)
+                            }
+                        ),
+                    classification = MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE,
+                )
+            val panMove1 =
+                MotionEvent(
+                    eventTime = 20,
+                    action = ACTION_MOVE,
+                    numPointers = 1,
+                    actionIndex = 0,
+                    pointerProperties =
+                        arrayOf(PointerProperties(0).apply { toolType = TOOL_TYPE_FINGER }),
+                    pointerCoords =
+                        arrayOf(
+                            PointerCoords(x, y - 10f).apply {
+                                setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, 0f)
+                                setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, 10f)
+                            }
+                        ),
+                    classification = MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE,
+                )
+            androidComposeView.dispatchTouchEvent(panDown)
+            androidComposeView.dispatchTouchEvent(panMove1)
+
+            // 2. Remove child mid-pan to trigger relayout and resendMotionEventOnLayout
+            showChild = false
+        }
+
+        // Wait for relayout and the posted resendMotionEventRunnable to execute
+        rule.waitForFutureFrame()
+
+        rule.runOnUiThread {
+            val x = locationInWindow[0] + 10f
+            val y = locationInWindow[1] + 10f
+            val androidComposeView = findAndroidComposeView(container) as AndroidComposeView
+
+            // 3. Send a second pan move after child removal (unconsumed, picked up by parent)
+            val panMove2 =
+                MotionEvent(
+                    eventTime = 40,
+                    action = ACTION_MOVE,
+                    numPointers = 1,
+                    actionIndex = 0,
+                    pointerProperties =
+                        arrayOf(PointerProperties(0).apply { toolType = TOOL_TYPE_FINGER }),
+                    pointerCoords =
+                        arrayOf(
+                            PointerCoords(x, y - 20f).apply {
+                                setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_X_DISTANCE, 0f)
+                                setAxisValue(MotionEvent.AXIS_GESTURE_SCROLL_Y_DISTANCE, 10f)
+                            }
+                        ),
+                    classification = MotionEvent.CLASSIFICATION_TWO_FINGER_SWIPE,
+                )
+            androidComposeView.dispatchTouchEvent(panMove2)
+
+            // Verify the simulated hover event on relayout did not produce an extra PanMove
+            val unconsumedPanMoves = parentEvents.filter { (type, pan) ->
+                type == PointerEventType.PanMove && pan != Offset.Zero
+            }
+            assertThat(unconsumedPanMoves)
+                .containsExactly(PointerEventType.PanMove to Offset(0f, 10f))
         }
     }
 

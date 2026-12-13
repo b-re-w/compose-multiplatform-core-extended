@@ -47,7 +47,6 @@ TARGET_ARTIFACT_ALIASES = {
     "desktop": ("desktop", "jvm"),
     "wasmjs": ("wasm-js", "wasmjs"),
 }
-SPECIAL_JVM_COMPONENTS = {":annotation:annotation", ":collection:collection", ":lifecycle:lifecycle-common"}
 
 
 def strip_comments(text):
@@ -176,10 +175,6 @@ def read_catalog(path, names):
 def fork_coordinate(project):
     """group, artifact of a project path, as JetBrainsPublication.mavenGroupFor and the name say."""
     artifact = project.rsplit(":", 1)[1]
-    if project == ":annotation:annotation":
-        return FORK_GROUP + "annotation-internal", artifact
-    if project == ":collection:collection":
-        return FORK_GROUP + "collection-internal", artifact
     parent = project.rsplit(":", 1)[0]
     if project.startswith(":compose:"):
         return FORK_GROUP + parent[len(":compose:"):].replace(":", "."), artifact
@@ -324,11 +319,9 @@ def check(bundle, catalog, platforms, coordinates=None, skip=(), amper_projects=
             if target.lower() in skipped:
                 continue
             aliases = TARGET_ARTIFACT_ALIASES.get(target.lower(), (target.lower(),))
-            if project in SPECIAL_JVM_COMPONENTS and target == "Desktop":
-                aliases = ("jvm",) + aliases  # the first alias is the one the message names
             if not any((group, f"{artifact}-{alias}") in index for alias in aliases):
                 problems.append(f"{where}: no {artifact}-{aliases[0]} component for {target}, which upstream publishes")
-            elif not lists_target(variants, target) and not (project in SPECIAL_JVM_COMPONENTS and lists_target(variants, "jvm")):
+            elif not lists_target(variants, target):
                 problems.append(f"{where}: {artifact}-{aliases[0]} is in the bundle but the root has no {target} variant for a consumer to find it by")
 
     for project in amper_projects:

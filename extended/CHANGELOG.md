@@ -7,6 +7,299 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** The macOS windows report the plain title bar's height with their caption:
+  `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
+  (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
+  release (`NSWindow.frameRectForContentRect:styleMask:`), so content that clears only the bar
+  can start below it under a unified toolbar too (compose-rust#1223, FR-19.10). It is measured,
+  not a constant; it is null on Windows and Linux. `dxc_native_window_title_bar` now fills seven
+  floats, the seventh this height: a caller's buffer must hold seven.
+
+- **Fix.** A Kotlin/Native macOS window draws its first frame as it opens
+  (`MacosWindow.setContent`), not on its display clock's first tick, so it is never blank
+  until the clock first fires; embedders no longer call `ComposeWindowHost.drawFrame()` after
+  `setContent` themselves (compose-rust t32c, `docs/frame-clock.md`).
+
+- **Fix.** On the Kotlin/Native macOS window, a native view's frame and visible region set
+  before the view is attached are kept and applied when it is attached
+  (`MacosNativeViews.attach`). They were dropped, so a view attached after the scene had laid
+  out stayed unplaced while the scene stood still.
+
+- **Breaking.** The Windows window has one route, DirectComposition; the GDI route and its
+  `DXC_DCOMP` switch are removed (compose-rust #1175). On the GDI route a size change reached
+  DWM as two updates, the rectangle and then the copy, and about one drag step in a hundred
+  showed a frame of the previous size (compose-rust#926); a DirectComposition step commits its
+  frame and size together. The fork's minimum, Windows 10 1809, has everything the route needs
+  (Windows 8.1). Where DirectComposition cannot be set up, `dxc_native_window_open` now fails
+  with 13 and an error on standard error (`compose-rust: dcomp: error: ...`) instead of opening a
+  GDI window, on the Kotlin/Native and GraalVM paths alike. `DXC_RESIZE_SWAPCHAIN`,
+  `DXC_RESIZE_HIDE_EARLY`, `DXC_SURFACE_RETURN` and `DXC_PREDRAW_FLUSH`, which named the GDI
+  route's swapchain child, are gone too. The resize probe's gates the GDI route had (the bounds
+  judge, the judged drags at 2 %, every drag settling within 2 px) are now DirectComposition's.
+
+- **Fix.** A maximise, restore or snap on the Windows window no longer shows a frame of
+  another size (#319). Windows hands out the resize token that binds a commit to the window's
+  rectangle only inside the size-move loop; every other size change reached DWM as two
+  changes, the commit and the rectangle, a composition apart (run 47352794065: on windows-2025
+  the new frame cut to the old rectangle, on windows-2022 the old picture at the new origin).
+  Now every size change, edge drags included, is painted into the window's GDI redirection
+  surface in `WM_SIZE`, which DWM resizes together with the window (the old GDI route measured
+  0 and 1 of 114 maximise and restore frames wrong, run 47307919692); at rest frames go to the
+  DirectComposition visual. The handoffs show the same picture at the same size on both sides:
+  to the redirection surface before the window takes the size, back to the visual in the
+  commit of a frame of the new size. Outside a drag that happens before the window takes the
+  size, in `WM_NCCALCSIZE`: the frame is drawn, written into the composition surface, DWM is
+  waited for once (`DwmFlush`), and the visual comes back in a commit that is not waited for,
+  issued from build 22000 8 ms before DWM's next composition and below it right after the
+  `DwmFlush` (run 48247728480: 0 wrong of 96 each way on its own build, 5 and 9 the other way).
+  The rectangle follows in about 1.5 ms, so the commit cannot land in the old rectangle and is
+  on its way when DWM first composes the new one, which DWM otherwise showed with the old
+  picture (run 48230774346, states
+  runs: 0 of 96 size changes wrong on windows-2022 and 5 of 96 on windows-2025, against 5 and
+  19 of 192 with the visual back after `WM_SIZE`). The posted return to the visual is gone. The window keeps its redirection bitmap. The
+  one-colour backing behind the frame (`DXC_DCOMP_BACKING`) is gone; it hid part of the fault
+  from the probe and was not its cause. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`,
+  `DXC_DCOMP_DRAG`, `DXC_DCOMP_DRAG_NO_TAKEN_WAIT` and `DXC_DCOMP_DRAG_RULE`, the commit orders
+  this replaces, are gone. The synchronized commit (the interop compositor's device, the resize
+  token, `DXC_DCOMP_SYNC`) is gone too: a size change commits nothing, so it had nothing left to
+  carry. The probe gates the frames at each handoff. Below build 22000 (Server 2022, Windows
+  10) about one handoff to the visual in 200 still shows a wrong frame with the immediate commit
+  (9 of 1898 over four windows-2022 runs; any deliberate delay was 25 to 40 times worse,
+  probe-11), which is accepted: there the gate allows at most 1 wrong frame and 1 wrong handoff
+  in each states run, by the build the window logs, and the strip and bounds gates do not count
+  that frame again; from build 22000 it allows none (README, "What remains below build 22000").
+
+- **Breaking.** The Windows window has one drawing path: no environment variable chooses how it
+  draws, commits or waits. `DXC_DCOMP_COMMIT`, `DXC_DCOMP_SHRINK_WAIT`, `DXC_DCOMP_DRAG`,
+  `DXC_DCOMP_SURFACES`, `DXC_DCOMP_UPLOAD`, `DXC_DCOMP_BACKING`, `DXC_DCOMP_DRAG_RULE`,
+  `DXC_DCOMP_DRAG_NO_TAKEN_WAIT`, `DXC_DCOMP_SYNC`, `DXC_DRAG_FLUSH`, `DXC_DRAG_PREDRAW`,
+  `DXC_RESIZE_PREDRAW`, `DXC_RESIZE_PRIORITY` and `DXC_D3D12_WARP` are no longer read, and their non-default ways
+  (the hold of a shrinking drag step among them) are deleted; each default is the path, so a
+  window that set none of them draws as before. The window logs the path once it opens
+  (`compose-rust: dcomp: one path:`). The remaining
+  variables only log, measure or drive the probe (README, "One path, no switches").
+  Resize frames are always drawn on the CPU: `dxc_native_set_raster_resize` and Kotlin's
+  `Win32Loop.setRasterResize` (and the GraalVM window's `setRasterResize`) are deleted with the
+  GPU way of drawing a size change, which a renderer that never called them took. On probe-8
+  (run 48623975010) that way showed the old picture in 7 of 47 and 18 of 58 frames on
+  windows-2025 and 11 of 40 and 20 of 61 on windows-2022; the CPU frames, gated in the same run,
+  took a median 0.9 ms and at most 16.4 ms to draw (README, "One path, no switches").
+  The Direct3D 12 adapter is chosen on its own: a hardware one where any makes a device, WARP
+  otherwise (a VM or a machine with no GPU, which before needed `DXC_D3D12_WARP=1` and
+  otherwise failed to open), logged as `compose-rust: d3d12: adapter: ...`. The Microsoft
+  Basic Render Driver, which the GitHub Windows runners list without the software flag, counts
+  as no hardware adapter.
+
+- **Feature.** A combobox, its list box and its options reach every screen reader with the
+  active option: UIA `ComboBox` / `List` / `ListItem` with a `SelectionItem_ElementSelected` event
+  on the active option, AT-SPI `ROLE_COMBO_BOX` / `ROLE_LIST_BOX` / `ROLE_LIST_ITEM` with
+  `active-descendant-changed`, web `role="combobox"` / `listbox` / `option` with
+  `aria-expanded` and `aria-activedescendant`, and macOS `AXSelectedChildren` and
+  `AXLinkedUIElements` in both macOS windows. One rule in common (`activeOptionIndex`) decides the option from the
+  combobox's value; see `window/docs/combobox-accessibility.md` (#419, DarkPyonix/compose-rust#942).
+  On Windows a UI Automation client reads a real window's combobox, list box and options and
+  the `SelectionItem_ElementSelected` event in CI (`win32_uia_combobox_gate`).
+
+- **Fix.** `MacosWindow.onFrameRendered` has one meaning on every path: the scene's frame, from
+  the canvas handed to the scene to its drawing flushed and submitted. A display-clock frame used
+  to count from before `nextDrawable` to after the present, the compositor's wait included
+  (2.6-17.6 ms medians against 0.06-0.37 ms for the same scene), so numbers from the two paths
+  could not be compared. (compose-rust fork ask t32b)
+
+- **Feature.** A masked text field is treated as one (#416; its accessibility is #392). The scene
+  reads `ImeOptions.keyboardType` (Password or NumberPassword) when a field's input session starts
+  and calls the new `WindowPlatform.setMaskedTextInput(true)`, then `false` when it ends. The
+  macOS windows (Kotlin/Native and GraalVM) turn on `EnableSecureEventInput` and keep the input
+  method off (ASCII-capable sources only, no marked text) while it is on, and the GraalVM
+  window's Edit > Cut and Copy are disabled. The Windows edit menu takes `DXC_EDIT_MENU_MASKED`
+  (`EditMenuState(masked = true)`), which greys Cut and Copy. See
+  `window/docs/masked-text-field.md`.
+
+### Building the fork
+
+- **Fix.** The fork's scripts download from Maven Central through the mirror the build names,
+  like its Gradle and Kotlin toolchain builds: `skiko/build-skiko-mingw.sh` takes skiko's root
+  files from `COMPOSE_MAVEN_MIRROR`, and `window/kotlin` and `window/kotlin.bat` take the
+  Kotlin/Native prebuilt from `KOTLIN_DEFAULT_MAVEN_CENTRAL_URL`, each falling back to
+  repo1.maven.org only when it is not set. repo1 answered compose-rust TRAIN 32's Windows
+  static kit with 429. The mirror holds every file these ask for.
+
+### Design systems (`org.thisisthepy.compose.designsystem`)
+
+- **New.** `ColorRole.StackFrameHighlight` and `ColorRole.FocusedStackFrameHighlight` (compose-rust's 47 and
+  48, ordinals 46 and 47, after `HoverHighlight`), the see-through highlight behind a debugger's paused stack frame line
+  and its focused frame (compose-rust #1082). Every system takes Code-OSS's own
+  `editor.stackFrameHighlightBackground` (`0x33FFFF66` light, `0x33FFFF00` dark) and
+  `editor.focusedStackFrameHighlightBackground` (`0x73CEE7CE` light, `0x4D7ABD7A` dark), as
+  ARGB. Liquid Glass takes Cupertino's. (#415)
+
+## 1.13.0-rc01-ext.2 (2026-12-05)
+
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Fix.** Opening a link on the desktop no longer reaches `java.awt.Desktop` when the toolkit is
+  off. `createPlatformUriHandler()` returns `DesktopUriHandler` only when
+  `ExtendedAwt.available`; otherwise `CommandUriHandler`, which runs `xdg-open`, `open` or
+  `rundll32 url.dll,FileProtocolHandler`. A GraalVM native image built with `-Dcompose.awt=false`
+  no longer fails on Linux (`ParsingError` in `Desktop.isDesktopSupported`) or on macOS
+  (forbidden `java.awt.Component`) when a text link is clicked. (#403, DarkPyonix/compose-rust#1176)
+- **Feature.** An embedder can scroll by the mouse wheel as a scrollable does:
+  `mouseWheelScrollDelta(event, bounds)` gives the delta and `MouseWheelScrollRun(node, dispatch)`
+  runs a wheel run to its end, both `@InternalFoundationApi` (#371, #377).
+- **Fix.** A trackpad pull at a scrollable's edge reaches nested scroll (`onPostScroll`) and the
+  `OverscrollEffect`, as a touch drag does; the wheel is unchanged (#372, #378,
+  DarkPyonix/compose-rust#1116).
+
+### Window modules (`org.thisisthepy.compose.window`)
+
+- **Feature.** A trackpad scroll is a pan with a lift: the macOS windows (Kotlin/Native and
+  GraalVM) and the Windows window send `WindowEvent.PAN_START`, `PAN_MOVE` and `PAN_END` (25, 26,
+  27) instead of `SCROLL`, and the scene hands them to Compose as `PanStart`, `PanMove` and
+  `PanEnd` at the pointer, so a scrollable moves with the fingers and flings on the lift. macOS
+  reads NSEvent's `phase` and drops the momentum after the lift (it no longer scrolls a second
+  time); the decision is common's `appKitScroll`, used by both windows (the GraalVM window's
+  queue carries a raw `scrollWheel:` record, kind 64, decided at drain). Windows reads a precision
+  touchpad through DirectManipulation (`c/win32_direct_manipulation.cpp`, `c/win32_pan.h`); DirectManipulation is on every supported Windows, so a failure to set it up is an error: the window
+  logs `compose-rust: error: DirectManipulation <call> failed hr=0x<hr>; trackpad stays SCROLL` once, and the touchpad stays `SCROLL`. A mouse wheel is `SCROLL` as before, and Linux X11 is unchanged. Consumers that link
+  `dxc_win32_window.lib` themselves add `win32_direct_manipulation.obj`. See
+  `window/docs/trackpad-pan.md`. (#401, DarkPyonix/compose-rust#1116)
+
+- **Feature.** The Windows window has the system media transport controls: the media keys and
+  the Now Playing flyout (`c/win32_media_controls.c`, `dxc_media_controls_*`), for both the
+  Kotlin/Native cinterop and the GraalVM image (`Win32MediaControls`, `@InternalWindowApi`).
+  The application starts them once its window is shown, gives them what plays, and drains
+  play, pause, seek and skip presses on its UI thread after the wake it registered with
+  `dxc_media_controls_set_wake`. Nothing changes for an application that does not call them.
+  (DarkPyonix/compose-rust#1168)
+
+- **Feature.** The Windows window says when it cannot be seen: `WindowEvent.WINDOW_HIDDEN` when it
+  is minimised or its session is locked, and `WindowEvent.WINDOW_SHOWN` when it is restored or
+  maximised and unlocked again, with the reasons (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`) in
+  `keyCode`. Both the Kotlin/Native and the GraalVM window send them, from the one C window. It reports
+  the window's state only: under FR-96 a desktop player keeps playing while its window is hidden
+  or minimised (only iOS and Android pause in the background). The session lock comes from `WTSRegisterSessionNotification`, loaded from
+  `wtsapi32.dll` by name (nothing new to link) and unregistered when the window is destroyed (#387).
+- **Fix.** The Kotlin/Native X11 window's `pump(ms)` also waits on the default GLib main
+  context and dispatches what it has ready in the same call, after the X read and before
+  delivery, so a WebKitGTK view's events (load finished, script messages) are no longer a turn
+  late (#358). GLib is found with `dlopen(RTLD_NOLOAD)` and used only when the process has
+  loaded it; it is not linked, and without it the pump is unchanged. A pump from inside a GLib
+  callback does not iterate GLib again, and a context another thread owns is left alone. An
+  application that links `native-linux` links `-ldl -lpthread` (empty on glibc 2.34 and later).
+- **Feature.** Both X11 windows, Kotlin/Native and GraalVM, take
+  `pump(timeoutMillis, extraDescriptors: IntArray)`: the descriptors join the same poll as the X
+  connection with `POLLIN`, a readable one ends the wait, and the pump never reads them. This is
+  what an app loop waits on a WebView host's `pollDescriptors()` with (compose-rust #1127).
+  `pump(timeoutMillis)` is the same call with no descriptors. The GraalVM C library exports
+  `dxc_native_pump_fds(double, int32_t *fds, int32_t count)`, which `dxc_native_pump` now
+  delegates to; its wait is a `poll` rather than a `select`, so a descriptor above
+  `FD_SETSIZE` is waited on too.
+- **Feature.** The GraalVM X11 window places native views, as the Kotlin/Native one does:
+  `X11Window.nativeViews`, over linux-shared's `x11_native_views.c` bound with `@CFunction`
+  (#362). A native image with `graalvm-linux` compiles that file in and links `-lXext` beside
+  `-lX11 -lGL`; `-lXext` is required, for the SHAPE calls, and the server needs SHAPE 1.1, as on
+  Kotlin/Native. Focus is what the server says: a view taking the focus no longer unfocuses the
+  window, and `onFocusChanged` and `isKey` follow the top-level window. `close` detaches every
+  view, in the order attached, before the window closes, and `parentHandle` is 0 after it.
+- **New.** The OS webview host (`docs/webview-host.md`, #332). `common` has `WebViewHost`,
+  `WebView` and the page's bridge script (`window.darkpyonix.postMessage` and its `message`
+  event). The new module `apple-webview` (`apple-webview`) has `AppleWebViewHost`,
+  the system's WKWebView, one body of Kotlin for macOS and iOS. Its view goes in a native view slot with `NativeViews.attach`. Custom
+  schemes may be answered later, from any thread, and the bridge works only for the
+  application's own origins.
+- **New.** `windows-webview` (`org.thisisthepy.compose.window:windows-webview`): the webview
+  host on Windows, `WindowsWebViewHost`, on WebView2 in a child window that goes in a native view
+  slot. Its C++ is linked with `WebView2LoaderStatic.lib` (`fetch-webview2-sdk.sh`), so no
+  loader DLL ships beside the application. Tab out of a page and its title are now taken from
+  any page; messages still only from the application's own.
+- **New.** Android in the webview host: `android-webview` (`AndroidWebViewHost`), the
+  android.webkit.WebView under the same `NativeWebViewHost`, with androidx.webkit 1.17.1;
+  `common` builds for Android too.
+- **New.** The webview host on the native image: `graalvm/graalvm-webview`
+  (`org.thisisthepy.compose.window:graalvm-webview`), `GraalWebViewHost`, calls every system's
+  webview C by name. The three systems now share one C contract, `dxc_webview.h` (with a view tag
+  in every callback, and `pump`/`poll_fds` everywhere), and WKWebView is Objective-C
+  (`apple_webview.m`) under common's `NativeWebViewHost` on Kotlin/Native too.
+- **New.** iOS in the webview host: `apple-webview` (was `native/macos-webview`, not yet
+  released) builds the same `AppleWebViewHost` (was `MacosWebViewHost`) for `iosArm64` and
+  `iosSimulatorArm64`; `common` builds for both too.
+- **Change.** `apple-webview` no longer links WebKit (#384, for compose-rust #1127 NFR-2): the
+  first host opens it with `dlopen` and finds its classes by name, so an application on macOS
+  or iOS that links the module but makes no webview never loads WebKit. If WebKit cannot be
+  loaded, creating the host throws an `IllegalStateException` that says why. A native image
+  that compiles `apple_webview.m` drops `-framework WebKit` from its link too.
+- **New.** `linux-webview` (`org.thisisthepy.compose.window:linux-webview`): the webview host on
+  Linux, `LinuxWebViewHost`, on WebKitGTK 4.1 in a GtkPlug that goes in a native view slot.
+  GTK, WebKitGTK and libsoup are opened with `dlopen`; the window loop waits on
+  `pollDescriptors()` and calls `pump()` while a view lives. Windows and Linux share one C
+  contract and one Kotlin layer above it, common's `NativeWebViewHost`.
+- **Feature.** The GraalVM Windows window places native views, as the Kotlin/Native one does:
+  `Win32GraalWindow.nativeViews`, over the same `dxc_native_view_*` C. `Win32GraalWindow.close`
+  detaches every view, in the order attached, before it destroys the window, and
+  `parentHandle` is 0 after it (#363).
+- **Fix.** Native views in the Kotlin/Native X11 window follow the common contract (#361). Each
+  view sits in a container window of the window's own, which clips it without resizing it and
+  is shaped around the holes, for drawing and for the pointer; placement waits for the frame
+  to be presented; focus is what the server says (`XGetInputFocus`), so focus moving into a
+  view no longer unfocuses the window; the pointer crossing into a view gives the scene
+  `POINTER_EXIT`, and a hole gives it `POINTER_ENTER`. An X error on a view the caller
+  destroyed no longer ends the process. The server needs SHAPE 1.1: without it `attach`
+  refuses every view and says so once on standard error. Building the module needs
+  `X11/extensions/shape.h` (libXext's development headers). `parentHandle` is 0 after `close`.
+- **Change.** The X11 native views' requests and their error trap are one C file,
+  `extended/window/linux-shared/c/x11_native_views.c`, which `native-linux` compiles into its klib
+  and the GraalVM X11 window compiles into its image (#374). An application that links
+  `native-linux` links `-lX11 -lXext`; `-lXext` is required, for the SHAPE calls. The trap is one
+  X error handler per process that chains to the one before it.
+- **Fix.** A Kotlin/Native X11 native view whose holes cover all of it no longer shows whole: its
+  container's drawing and input shapes are empty, as the GraalVM window's are (#379). The empty
+  shape now reaches `dxc_native_view_place` as a non-NULL buffer with a count of 0, which its
+  header documents apart from NULL, which clears the shape.
+- **Change.** The slot logic of native views is common's, `NativeViewSlots` over a small
+  backend, marked `@InternalWindowApi` (an opt-in that is an error): what the platform layers
+  share and do not promise. `Win32NativeWindow.nativeViews` is typed `NativeViews` (#363).
+- **Removed.** `WindowsNativeViews` and `Win32NativeViewsBackend` (windows-shared), public types
+  with no caller outside this repository. Use the `NativeViews` interface that
+  `Win32NativeWindow.nativeViews` and `Win32GraalWindow.nativeViews` return; `attached` and
+  `detachAll` are the window's own business now, done on close (#363).
+- **Feature.** The GraalVM macOS window places native views, as the Kotlin/Native one does:
+  `nativeViews` slots above the scene, on a plain root view that holds the Metal view (#364, #380).
+- **Performance.** While a screen reader listens, the scene tells it only what changed: a
+  semantics change describes that owner's tree again, a layout change only the nodes under it,
+  and a frame with neither describes nothing (`WindowPlatform.updateAccessibility`).
+  `AccessibilityCache` is removed, and `describeForReaders()` loses its unused `drew` argument
+  (#367, #370, DarkPyonix/compose-rust#1148).
+- **Fix.** The macOS Kotlin/Native window draws from one clock per window, the display's
+  (`WindowPlatform.drawsOnDisplayClock`), so an animation no longer draws faster than the
+  display refreshes (#365, #366, DarkPyonix/compose-rust#1144).
+- **Removed.** The macOS window's own semantics walk (`NativeSemantics` and its helpers), which
+  nothing called. `DeclaredElementRoles` stays (#369).
+- **Fix.** The macOS vertical resize probe accepts only a full-height marker square, not a sliver
+  caught mid-step (#393, #394).
+
+### Building the fork
+
+- **Fix.** Node comes from nodejs.org and Yarn from its GitHub releases, and from nowhere else, so
+  Maven Central's `429 Too Many Requests` no longer fails the Web builds (#376, #391).
+- **Fix.** `extended/skiko/build-skiko-mingw.sh` no longer overflows the stack in
+  `maven-mirror.init.gradle`: the Centrals it adds back are known by identity, not name (#352).
+
+## 1.13.0-rc01-ext.1 (2026-12-03)
+
+### Base and coordinates
+
+- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
+  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
+  consumer moves its one version and builds with Kotlin 2.4.20.
+- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
+  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
+  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
+  fork ships, Linux and MinGW included.
+- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
+  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+
+### Window modules (`org.thisisthepy.compose.window`)
+
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the
@@ -119,10 +412,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the content's rectangle on the screen with the control placed from its top
   (`axScreenRect`), whatever the parent view's flip. The GraalVM window converts through its
   own flipped view and was right. (DarkPyonix/compose-rust#937)
-
-## 1.11.1-ext.6 (2026-11-23)
-
-### Window modules (`org.thisisthepy.compose.window`)
 
 - **Change.** The Windows window's toasts no longer call `compose_rust_renderer_request_frame`,
   a renderer's symbol every application had to define (EXT-WIN-13). An application gives

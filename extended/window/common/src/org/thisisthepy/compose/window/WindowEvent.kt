@@ -66,8 +66,9 @@ data class WindowEvent(
         const val POINTER_DOWN = 2
         const val POINTER_UP = 3
         /**
-         * A turn of the wheel or a swipe on a trackpad. [x] and [y] carry its travel, not a
-         * place: the scene scrolls what is under the pointer's last place.
+         * A turn of the wheel, or a swipe on a trackpad where the window has no pan for it
+         * ([PAN_START]). [x] and [y] carry its travel, not a place: the scene scrolls what is
+         * under the pointer's last place.
          *
          * The travel is in lines, the convention of AWT's wheel rotation and of a Compose
          * scroll delta: a positive [y] asks for what is below (the content moves up) and a
@@ -77,7 +78,7 @@ data class WindowEvent(
          *
          * | Window | What the window layer sends | Foundation config, line distance |
          * |---|---|---|
-         * | macOS, Kotlin/Native and GraalVM | AppKit's `scrollingDelta` negated (it already follows natural scrolling): lines for a wheel, points / 10 for a trackpad | `MacOsScrollConfig` / desktop `MacOSCocoaConfig`: 10 dp |
+         * | macOS, Kotlin/Native and GraalVM | AppKit's `scrollingDelta` negated (it already follows natural scrolling): lines for a wheel, points / 10 for a precise device with no phase; a trackpad gesture, which has a phase, is a [PAN_START] instead | `MacOsScrollConfig` / desktop `MacOSCocoaConfig`: 10 dp |
          * | Windows, Kotlin/Native and GraalVM (one C window) | `WM_MOUSEWHEEL` delta / 120 × lines a notch (`SPI_GETWHEELSCROLLLINES`), negated, since Win32 counts a turn away from the reader as positive; `WM_MOUSEHWHEEL` the same, not negated, since right is positive on both sides; fractions of a notch kept | `WindowsScrollConfig` / desktop `WindowsWinUIConfig`: a twentieth of the scrolled side |
          * | X11, Kotlin/Native and GraalVM | three lines a notch: button 4 -y, 5 +y, 6 -x, 7 +x (no XInput2 smooth scrolling) | `LinuxScrollConfig` / desktop `LinuxGnomeConfig`: the square root of the scrolled side in pixels |
          *
@@ -209,6 +210,62 @@ data class WindowEvent(
          */
         const val FLAGS_CHANGED = 24
 
+        /**
+         * A trackpad's fingers went down and began to scroll (#401). [x] and [y] are 0. Every
+         * [PAN_START] is closed by exactly one [PAN_END] before the next one, and a [PAN_MOVE] or
+         * [PAN_END] comes only after its gesture's start. A mouse wheel stays [SCROLL] and may
+         * come between pan records. The scene sends it to Compose as `PanStart` at the pointer.
+         *
+         * | Window | Where a pan comes from |
+         * |---|---|
+         * | macOS, Kotlin/Native and GraalVM | `scrollWheel:` with an NSEvent `phase` ([AppKitScrollGesture]); momentum (`momentumPhase`) is dropped, Compose flings on [PAN_END] |
+         * | Windows, Kotlin/Native and GraalVM (one C window) | a precision touchpad's contact handed to a DirectManipulation viewport (`win32_pan.h`); a window where DirectManipulation could not be set up keeps the wheel messages Windows synthesizes, which are [SCROLL] |
+         * | X11 | never: X11 has no lift for a two-finger scroll, a trackpad stays [SCROLL] |
+         *
+         * See docs/trackpad-pan.md.
+         */
+        const val PAN_START = 25
+
+        /**
+         * One step of a trackpad pan: [x] and [y] are this step's offset in scene pixels (points ×
+         * backing scale on macOS, client pixels on Windows), with the sign of [SCROLL]: a positive
+         * [y] asks for what is below, so the content moves up. The OS has already applied the
+         * user's natural scrolling setting. Never [TIME_UNKNOWN]: Compose's fling after the lift is
+         * measured from these times.
+         */
+        const val PAN_MOVE = 26
+
+        /** The fingers lifted: the pan of the last [PAN_START] is over. [x] and [y] are 0. */
+        const val PAN_END = 27
+
+        /**
+         * FR-96: the window can no longer be seen, though it is still open. `keyCode` holds the
+         * reasons as [HIDDEN_MINIMISED] and [HIDDEN_SESSION_LOCKED] bits ([hiddenReasons]).
+         *
+         * Sent when the first reason begins, and followed by [WINDOW_SHOWN] when the last one
+         * ends; a second reason beginning while the window is already hidden sends nothing. It
+         * reports what the window is, not what to do: FR-96 keeps a desktop or web player
+         * playing while its window is hidden or minimised (only iOS and Android pause when
+         * the application goes to the background), so a player does not pause on it.
+         *
+         * | Window | Hidden when |
+         * |---|---|
+         * | Windows, Kotlin/Native and GraalVM (one C window) | `WM_SIZE` `SIZE_MINIMIZED` (shown again on `SIZE_RESTORED` / `SIZE_MAXIMIZED`); `WM_WTSSESSION_CHANGE` `WTS_SESSION_LOCK` (shown again on `WTS_SESSION_UNLOCK`), registered with `WTSRegisterSessionNotification` |
+         * | macOS, X11 | not sent: macOS reports hiding as the application's own state |
+         *
+         * 25 to 27 are the trackpad pan's ([PAN_START], [PAN_MOVE], [PAN_END]).
+         */
+        const val WINDOW_HIDDEN = 28
+
+        /** FR-96: the window can be seen again after [WINDOW_HIDDEN]; `keyCode` is 0. */
+        const val WINDOW_SHOWN = 29
+
+        /** A [WINDOW_HIDDEN] reason: the window is minimised. */
+        const val HIDDEN_MINIMISED = 1
+
+        /** A [WINDOW_HIDDEN] reason: the session the window is in is locked. */
+        const val HIDDEN_SESSION_LOCKED = 2
+
         @Suppress("FunctionName")
         fun NativeViewFocusIn(id: Int): WindowEvent = WindowEvent(
             kind = NATIVE_VIEW_FOCUS_IN, x = 0f, y = 0f, buttons = 0, modifiers = 0,
@@ -230,4 +287,13 @@ data class WindowEvent(
 
     /** The multiplier a [TEXT_SCALE_CHANGED] event carries. */
     val textScale: Float get() = x
+
+    /** True for [WINDOW_HIDDEN]. */
+    val isWindowHidden: Boolean get() = kind == WINDOW_HIDDEN
+
+    /** True for [WINDOW_SHOWN]. */
+    val isWindowShown: Boolean get() = kind == WINDOW_SHOWN
+
+    /** What hides the window, as [HIDDEN_MINIMISED] and [HIDDEN_SESSION_LOCKED] bits; 0 on [WINDOW_SHOWN]. */
+    val hiddenReasons: Int get() = if (kind == WINDOW_HIDDEN || kind == WINDOW_SHOWN) keyCode else 0
 }

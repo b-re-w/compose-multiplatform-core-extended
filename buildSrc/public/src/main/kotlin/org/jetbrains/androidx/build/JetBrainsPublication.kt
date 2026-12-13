@@ -25,40 +25,12 @@ import org.gradle.api.Project
  * building the JetBrains fork of AOSP.
  */
 object JetBrainsPublication {
-    private const val COMPATIBILITY_STUB_PROJECT_SUFFIX = "-compatibility-stub"
     private const val ANDROIDX_GROUP_PREFIX = "androidx."
-
-    /**
-     * Every group this fork publishes starts with this. Nothing it builds goes out under a
-     * JetBrains group: an artifact under `org.jetbrains.compose` that JetBrains did not build
-     * is one a consumer cannot tell apart from the real thing, and one that silently replaces
-     * it whenever both are in a dependency graph.
-     */
-    const val FORK_GROUP_PREFIX = "org.thisisthepy.compose."
-
-    /**
-     * Where the libraries JetBrains publishes as `org.jetbrains.androidx.<library>` go:
-     * `org.thisisthepy.compose.androidx.<library>`. The `androidx` part is kept so that the
-     * mapping stays mechanical in both directions, and so that `window`, `navigation` or
-     * `savedstate` can never collide with a Compose group of the same name.
-     */
-    private const val FORK_ANDROIDX_GROUP_PREFIX = FORK_GROUP_PREFIX + "androidx."
-    private const val FORK_ANNOTATION_GROUP = FORK_GROUP_PREFIX + "annotation-internal"
-    private const val FORK_COLLECTION_GROUP = FORK_GROUP_PREFIX + "collection-internal"
-
-    // The groups JetBrains publishes the same projects under. Still recognised, because
-    // published JetBrains artifacts keep turning up as external dependencies.
     private const val JETBRAINS_COMPOSE_GROUP_PREFIX = "org.jetbrains.compose."
     private const val JETBRAINS_FORK_GROUP_PREFIX = "org.jetbrains.androidx."
-    private const val JETBRAINS_ANNOTATION_GROUP = JETBRAINS_COMPOSE_GROUP_PREFIX + "annotation-internal"
-    private const val JETBRAINS_COLLECTION_GROUP = JETBRAINS_COMPOSE_GROUP_PREFIX + "collection-internal"
 
     val libraryToComponents = mapOf(
         "COMPOSE" to listOf(
-            // publish for compatibility
-            ComposeComponent(":annotation:annotation", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.ANDROID),
-            ComposeComponent(":collection:collection", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.ANDROID),
-
             ComposeComponent(":compose:animation:animation"),
             ComposeComponent(":compose:animation:animation-core"),
             ComposeComponent(":compose:animation:animation-graphics"),
@@ -66,7 +38,6 @@ object JetBrainsPublication {
             ComposeComponent(":compose:foundation:foundation-layout"),
             ComposeComponent(":compose:material:material"),
             ComposeComponent(":compose:material:material-navigation"),
-            ComposeComponent(":compose:material:material-icons-core"),
             ComposeComponent(":compose:material:material-ripple"),
             ComposeComponent(":compose:runtime:runtime", supportedPlatforms = ComposePlatforms.ALL),
             ComposeComponent(":compose:runtime:runtime-saveable", supportedPlatforms = ComposePlatforms.ALL),
@@ -137,8 +108,8 @@ object JetBrainsPublication {
             ),
             ComposeComponent(":lifecycle:lifecycle-viewmodel-savedstate", supportedPlatforms = ComposePlatforms.ALL),
             ComposeComponent(":lifecycle:lifecycle-runtime-compose", supportedPlatforms = ComposePlatforms.ALL),
-            ComposeComponent(":lifecycle:lifecycle-viewmodel-compose"),
-            ComposeComponent(":lifecycle:lifecycle-viewmodel-navigation3"),
+            ComposeComponent(":lifecycle:lifecycle-viewmodel-compose", supportedPlatforms = ComposePlatforms.ALL),
+            ComposeComponent(":lifecycle:lifecycle-viewmodel-navigation3", supportedPlatforms = ComposePlatforms.ALL),
         ),
         "NAVIGATION" to listOf(
             ComposeComponent(":navigation:navigation-compose"),
@@ -149,14 +120,11 @@ object JetBrainsPublication {
             ComposeComponent(":navigation3:navigation3-ui"),
         ),
         "NAVIGATION_EVENT" to listOf(
-            ComposeComponent(":navigationevent:navigationevent-compose"),
+            ComposeComponent(":navigationevent:navigationevent-compose", supportedPlatforms = ComposePlatforms.ALL),
         ),
         "SAVEDSTATE" to listOf(
             ComposeComponent(":savedstate:savedstate", supportedPlatforms = ComposePlatforms.ALL),
             ComposeComponent(":savedstate:savedstate-compose", supportedPlatforms = ComposePlatforms.ALL),
-        ),
-        "WINDOW" to listOf(
-            ComposeComponent(":window:window-core", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE),
         ),
     )
 
@@ -173,30 +141,6 @@ object JetBrainsPublication {
     }
 
     fun mavenGroupFor(projectPath: String): String = when {
-        projectPath == ":annotation:annotation" -> FORK_ANNOTATION_GROUP
-        projectPath == ":collection:collection" -> FORK_COLLECTION_GROUP
-        projectPath.startsWith(":compose:") ->
-            FORK_GROUP_PREFIX + projectPath
-                .removePrefix(":compose:")
-                .substringBeforeLast(":")
-                .replace(":", ".")
-        projectPath.startsWith(":") ->
-            FORK_ANDROIDX_GROUP_PREFIX + projectPath
-                .removePrefix(":")
-                .substringBeforeLast(":")
-                .replace(":", ".")
-        else -> error("Unknown group replacement for projectPath=$projectPath")
-    }
-
-    /**
-     * The upstream JetBrains group under which JetBrains publishes [projectPath].
-     * Used for capability conflict resolution when external JetBrains artifacts pull in
-     * transitive dependencies on `org.jetbrains.compose.*` or `org.jetbrains.androidx.*`
-     * that correspond to local projects in this fork.
-     */
-    fun jetBrainsUpstreamGroupFor(projectPath: String): String = when {
-        projectPath == ":annotation:annotation" -> JETBRAINS_ANNOTATION_GROUP
-        projectPath == ":collection:collection" -> JETBRAINS_COLLECTION_GROUP
         projectPath.startsWith(":compose:") ->
             JETBRAINS_COMPOSE_GROUP_PREFIX + projectPath
                 .removePrefix(":compose:")
@@ -207,25 +151,12 @@ object JetBrainsPublication {
                 .removePrefix(":")
                 .substringBeforeLast(":")
                 .replace(":", ".")
-        else -> error("Unknown upstream group replacement for projectPath=$projectPath")
+        else -> error("Unknown group replacement for projectPath=$projectPath")
     }
-
-    fun isJetBrainsUpstreamGroup(group: String): Boolean =
-        group.startsWith(JETBRAINS_FORK_GROUP_PREFIX) ||
-            group.startsWith(JETBRAINS_COMPOSE_GROUP_PREFIX)
 
     fun projectPathForCoordinates(group: String, name: String): String? = when {
         isAndroidXGroup(group) ->
             ":${group.removePrefix(ANDROIDX_GROUP_PREFIX).replace(".", ":")}:$name"
-        group == FORK_ANNOTATION_GROUP || group == JETBRAINS_ANNOTATION_GROUP ->
-            ":annotation:annotation"
-        group == FORK_COLLECTION_GROUP || group == JETBRAINS_COLLECTION_GROUP ->
-            ":collection:collection"
-        // Before the Compose prefix, which it starts with.
-        group.startsWith(FORK_ANDROIDX_GROUP_PREFIX) ->
-            ":${group.removePrefix(FORK_ANDROIDX_GROUP_PREFIX).replace(".", ":")}:$name"
-        group.startsWith(FORK_GROUP_PREFIX) ->
-            ":compose:${group.removePrefix(FORK_GROUP_PREFIX).replace(".", ":")}:$name"
         group.startsWith(JETBRAINS_COMPOSE_GROUP_PREFIX) ->
             ":compose:${group.removePrefix(JETBRAINS_COMPOSE_GROUP_PREFIX).replace(".", ":")}:$name"
         group.startsWith(JETBRAINS_FORK_GROUP_PREFIX) ->
@@ -235,18 +166,8 @@ object JetBrainsPublication {
 
     fun isAndroidXGroup(group: String): Boolean = group.startsWith(ANDROIDX_GROUP_PREFIX)
 
-    /**
-     * Whether [group] is one of the multiplatform groups that stand in for an `androidx.*`
-     * one: this fork's own, or the JetBrains groups the same projects are published under
-     * upstream. Both are preferred over the `androidx.*` artifact they redirect to.
-     */
     fun isJetBrainsForkGroup(group: String): Boolean =
-        group.startsWith(FORK_GROUP_PREFIX) ||
-            group.startsWith(JETBRAINS_FORK_GROUP_PREFIX) ||
-            group.startsWith(JETBRAINS_COMPOSE_GROUP_PREFIX)
-
-    fun isCompatibilityStubProject(project: Project): Boolean =
-        project.projectDir.name.endsWith(COMPATIBILITY_STUB_PROJECT_SUFFIX)
+        group.startsWith(JETBRAINS_FORK_GROUP_PREFIX) || group.startsWith(JETBRAINS_COMPOSE_GROUP_PREFIX)
 
     val projectPathToComponent: Map<String, ComposeComponent> = libraryToComponents.values
         .flatten().associateBy { it.path }

@@ -2,7 +2,7 @@
 # stability (VersionTest) and the other tests under buildSrc-tests/src/test/java/org/jetbrains.
 # `:buildSrc-tests` is not part of the fork's build (settings.gradle includes the COMPOSE
 # subset only), so extended/compose/buildsrc-tests compiles them against the buildSrc jars the
-# fork's build leaves in out/buildSrc and runs them.
+# fork's build leaves in out/buildSrc-fork and runs them.
 name: Fork buildSrc tests
 
 on:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  # Google's mirror of Maven Central, asked before Central by buildSrc/repos.gradle: Central
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
   # answers runners that share an address with 429 Too Many Requests (fork-train-16).
   COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   JAVA_TOOL_OPTIONS: >-

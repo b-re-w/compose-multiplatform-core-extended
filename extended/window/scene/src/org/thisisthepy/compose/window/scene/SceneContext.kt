@@ -16,11 +16,15 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.platform.Clipboard
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformTextInputMethodRequest
+import androidx.compose.ui.platform.TaskDispatchers
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.platform.WindowInfo
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntSize
 import androidx.navigationevent.NavigationEventDispatcher
 import androidx.navigationevent.NavigationEventDispatcherOwner
@@ -156,6 +160,13 @@ internal class ScenePlatformContext(
     override val viewConfiguration: ViewConfiguration = SceneViewConfiguration(doubleClickMillis)
     override val windowInfo: WindowInfo = SceneWindowInfo(size, focused, keyboardModifiers)
     override val inputModeManager: InputModeManager = SceneInputModeManager()
+
+    // Required since v1.13.0-rc01; upstream's own defaults, as the window had them before.
+    private val defaults = PlatformContext.Empty()
+    override val taskDispatchers: TaskDispatchers get() = defaults.taskDispatchers
+    override val clipboard: Clipboard get() = defaults.clipboard
+    override val uriHandler: UriHandler get() = defaults.uriHandler
+    override val fontFamilyResolver: FontFamily.Resolver get() = defaults.fontFamilyResolver
 
     override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing =
         textInput.run(request)

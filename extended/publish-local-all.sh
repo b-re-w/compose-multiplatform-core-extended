@@ -3,9 +3,9 @@
 # Compose and the other library lines, skiko-awt with the AWT switch, the window modules, and the
 # Gradle plugin from thisisthepy/compose-multiplatform-extended at a pinned commit.
 #
-# Usage: extended/publish-local-all.sh <work-dir> [--targets "<publish-local.sh targets>"]
+# Usage: extended/publish-local-all.sh <work-dir> [--targets "<publish-local.sh targets>"] [--dev]
 #
-# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.11.1-ext.6), and
+# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-rc01-ext.2), and
 # every artifact below is published at it, so a consumer pins one set:
 #
 #   org.thisisthepy.compose.<group>:<artifact>        extended/compose/publish-local.sh
@@ -24,13 +24,20 @@
 # every desktop target from macOS, so a Mac publishes everything with a root: Compose for the
 # desktop JVM, macosArm64, linuxX64, linuxArm64 and mingwX64 (with skiko for mingwX64, which
 # skiko does not publish: its Kotlin half and, as an msvc zip, its C++ half), skiko-awt,
-# the window modules but two, and the plugin. The two that need their own system:
+# the window modules but three, and the plugin. The three that need their own system:
 #
 #   native/linux     its cinterop reads the system's X11, GL and XIM headers; on Linux x86-64
 #                    (Kotlin/Native has no arm64 Linux host), against the Compose a Mac published
 #   windows-shared   its C half is compiled and tested with MSVC; on Windows (Git Bash)
+#   windows-webview  likewise, its C++ half against the WebView2 SDK; with windows-shared
 #
 # --targets overrides the Compose targets on any host, for a local build of fewer of them.
+#
+# --dev publishes every part as <version>-dev (1.13.0-rc01-ext.2-dev), a build that is not the
+# release and so can never stand in for it in a local repository (extended/COORDINATES.md):
+# Compose with -Pextended.publication.dev=true, and the Amper projects and skiko scripts, which
+# name the version in their own files, with those files reading -dev until the run ends
+# (dev-version.sh). Each host of a three-host run passes it.
 #
 # Needs what each step needs: a JDK 21 in JAVA_HOME (the Compose build and the plugin), git,
 # python3, on macOS the MSVC runtime and Windows SDK headers as xwin lays them out (XWIN_DIR, for
@@ -72,13 +79,15 @@ windows_tool_path() {
     echo "$kept"
 }
 
-[[ $# -ge 1 ]] || die "no work directory given" "usage: publish-local-all.sh <work-dir> [--targets \"<targets>\"]"
+[[ $# -ge 1 ]] || die "no work directory given" "usage: publish-local-all.sh <work-dir> [--targets \"<targets>\"] [--dev]"
 work="$1"
 shift
 targets=""
+dev=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --targets) targets="${2:-}"; shift 2 ;;
+        --dev) dev=1; shift ;;
         *) die "unknown argument '$1'" ;;
     esac
 done
@@ -90,6 +99,8 @@ while IFS='=' read -r key value; do
     [[ "$value" == "$version" ]] ||
         die "$key is $value, not the one version line $version" "Every line in gradle.properties publishes at the same version."
 done < <(grep '^jetbrains.publication.version\.' "$root/gradle.properties")
+base="$version"
+[[ $dev -eq 0 ]] || version="$base-dev"
 
 os="$(uname -s)"
 arch="$(uname -m)"
@@ -108,7 +119,7 @@ case "$os" in
                 "'xwin --accept-license splat --output $xwin' (or set XWIN_DIR), or pass --targets" \
                 "without mingwX64 for a local build of fewer targets."
         fi
-        window_modules=(common graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows native/macos scene) ;;
+        window_modules=(common graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview native/macos apple-webview linux-webview android-webview scene) ;;
     Linux)
         [[ "$arch" == x86_64 ]] || die "native/linux is built on Linux x86-64; Kotlin/Native has no arm64 Linux host"
         native_linux=1
@@ -120,19 +131,33 @@ case "$os" in
         fi ;;
     MINGW*|MSYS*|CYGWIN*)
         windows_host=1
-        # windows-shared names ../common, so common is in the build; only windows-shared is
-        # this host's to ship, and the workflow takes nothing else from here.
-        window_modules=(common windows-shared) ;;
+        # windows-shared and windows-webview name ../common, so common is in the build; only
+        # the two Windows modules are this host's to ship, and the workflow takes nothing else.
+        window_modules=(common windows-shared windows-webview) ;;
     *) die "this script publishes from macOS, Linux or Windows (Git Bash); this is $os" ;;
 esac
 mkdir -p "$work"
+
+# What the Compose build is told, and the version line the design systems are checked against.
+compose_args=()
+properties="$root/gradle.properties"
+if [[ $dev -eq 1 ]]; then
+    compose_args=(-- -Pextended.publication.dev=true)
+    properties="$work/gradle.properties.dev"
+    sed "s/^\(jetbrains\.publication\.version\.[A-Z0-9_]*\)=$base\$/\1=$version/" "$root/gradle.properties" > "$properties"
+    # shellcheck source=dev-version.sh
+    source "$here/dev-version.sh"
+    trap 'dev_version_restore "$work/dev-saved" "$root"' EXIT
+    dev_version_apply "$root" "$base" "$work/dev-saved"
+    echo "==> publishing as $version"
+fi
 
 if [[ $windows_host -eq 0 && -n "$targets" ]]; then
     others=()
     for target in $targets; do [[ "$target" == mingwX64 ]] || others+=("$target"); done
     if [[ ${#others[@]} -gt 0 ]]; then
         echo "==> 1. Compose for ${others[*]}, as $version"
-        "$here/compose/publish-local.sh" "${others[@]}"
+        "$here/compose/publish-local.sh" "${others[@]}" ${compose_args[@]+"${compose_args[@]}"}
     fi
     if [[ " $targets " == *" mingwX64 "* ]]; then
         # skiko publishes no mingwX64 artifact. build-skiko-mingw.sh builds both halves: the Kotlin
@@ -143,7 +168,7 @@ if [[ $windows_host -eq 0 && -n "$targets" ]]; then
         # mingwX64 modules are pointed at it (republish-skiko-mingw.py says why).
         echo "==> 1b. skiko for mingwX64 (both halves), then Compose for mingwX64"
         XWIN_DIR="${xwin:-${XWIN_DIR:-}}" "$here/skiko/build-skiko-mingw.sh" "$work/skiko-mingw"
-        "$here/compose/publish-local.sh" mingwX64
+        "$here/compose/publish-local.sh" mingwX64 ${compose_args[@]+"${compose_args[@]}"}
         skiko_upstream="$(sed -n 's/^PUBLISHED_AS="\(.*\)"$/\1/p' "$here/skiko/build-skiko-mingw.sh")"
         python3 "$here/skiko/republish-skiko-mingw.py" "$HOME/.m2/repository" "$skiko_upstream" "$version" \
             "$work/skiko-mingw/out/windows-x64"
@@ -190,7 +215,7 @@ if [[ $full_host -eq 1 ]]; then
     echo "==> 3b. the design systems: $platforms"
     (
         cd "$here/design-systems"
-        scripts/check-version.sh "$root/gradle.properties"
+        scripts/check-version.sh "$properties"
         saved="$work/design-systems-modules"
         rm -rf "$saved"
         mkdir -p "$saved"

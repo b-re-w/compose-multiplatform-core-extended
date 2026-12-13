@@ -10,18 +10,20 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.areAnyPressed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
-import kotlinx.coroutines.Dispatchers
-import org.jetbrains.skia.Surface
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
+import org.jetbrains.skia.Surface
 
 /**
  * After a system menu closes, the scene holds no button.
@@ -59,10 +61,13 @@ class HeldButtonsTest {
     fun fr33_1_the_scene_has_no_pressed_button_after_the_menu_returns() {
         var clicks = 0
         var anyPressedAfterLastEvent = true
+        // Since v1.13.0-rc01 the host fills the graphics registry, as ComposeWindow does.
+        registerSkikoComposeImplementation()
+        val recomposer = FrameRecomposer(Dispatchers.Unconfined)
         val scene = CanvasLayersComposeScene(
             density = Density(1f),
             size = IntSize(100, 100),
-            coroutineContext = Dispatchers.Unconfined,
+            frameRecomposer = recomposer,
         )
         try {
             scene.setContent {
@@ -79,7 +84,7 @@ class HeldButtonsTest {
                         .clickable { clicks++ },
                 )
             }
-            scene.render(Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
+            scene.renderFrame(recomposer, Surface.makeRasterN32Premul(100, 100).canvas.asComposeCanvas(), 0L)
             val held = HeldButtons<PointerButton>()
             val at = Offset(50f, 50f)
 
@@ -100,6 +105,18 @@ class HeldButtonsTest {
             assertEquals(1, clicks, "the next click after the menu is a click")
         } finally {
             scene.close()
+            recomposer.close()
         }
     }
+}
+
+/** One frame as upstream draws one since v1.13.0-rc01: the recomposer's, layout, drawing. */
+private fun androidx.compose.ui.scene.ComposeScene.renderFrame(
+    recomposer: FrameRecomposer,
+    canvas: androidx.compose.ui.graphics.Canvas,
+    nanos: Long,
+) {
+    recomposer.performFrame(nanos)
+    measureAndLayout()
+    draw(canvas)
 }

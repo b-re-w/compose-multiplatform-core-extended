@@ -57,7 +57,7 @@ jobs:
           cat > "$pkg/README-LAYOUT.txt" <<TXT
           skiko static archive for Windows x64
           built from $GITHUB_REPOSITORY @ $GITHUB_SHA (run $GITHUB_RUN_ID)
-          skiko v0.144.6 (9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0), Skia m144, embedded ICU
+          skiko v0.156.1 (9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0), Skia m144, embedded ICU
 
           Unpack this archive so that the windows-x64 directory ends up as, for example,
             C:\skiko-static\windows-x64\

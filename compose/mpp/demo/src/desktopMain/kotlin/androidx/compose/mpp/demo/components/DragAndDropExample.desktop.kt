@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.Text
+import androidx.compose.material3.Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import java.awt.datatransfer.DataFlavor
 import java.awt.datatransfer.StringSelection
+import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -58,6 +60,14 @@ import kotlinx.coroutines.launch
 @Composable
 actual fun DragAndDropExample() {
     val exportedText = "Hello, DnD!"
+
+    var isTargetEnabled by remember { mutableStateOf(false) }
+
+    Button(onClick = { isTargetEnabled = !isTargetEnabled }) {
+        androidx.compose.material3.Text(if (isTargetEnabled) "Disable DnD Target" else "Enable DnD Target")
+    }
+
+
     Row(
         horizontalArrangement = Arrangement.SpaceEvenly,
         verticalAlignment = Alignment.CenterVertically,
@@ -132,7 +142,7 @@ actual fun DragAndDropExample() {
                             it.transferDataFlavors.first().humanPresentableName
                     }
                     coroutineScope.launch {
-                        delay(2000)
+                        delay(2.seconds)
                         targetText = "Drop Here"
                     }
                     return result
@@ -143,7 +153,7 @@ actual fun DragAndDropExample() {
         Box(
             Modifier
             .size(200.dp)
-            .background(Color.LightGray)
+            .background(if (isTargetEnabled) Color(100, 200, 200) else Color.LightGray)
             .then(
                 if (showTargetBorder)
                     Modifier.border(BorderStroke(3.dp, Color.Black))
@@ -151,7 +161,7 @@ actual fun DragAndDropExample() {
                     Modifier
             )
             .dragAndDropTarget(
-                shouldStartDragAndDrop = { true },
+                shouldStartDragAndDrop = { isTargetEnabled },
                 target = dragAndDropTarget
             )
         ) {

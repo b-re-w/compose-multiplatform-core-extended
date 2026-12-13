@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
 #include <sys/eventfd.h>
 #include <sys/select.h>
 #include <sys/time.h>
@@ -124,9 +125,17 @@ static int dxc_event_count;
 // place, dxc_native_pump, and this is what keeps it that way whoever calls in next.
 static int dxc_pumping;
 
-// Whether the window has the keyboard, as the focus events last said. A window is mapped
-// with the keyboard on every desktop this runs on, and the first FocusOut corrects it.
-static int dxc_focused = 1;
+// Whether the window has the keyboard, and whether one of its native views has it, as the
+// Kotlin side last read them from the server (dxc_native_set_focus). Focus events alone cannot
+// say this: a top level that loses the focus to one of its own native views hears a FocusOut,
+// and so does one that loses it to another application. Not focused until the server says so.
+static int dxc_focused;
+static int dxc_view_focused;
+
+// A focus event was heard, on the window or on a native view's window, or a native view's
+// window was destroyed: the focus may have moved, and the Kotlin side asks the server where it
+// is (dxc_native_take_focus_dirty, then linux-shared's dxc_native_view_focus_owner).
+static int dxc_focus_dirty;
 
 // How many sizes the window has taken since it opened. The resize report counts a size left
 // without a frame of its own as a stretch, and this is how the Kotlin side hears of a size
@@ -1022,6 +1031,15 @@ static void dxc_rescale(void) {
     dxc_request_frame();
 }
 
+// Whether a focus event says the focus may have moved. Grabs move it only for their length, and
+// the pointer details are about where keys go while no window has the focus, which is never this
+// window's. The Kotlin/Native window's LinuxNativeViewsBackend.isFocusTrigger, in C.
+static int dxc_is_focus_trigger(const XFocusChangeEvent *event) {
+    return event->mode != NotifyGrab && event->mode != NotifyUngrab &&
+           event->detail != NotifyPointer && event->detail != NotifyPointerRoot &&
+           event->detail != NotifyDetailNone;
+}
+
 static void dxc_pump_events(void) {
     if (dxc_pumping) {
         return;
@@ -1044,6 +1062,12 @@ static void dxc_pump_events(void) {
     while (dxc_display != NULL && XPending(dxc_display) > 0) {
         XEvent event;
         XNextEvent(dxc_display, &event);
+        // A key that reaches the top level while a native view has the focus came up from the
+        // view, which did not take it. It is the view's, not the scene's, and not the input
+        // method's either.
+        if ((event.type == KeyPress || event.type == KeyRelease) && dxc_view_focused) {
+            continue;
+        }
         // Offered to the input method first. A key it takes is part of a composition and
         // is not handled twice.
         if (XFilterEvent(&event, None)) {
@@ -1123,12 +1147,10 @@ static void dxc_pump_events(void) {
                 break;
             }
             case FocusIn:
-                dxc_focused = 1;
-                if (dxc_ic != NULL) XSetICFocus(dxc_ic);
-                continue;
             case FocusOut:
-                dxc_focused = 0;
-                if (dxc_ic != NULL) XUnsetICFocus(dxc_ic);
+                // On the top level or on a native view's window (the slot selects focus events
+                // on it). Where the focus went is read from the server, not from the event.
+                if (dxc_is_focus_trigger(&event.xfocus)) dxc_focus_dirty = 1;
                 continue;
             case SelectionRequest:
                 dxc_answer_selection_request(&event.xselectionrequest);
@@ -1143,6 +1165,9 @@ static void dxc_pump_events(void) {
                 }
                 continue;
             case ConfigureNotify:
+                // A native view's container hears its child's changes (SubstructureNotifyMask),
+                // and they are not this window's size.
+                if (event.xconfigure.window != dxc_window) continue;
                 if (event.xconfigure.width == dxc_width && event.xconfigure.height == dxc_height) {
                     // The window was moved, or told again what it already was. Nothing
                     // needs painting, and a manager waiting for a counter it asked about
@@ -1199,7 +1224,13 @@ static void dxc_pump_events(void) {
                 if ((Atom)event.xclient.data.l[0] == dxc_delete_window) dxc_closed = 1;
                 continue;
             case DestroyNotify:
-                dxc_closed = 1;
+                if (event.xdestroywindow.window == dxc_window) {
+                    dxc_closed = 1;
+                } else {
+                    // A native view's window, destroyed by its caller: the focus it had went
+                    // back to its parent, and the slot learns it is gone at its next request.
+                    dxc_focus_dirty = 1;
+                }
                 continue;
             case PropertyNotify:
                 if (event.xproperty.window == DefaultRootWindow(dxc_display) &&
@@ -1654,34 +1685,64 @@ void dxc_native_frame_end(void *display_pointer) {
  * that recorded the new size, instead of a turn of the loop later. A window with nothing
  * happening rests on its connection for the frame's length rather than spinning.
  */
+void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count);
+
 void dxc_native_pump(double seconds) {
+    dxc_native_pump_fds(seconds, NULL, 0);
+}
+
+/*
+ * dxc_native_pump, whose wait also ends when any of the count descriptors in fds is
+ * readable: a WebView host's, which the app loop waits on beside the X connection
+ * (compose-rust #1127). They are polled for POLLIN and never read; the caller reads them
+ * after the pump returns. A negative descriptor is skipped, as poll skips it.
+ *
+ * poll rather than select, so a caller's descriptor above FD_SETSIZE is waited on too.
+ */
+void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count) {
     if (dxc_display == NULL) {
         return;
     }
+    if (fds == NULL || count < 0) count = 0;
     int wake = dxc_wake_descriptor();
     // XPending sends whatever is still in the output buffer before it answers, so the
     // frame just swapped is on its way out before this thread goes to sleep.
     if (seconds > 0.0 && XPending(dxc_display) == 0) {
-        int connection = ConnectionNumber(dxc_display);
-        fd_set readable;
-        FD_ZERO(&readable);
-        FD_SET(connection, &readable);
-        int highest = connection;
+        struct pollfd fixed[8];
+        struct pollfd *watched = fixed;
+        int total = 2 + count;
+        if (total > (int)(sizeof fixed / sizeof fixed[0])) {
+            watched = malloc(sizeof *watched * (size_t)total);
+            if (watched == NULL) {
+                // No room for the caller's descriptors: wait on ours alone, as before.
+                watched = fixed;
+                total = 2;
+                count = 0;
+            }
+        }
+        watched[0].fd = ConnectionNumber(dxc_display);
+        watched[0].events = POLLIN;
+        watched[0].revents = 0;
         // A wake from another thread ends the wait as an event would. One that came before
         // the wait began is still counted, so it ends this wait at once rather than the next.
-        if (wake >= 0) {
-            FD_SET(wake, &readable);
-            if (wake > highest) highest = wake;
+        // Negative when there is none, which poll skips.
+        watched[1].fd = wake;
+        watched[1].events = POLLIN;
+        watched[1].revents = 0;
+        for (int32_t i = 0; i < count; i++) {
+            watched[2 + i].fd = fds[i];
+            watched[2 + i].events = POLLIN;
+            watched[2 + i].revents = 0;
         }
-        struct timeval limit;
-        limit.tv_sec = (time_t)seconds;
-        limit.tv_usec = (suseconds_t)((seconds - (double)limit.tv_sec) * 1000000.0);
-        select(highest + 1, &readable, NULL, NULL, &limit);
+        double millis = seconds * 1000.0;
+        int timeout = millis >= (double)INT32_MAX ? INT32_MAX : (int)millis;
+        poll(watched, (nfds_t)total, timeout);
+        if (watched != fixed) free(watched);
     }
     // Every wake up to here is answered by this turn, whether it ended the wait or not.
     if (wake >= 0) {
-        uint64_t count;
-        ssize_t taken = read(wake, &count, sizeof count);
+        uint64_t wakes;
+        ssize_t taken = read(wake, &wakes, sizeof wakes);
         (void)taken;
     }
     dxc_pump_events();
@@ -1717,9 +1778,35 @@ void dxc_native_window_origin(int32_t *x, int32_t *y) {
     }
 }
 
-/** Whether the window has the keyboard, as the focus events last said. */
+/** Whether the window has the keyboard, as the Kotlin side last read it from the server. */
 int32_t dxc_native_window_focused(void) {
     return dxc_focused;
+}
+
+/*
+ * Answers whether the focus may have moved since the last call (a focus event, or a native
+ * view's window destroyed), and forgets it.
+ */
+int32_t dxc_native_take_focus_dirty(void) {
+    int32_t dirty = dxc_focus_dirty;
+    dxc_focus_dirty = 0;
+    return dirty;
+}
+
+/*
+ * Where the focus is, as the Kotlin side read it from the server: whether the window has the
+ * keyboard, and whether a native view in it has. Keys reaching the top level while a view has it
+ * are dropped, and the input method has the keyboard only while the scene does.
+ */
+void dxc_native_set_focus(int32_t focused, int32_t view) {
+    dxc_focused = focused != 0;
+    dxc_view_focused = focused != 0 && view != 0;
+    if (dxc_ic == NULL) return;
+    if (dxc_focused && !dxc_view_focused) {
+        XSetICFocus(dxc_ic);
+    } else {
+        XUnsetICFocus(dxc_ic);
+    }
 }
 
 /*

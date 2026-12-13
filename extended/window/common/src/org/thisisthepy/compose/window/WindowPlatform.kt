@@ -10,6 +10,12 @@ interface WindowListener {
     /** One input or lifecycle event, in the order the operating system produced it. */
     fun onEvent(event: WindowEvent)
 
+    /**
+     * The window's display ticked and a frame was asked for: draw it now. Called only by a
+     * platform whose [WindowPlatform.drawsOnDisplayClock] is true (docs/frame-clock.md).
+     */
+    fun onDisplayTick() {}
+
     /** The system appearance changed. */
     fun onThemeChanged(theme: SystemTheme) {}
 
@@ -71,7 +77,13 @@ interface WindowPlatform {
     /** Creates and shows the window. Returns false if the operating system refused. */
     fun open(config: WindowConfig, listener: WindowListener): Boolean
 
-    /** Reads whatever the operating system has, waiting at most [timeoutMillis]. */
+    /**
+     * Reads whatever the operating system has, waiting at most [timeoutMillis].
+     *
+     * It returns as soon as there is work: an event, a [wake], and on the Kotlin/Native X11
+     * window also the default GLib main context when the process has loaded GLib (a WebKitGTK
+     * view does), whose ready sources it dispatches before it returns.
+     */
     fun pump(timeoutMillis: Long)
 
     /**
@@ -88,6 +100,14 @@ interface WindowPlatform {
 
     /** Asks for one frame. Any number of calls before the frame coalesce into one. */
     fun requestFrame()
+
+    /**
+     * True when the window is drawn on its display's clock (docs/frame-clock.md): [requestFrame]
+     * schedules one frame on the next display tick, and on that tick the platform calls the
+     * host's `drawFrame`. The host's turn then never draws; it asks for a frame instead. False,
+     * the default, has the turn draw whenever there is something to draw.
+     */
+    val drawsOnDisplayClock: Boolean get() = false
 
     /**
      * When the frame about to be drawn will be on the screen, in nanoseconds on a monotonic
@@ -154,6 +174,14 @@ interface WindowPlatform {
      */
     fun endComposition() {}
 
+    /**
+     * Whether the focused field is masked (a password), said when its input session starts
+     * and again, false, when it ends (#416, `docs/masked-text-field.md`). A macOS window turns
+     * secure event input on and keeps the input method off while it is true, and disables
+     * Edit > Cut and Copy. The default does nothing, for a window with neither.
+     */
+    fun setMaskedTextInput(masked: Boolean) {}
+
     /** Shows a context menu at the pointer. The answer arrives at [WindowListener.onContextMenuChosen]. */
     fun showContextMenu(items: List<ContextMenuItem>)
 
@@ -177,11 +205,22 @@ interface WindowPlatform {
 
     /**
      * What the window tells a reader who cannot see it: the scene's semantics, flattened, in
-     * window points. Pushed by the scene whenever it changes (see [AccessibilityCache]); the
-     * platform answers the system's questions from the last list it was given. The default
-     * keeps nothing, for a platform with no accessibility bridge yet.
+     * window points, the whole list. The platform answers the system's questions from the last
+     * list it was given. The scene sends changes through [updateAccessibility], whose default
+     * calls this. The default keeps nothing, for a platform with no accessibility bridge yet.
      */
     fun setAccessibility(elements: List<AccessibleElement>) {}
+
+    /**
+     * What changed in what a reader is told, sent by the scene after a frame in which something
+     * did (docs/accessibility-deltas.md): [changed] holds the elements that are new or differ, in
+     * the tree's order, [removed] the ids of those that went away, and [all] the whole list after
+     * the change. The default hands [all] to [setAccessibility], for a platform that takes whole
+     * lists; one that can update its tree element by element overrides this.
+     */
+    fun updateAccessibility(changed: List<AccessibleElement>, removed: List<Int>, all: List<AccessibleElement>) {
+        setAccessibility(all)
+    }
 
     /**
      * Whether a reader is listening: a screen reader or another accessibility client has asked

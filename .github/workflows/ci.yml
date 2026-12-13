@@ -168,6 +168,26 @@ jobs:
     if: contains(needs.plan.outputs.suites, ',extended_window_windows_shared,')
     uses: ./.github/workflows/extended-window-windows-shared.yml
     secrets: inherit
+  extended_window_windows_webview:
+    needs: plan
+    if: contains(needs.plan.outputs.suites, ',extended_window_windows_webview,')
+    uses: ./.github/workflows/extended-window-windows-webview.yml
+    secrets: inherit
+  extended_window_linux_webview:
+    needs: plan
+    if: contains(needs.plan.outputs.suites, ',extended_window_linux_webview,')
+    uses: ./.github/workflows/extended-window-linux-webview.yml
+    secrets: inherit
+  extended_window_graalvm_webview:
+    needs: plan
+    if: contains(needs.plan.outputs.suites, ',extended_window_graalvm_webview,')
+    uses: ./.github/workflows/extended-window-graalvm-webview.yml
+    secrets: inherit
+  extended_window_android_webview:
+    needs: plan
+    if: contains(needs.plan.outputs.suites, ',extended_window_android_webview,')
+    uses: ./.github/workflows/extended-window-android-webview.yml
+    secrets: inherit
   compose_publish_dry_run:
     needs: plan
     if: contains(needs.plan.outputs.suites, ',compose_publish_dry_run,')

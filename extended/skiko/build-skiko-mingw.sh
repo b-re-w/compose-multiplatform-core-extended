@@ -37,11 +37,13 @@
 set -euo pipefail
 
 UPSTREAM="https://github.com/JetBrains/skiko.git"
-REVISION="9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0"
-PUBLISHED_AS="0.144.6"
-SKIA_RELEASE="m144-22f58c9fd4"
+REVISION="16bca5bed16bb926b6ae62c0a3fd937a7a159690"
+PUBLISHED_AS="0.156.1"
+SKIA_RELEASE="m156-6416302ae5"
 SKIA_URL="https://github.com/JetBrains/skia/releases/download/$SKIA_RELEASE/Skia-$SKIA_RELEASE-windows-Release-x64.zip"
-CENTRAL="https://repo1.maven.org/maven2/org/jetbrains/skiko/skiko/$PUBLISHED_AS"
+# Maven Central through the mirror the build names (CI: Google's copy of Central, which holds
+# skiko's root files); repo1.maven.org, which answers CI with 429, only where none is named.
+CENTRAL="${COMPOSE_MAVEN_MIRROR:-https://repo1.maven.org/maven2}/org/jetbrains/skiko/skiko/$PUBLISHED_AS"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # skiko's own Gradle build asks Maven Central itself; in CI, COMPOSE_MAVEN_MIRROR puts the
@@ -141,7 +143,8 @@ fi
 skia_out="$skia/out/Release-windows-x64"
 
 # The C++ half, with skiko's own Windows defines (CommonTasksConfiguration.kt in the skiko
-# checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling.
+# checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling. C++20, as
+# Skia m156 headers use std::countl_zero, std::countr_zero and std::popcount from <bit>.
 out="$WORK/out/windows-x64"
 obj="$WORK/obj"
 rm -rf "$out" "$obj"
@@ -152,7 +155,7 @@ msvc_headers=(
     -imsvc "$xwin/sdk/include/um" -imsvc "$xwin/sdk/include/shared"
 )
 flags=(
-    --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++17 /O2 /MT /GR- /c /nologo
+    --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++20 /O2 /MT /GR- /c /nologo
     -Wno-everything "${msvc_headers[@]}"
     /DSK_ALLOW_STATIC_GLOBAL_INITIALIZERS=1 /DSK_FORCE_DISTANCE_FIELD_TEXT=0 /DSK_GAMMA_APPLY_TO_A8
     /DSK_GAMMA_SRGB /DSK_SCALAR_TO_FLOAT_EXCLUDED /DSK_SUPPORT_GPU=1 /DSK_GANESH /DSK_GL
