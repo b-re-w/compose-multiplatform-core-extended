@@ -829,7 +829,7 @@ class MacosWindow(
             // Control with the primary button is the secondary button on this platform.
             if (control && onContextMenu != null) return rightMouseDown(event)
             controlClick = control
-            pressOnScreen = if (control) null else window.convertPointToScreen(event.locationInWindow).useContents { x to y }
+            pressOnScreen = if (control) null else window?.convertPointToScreen(event.locationInWindow)?.useContents { x to y }
             pressClicks = event.clickCount.toInt()
             moveWaits = false
             postPointer(event, WindowEvent.POINTER_DOWN, if (control) WindowEvent.SECONDARY_BUTTON else 0)
