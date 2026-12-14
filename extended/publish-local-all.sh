@@ -142,6 +142,11 @@ mkdir -p "$work"
 
 # What the Compose build is told, and the version line the design systems are checked against.
 compose_args=()
+# Every Compose run here republishes the roots, and a root lists only the platform groups its run
+# configured: on the host that publishes the roots, each run configures them all, or the mingwX64
+# run (which asks for no JavaScript or Wasm) rewrites the roots without them.
+roots_args=()
+if [[ $full_host -eq 1 ]]; then roots_args=(--all-roots); fi
 properties="$root/gradle.properties"
 if [[ $dev -eq 1 ]]; then
     compose_args=(-- -Pextended.publication.dev=true)
@@ -159,7 +164,7 @@ if [[ $windows_host -eq 0 && -n "$targets" ]]; then
     for target in $targets; do [[ "$target" == mingwX64 ]] || others+=("$target"); done
     if [[ ${#others[@]} -gt 0 ]]; then
         echo "==> 1. Compose for ${others[*]}, as $version"
-        "$here/compose/publish-local.sh" "${others[@]}" ${compose_args[@]+"${compose_args[@]}"}
+        "$here/compose/publish-local.sh" ${roots_args[@]+"${roots_args[@]}"} "${others[@]}" ${compose_args[@]+"${compose_args[@]}"}
     fi
     if [[ " $targets " == *" mingwX64 "* ]]; then
         # skiko publishes no mingwX64 artifact. build-skiko-mingw.sh builds both halves: the Kotlin
@@ -170,11 +175,13 @@ if [[ $windows_host -eq 0 && -n "$targets" ]]; then
         # mingwX64 modules are pointed at it (republish-skiko-mingw.py says why).
         echo "==> 1b. skiko for mingwX64 (both halves), then Compose for mingwX64"
         XWIN_DIR="${xwin:-${XWIN_DIR:-}}" "$here/skiko/build-skiko-mingw.sh" "$work/skiko-mingw"
-        "$here/compose/publish-local.sh" mingwX64 ${compose_args[@]+"${compose_args[@]}"}
+        "$here/compose/publish-local.sh" ${roots_args[@]+"${roots_args[@]}"} mingwX64 ${compose_args[@]+"${compose_args[@]}"}
         skiko_upstream="$(sed -n 's/^PUBLISHED_AS="\(.*\)"$/\1/p' "$here/skiko/build-skiko-mingw.sh")"
         python3 "$here/skiko/republish-skiko-mingw.py" "$HOME/.m2/repository" "$skiko_upstream" "$version" \
             "$work/skiko-mingw/out/windows-x64"
     fi
+    echo "==> 1c. every root lists every target this run published"
+    python3 "$here/compose/check-local.py" --version "$version" --targets "android $targets"
 fi
 
 if [[ $full_host -eq 1 && " $targets " == *" desktop "* ]]; then

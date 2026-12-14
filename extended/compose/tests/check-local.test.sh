@@ -107,6 +107,17 @@ python3 -I "$compose/check-local.py" "$dev_only" >/dev/null 2>&1 && fail "a repo
 grep -qxF 'python3 "$here/compose/check-local.py" --version "$version" --targets "android $targets"' "$compose/../publish-local-all.sh" ||
     fail "publish-local-all.sh does not tell check-local.py the version and the targets it published"
 
+# Every Compose run on the roots host republishes the roots, so each one configures every platform
+# group: the mingwX64 run once asked for no JavaScript or Wasm and rewrote the roots without them
+# (b-re-w run 49177647643). And the roots are checked before the design systems consume them.
+all="$compose/../publish-local-all.sh"
+[[ "$(grep -c 'publish-local.sh" ${roots_args\[@\]+"${roots_args\[@\]}"}' "$all")" -eq 2 ]] ||
+    fail "publish-local-all.sh does not pass the roots arguments to both Compose runs"
+grep -qxF 'if [[ $full_host -eq 1 ]]; then roots_args=(--all-roots); fi' "$all" ||
+    fail "publish-local-all.sh does not configure every root on the roots host"
+[[ "$(grep -c 'check-local.py" --version "$version" --targets "android $targets"' "$all")" -eq 2 ]] ||
+    fail "publish-local-all.sh does not check the roots right after the Compose runs"
+
 # With --targets, every root of the libraries published for every target lists each target
 # named, and a target a root lists has its own module beside it. The Mac's roots once listed
 # no js, wasmJs or iOS variant, because its build had not configured them, and nothing said so
