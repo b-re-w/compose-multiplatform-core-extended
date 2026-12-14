@@ -185,6 +185,22 @@ grep -qx ':compose:material3:material3-ripple:publishDesktopPublicationToMavenLo
 desktop_all="$("$compose/publish-local.sh" --list --all-modules desktop)"
 ! grep -qE '^\??:(annotation|collection|lifecycle|savedstate|navigationevent|window):' <<< "$desktop_all" || fail "a module upstream dropped for Google's androidx artifacts is published"
 
+# A root names every target its run configured (--all-roots), so the run that publishes it also
+# publishes the module for each of them: material and ui-test once had a root for every target
+# and a module for the desktop alone (b-re-w run 49192019201).
+plain="$("$compose/publish-local.sh" --list macosArm64 js)"
+! grep -qE ':compose:(material:material|ui:ui-test):publish(MacosArm64|Js)Publication' <<< "$plain" ||
+    fail "without --all-roots, material or ui-test is published for a target other than the desktop"
+rooted="$("$compose/publish-local.sh" --list --all-roots macosArm64 iosArm64 js wasmJs linuxX64 mingwX64)"
+for target in MacosArm64 IosArm64 Js WasmJs LinuxX64 MingwX64; do
+    for module in compose:material:material compose:ui:ui-test; do
+        grep -qx "?:$module:publish${target}PublicationToMavenLocal" <<< "$rooted" ||
+            fail "--all-roots does not publish $module for $target, whose variant its root lists"
+    done
+done
+tvos_rooted="$("$compose/publish-local.sh" --list --all-roots tvosArm64)"
+! grep -q 'material:material:publishTvos' <<< "$tvos_rooted" || fail "material is published for tvOS, which upstream does not"
+
 ios="$("$compose/publish-local.sh" --list --all-modules iosArm64 js wasmJs)"
 grep -qx '?:compose:ui:ui:publishIosArm64PublicationToMavenLocal' <<< "$ios" || fail "iosArm64 does not publish ui for its target"
 grep -qx '?:compose:ui:ui-uikit:publishIosArm64PublicationToMavenLocal' <<< "$ios" || fail "iosArm64 does not publish ui-uikit"
