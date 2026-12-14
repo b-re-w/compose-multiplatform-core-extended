@@ -14,7 +14,9 @@
 #              every Apple target built too, because those libraries' shared metadata names them.
 #   --all-roots  configures every platform group that does not need something this host lacks
 #              (JavaScript and Wasm; Windows only with mingwX64), so each module's root lists the
-#              targets other hosts build. The run that publishes the roots takes this.
+#              targets other hosts build. The run that publishes the roots takes this, and then
+#              also publishes Material 2 and ui-test for every Skiko target, so that no root
+#              names a variant that is missing.
 #
 # Runs from anywhere; the Gradle build is the checkout this script is in. Every module is
 # published at the version gradle.properties gives its line (1.13.0-rc01-ext.2 for Compose), so a
@@ -106,6 +108,14 @@ skiko_modules=(
     navigation:navigation-compose
     navigation3:navigation3-ui
 )
+# The modules this fork publishes for the desktop on every run, and so for the other Skiko targets
+# only when their root is published (--all-roots): a root lists every target its run configured,
+# and one that names a target nobody published leaves a consumer on that target with a variant
+# that does not exist. Upstream publishes both for SKIKO_SUPPORT (JetBrainsPublication.kt).
+root_skiko_modules=(
+    compose:material:material
+    compose:ui:ui-test
+)
 # Desktop and Android only (ComposePlatforms.JVM_BASED).
 jvm_only_modules=(
     compose:ui:ui-tooling
@@ -186,6 +196,9 @@ for target in "${targets[@]}"; do
     [[ $all_modules -eq 0 ]] || for module in "${all_platform_modules[@]}"; do add_module "$module" "$publication" "?"; done
     if [[ $skiko_target -eq 1 && $all_modules -eq 1 ]]; then
         for module in "${skiko_modules[@]}"; do add_module "$module" "$publication" "?"; done
+    fi
+    if [[ $all_roots -eq 1 && "$target" != desktop && "$target" != tvos* && "$target" != watchos* ]]; then
+        for module in "${root_skiko_modules[@]}"; do add_module "$module" "$publication" "?"; done
     fi
     if [[ "$target" == iosArm64 || "$target" == iosSimulatorArm64 ]]; then
         add_task "?:compose:ui:ui-uikit:publish${publication}PublicationToMavenLocal"

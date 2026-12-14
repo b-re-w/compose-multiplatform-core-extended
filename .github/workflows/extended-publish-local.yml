@@ -1,6 +1,7 @@
 # Everything this fork ships, published to the local Maven repository with
 # extended/publish-local-all.sh and kept as one repository. A Mac publishes everything that has
-# a root (Compose for the desktop JVM, macosArm64, linuxX64, linuxArm64 and mingwX64, skiko-awt,
+# a root (Compose for the desktop JVM, Android, macosArm64, iosArm64, iosSimulatorArm64, js,
+# wasmJs, linuxX64, linuxArm64 and mingwX64, skiko-awt,
 # the window modules but two, the plugin), so every Kotlin Multiplatform root and its shared
 # metadata come from one build that had every target. Linux adds native/linux, which reads the
 # system's X11 headers, and Windows adds windows-shared, whose C half is MSVC's; neither touches
@@ -94,6 +95,10 @@ jobs:
         with:
           java-version: '21'
           distribution: 'corretto'
+
+      # The image's default Xcode lacks the iOS 26 SDK the UIKit code uses.
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
 
       - uses: gradle/actions/setup-gradle@v4
         with:
