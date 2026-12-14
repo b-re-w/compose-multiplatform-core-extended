@@ -182,6 +182,11 @@ grep -qx ':compose:desktop:desktop:publishJvmmacos-arm64PublicationToMavenLocal'
 grep -qx ':compose:ui:ui-test-junit4:publishDesktopPublicationToMavenLocal' <<< "$desktop" || fail "ui-test-junit4 is not published for the desktop"
 grep -qx ':compose:ui:ui-skiko:publishDesktopPublicationToMavenLocal' <<< "$desktop" || fail "ui-skiko, which ui names, is not published for the desktop"
 grep -qx ':compose:material3:material3-ripple:publishDesktopPublicationToMavenLocal' <<< "$desktop" || fail "material3-ripple, which material3 names, is not published for the desktop"
+for module in ui-tooling ui-tooling-data; do
+    grep -qx ":compose:ui:$module:publishDesktopPublicationToMavenLocal" <<< "$desktop" || fail "$module, which the desktop preview runs on, is not published for the desktop"
+    grep -qx "?:compose:ui:$module:publishKotlinMultiplatformPublicationToMavenLocal" <<< "$desktop" || fail "the root of $module is not asked for"
+    grep -qx "?:compose:ui:$module:publishAndroidPublicationToMavenLocal" <<< "$desktop" || fail "the Android redirect of $module is not asked for"
+done
 desktop_all="$("$compose/publish-local.sh" --list --all-modules desktop)"
 ! grep -qE '^\??:(annotation|collection|lifecycle|savedstate|navigationevent|window):' <<< "$desktop_all" || fail "a module upstream dropped for Google's androidx artifacts is published"
 
