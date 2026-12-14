@@ -68,11 +68,15 @@ common_modules=(
 )
 # What a desktop application reaches beyond those: compose.desktop.currentOs is the desktop
 # module and its per-system jar, which bring Material 2, and compose.desktop.uiTestJUnit4 is
-# ui-test-junit4 and ui-test.
+# ui-test-junit4 and ui-test. The Gradle plugin's desktop preview runs on ui-tooling and
+# ui-tooling-data, which upstream publishes for desktop and Android only (ComposePlatforms.JVM_BASED);
+# the Android half is the root's -android redirect that add_module publishes with it.
 desktop_modules=(
     compose:material:material
     compose:ui:ui-test
     compose:ui:ui-test-junit4
+    compose:ui:ui-tooling
+    compose:ui:ui-tooling-data
 )
 # The per-system publications of the desktop module, whatever system builds them: the jar
 # names its natives by coordinate and carries none of them itself.
@@ -115,11 +119,6 @@ skiko_modules=(
 root_skiko_modules=(
     compose:material:material
     compose:ui:ui-test
-)
-# Desktop and Android only (ComposePlatforms.JVM_BASED).
-jvm_only_modules=(
-    compose:ui:ui-tooling
-    compose:ui:ui-tooling-data
 )
 
 list=0
@@ -209,7 +208,6 @@ for target in "${targets[@]}"; do
     add_task "?:compose:ui:ui-uikit:publishKotlinMultiplatformDecoratedPublicationToMavenLocal"
     if [[ "$target" == desktop ]]; then
         for module in "${desktop_modules[@]}"; do add_module "$module" "$publication"; done
-        [[ $all_modules -eq 0 ]] || for module in "${jvm_only_modules[@]}"; do add_module "$module" "$publication" "?"; done
         add_task "?:compose:desktop:desktop:publishKotlinMultiplatformPublicationToMavenLocal"
         add_task ":compose:desktop:desktop:publishJvmPublicationToMavenLocal"
         for system in "${desktop_systems[@]}"; do
