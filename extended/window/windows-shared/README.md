@@ -11,7 +11,7 @@ application for Windows without a JVM.
   the Now Playing flyout (see "Media transport controls" below), with its press queue in
   `c/win32_media_queue.h`.
   `c/win32_resize.h`, `c/win32_ime_text.h`, `c/win32_buttons.h`, `c/win32_wheel.h` (the wheel's scroll
-  direction), `c/win32_dpi.h` (the size a window keeps across a change of DPI) and
+  direction), `c/win32_dpi.h` (the size a window keeps across a change of DPI), `c/win32_icon.h` (the icon at the sizes Windows asks for) and
   `c/win32_file_dialog_spec.h` (a dialog's type list) and `c/win32_native_views.h` (where a native
   view slot goes and which focus changes it reports) are header-only logic that compiles without
   Windows.

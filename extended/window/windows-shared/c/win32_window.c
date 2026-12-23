@@ -81,6 +81,7 @@
 #include "win32_scheme.h"
 #include "win32_edit_menu.h"
 #include "win32_dpi.h"
+#include "win32_icon.h"
 #include "win32_dcomp.h"
 #include "win32_native_views.h"
 
@@ -488,6 +489,12 @@ struct DxcWin {
     int in_dpi_change;
     int dpi_restore_pending;
 
+    // The window's icon: the picture it was given, DXC_ICON_KEPT pixels square, and the two
+    // icons made of it for the window's DPI. NULL while it has none of its own.
+    uint8_t *icon_kept;
+    HICON icon_large;
+    HICON icon_small;
+
     // The platform views placed in this window (dxc_native_view_*).
     struct dxc_nv_slots native_views;
 };
@@ -590,6 +597,8 @@ static __declspec(thread) DxcWin *dxc_w = &dxc_no_window;
 // the window being made (its first messages arrive before the handle is known), where the next
 // window opens, whether a quit was asked for, and when the last pump ended.
 static struct dxc_window_table dxc_table;
+
+static void dxc_wear_icon(HWND window, UINT dpi);
 static struct dxc_shared dxc_shared_state;
 static DxcWin *dxc_creating;
 static struct {
@@ -4686,6 +4695,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
                     : dxc_window_arranged(window) ? " (snapped)" : "");
             int resizes = to != 0 && dxc_dpi_resizes_now(window);
             if (to != 0) dxc_w->layout_dpi = to;
+            if (to != 0) dxc_wear_icon(window, to);
             if (resizes) {
                 dxc_apply_dpi_size(window, suggested->left, suggested->top, to, "the DPI changed");
             } else {
@@ -4879,6 +4889,16 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         // destroyed with it, which happens after this message (every child still exists
         // while it is handled).
         dxc_nv_detach_all(dxc_w);
+        if (dxc_w->icon_kept != NULL) {
+            SendMessageW(window, WM_SETICON, ICON_BIG, 0);
+            SendMessageW(window, WM_SETICON, ICON_SMALL, 0);
+            if (dxc_w->icon_large != NULL) DestroyIcon(dxc_w->icon_large);
+            if (dxc_w->icon_small != NULL) DestroyIcon(dxc_w->icon_small);
+            free(dxc_w->icon_kept);
+            dxc_w->icon_kept = NULL;
+            dxc_w->icon_large = NULL;
+            dxc_w->icon_small = NULL;
+        }
         RevokeDragDrop(window);
         if (dxc_root_provider != NULL && dxc_root_provider->window == window) {
             dxc_release_children(dxc_root_provider);
@@ -5168,65 +5188,90 @@ void dxc_native_window_configure_caption_height(int32_t dip) {
     dxc_next_options.caption_dip = dip > 0 ? dip : 0;
 }
 
+/** An icon of [side] pixels from the window's kept picture, or NULL with the reason logged. */
+static HICON dxc_make_icon(const uint8_t *kept, int32_t side) {
+    HICON icon = NULL;
+    HBITMAP color = NULL, mask = NULL;
+    void *bits = NULL;
+    uint8_t *rgba = (uint8_t *)malloc((size_t)side * (size_t)side * 4);
+    // One bit a pixel in rows of whole words, all clear: the alpha says what shows. Without
+    // bits CreateBitmap leaves them as they were in memory.
+    void *clear = calloc((size_t)((side + 15) / 16) * 2, (size_t)side);
+    if (rgba != NULL && clear != NULL) {
+        BITMAPV5HEADER header;
+        memset(&header, 0, sizeof header);
+        header.bV5Size = sizeof header;
+        header.bV5Width = side;
+        // Negative: the rows are top first.
+        header.bV5Height = -side;
+        header.bV5Planes = 1;
+        header.bV5BitCount = 32;
+        header.bV5Compression = BI_BITFIELDS;
+        header.bV5RedMask = 0x00FF0000;
+        header.bV5GreenMask = 0x0000FF00;
+        header.bV5BlueMask = 0x000000FF;
+        header.bV5AlphaMask = 0xFF000000;
+        HDC screen = GetDC(NULL);
+        color = CreateDIBSection(screen, (BITMAPINFO *)&header, DIB_RGB_COLORS, &bits, NULL, 0);
+        ReleaseDC(NULL, screen);
+        mask = CreateBitmap(side, side, 1, 1, clear);
+    }
+    if (color != NULL && bits != NULL && mask != NULL) {
+        dxc_icon_fit(kept, DXC_ICON_KEPT, DXC_ICON_KEPT, rgba, side);
+        for (int32_t index = 0; index < side * side; index++) {
+            dxc_icon_pixel(rgba + index * 4, (uint8_t *)bits + index * 4);
+        }
+        ICONINFO info;
+        memset(&info, 0, sizeof info);
+        info.fIcon = TRUE;
+        info.hbmMask = mask;
+        info.hbmColor = color;
+        icon = CreateIconIndirect(&info);
+    }
+    if (icon == NULL) {
+        fprintf(stderr, "compose-rust: error: no window icon of %d pixels (error %lu)\n",
+                (int)side, (unsigned long)GetLastError());
+    }
+    if (color != NULL) DeleteObject(color);
+    if (mask != NULL) DeleteObject(mask);
+    free(clear);
+    free(rgba);
+    return icon;
+}
+
+/** Puts the kept picture on [window] at the two sizes Windows draws it at on [dpi]. */
+static void dxc_wear_icon(HWND window, UINT dpi) {
+    if (dxc_w->icon_kept == NULL) return;
+    HICON large = dxc_make_icon(dxc_w->icon_kept, GetSystemMetricsForDpi(SM_CXICON, dpi));
+    HICON small_one = dxc_make_icon(dxc_w->icon_kept, GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+    // The window does not own its icons: the ones it wore are freed once it wears the new ones.
+    if (large != NULL) {
+        SendMessageW(window, WM_SETICON, ICON_BIG, (LPARAM)large);
+        if (dxc_w->icon_large != NULL) DestroyIcon(dxc_w->icon_large);
+        dxc_w->icon_large = large;
+    }
+    if (small_one != NULL) {
+        SendMessageW(window, WM_SETICON, ICON_SMALL, (LPARAM)small_one);
+        if (dxc_w->icon_small != NULL) DestroyIcon(dxc_w->icon_small);
+        dxc_w->icon_small = small_one;
+    }
+}
+
 /**
  * Gives the window the picture it named, from its pixels: eight bits each of red, green,
- * blue and alpha, with the colour already multiplied by the alpha, row after row.
+ * blue and alpha, with the colour already multiplied by the alpha, row after row. The picture
+ * may have any size; the window wears it at the sizes Windows asks for.
  */
 void dxc_native_set_icon(const uint8_t *rgba, int32_t width, int32_t height) {
     if (dxc_window == NULL || rgba == NULL || width <= 0 || height <= 0) {
         return;
     }
-    BITMAPV5HEADER header;
-    memset(&header, 0, sizeof header);
-    header.bV5Size = sizeof header;
-    header.bV5Width = width;
-    // Negative: the rows are top first.
-    header.bV5Height = -height;
-    header.bV5Planes = 1;
-    header.bV5BitCount = 32;
-    header.bV5Compression = BI_BITFIELDS;
-    header.bV5RedMask = 0x00FF0000;
-    header.bV5GreenMask = 0x0000FF00;
-    header.bV5BlueMask = 0x000000FF;
-    header.bV5AlphaMask = 0xFF000000;
-    void *bits = NULL;
-    HDC screen = GetDC(NULL);
-    HBITMAP color = CreateDIBSection(screen, (BITMAPINFO *)&header, DIB_RGB_COLORS, &bits, NULL, 0);
-    ReleaseDC(NULL, screen);
-    if (color == NULL || bits == NULL) {
-        if (color != NULL) DeleteObject(color);
-        return;
+    if (dxc_w->icon_kept == NULL) {
+        dxc_w->icon_kept = (uint8_t *)malloc((size_t)DXC_ICON_KEPT * DXC_ICON_KEPT * 4);
+        if (dxc_w->icon_kept == NULL) return;
     }
-    uint8_t *out = (uint8_t *)bits;
-    for (int64_t index = 0; index < (int64_t)width * height; index++) {
-        uint8_t r = rgba[index * 4 + 0];
-        uint8_t g = rgba[index * 4 + 1];
-        uint8_t b = rgba[index * 4 + 2];
-        uint8_t a = rgba[index * 4 + 3];
-        // An icon's alpha is straight, so the colour is divided back out.
-        if (a != 0 && a != 255) {
-            r = (uint8_t)((r * 255 + a / 2) / a);
-            g = (uint8_t)((g * 255 + a / 2) / a);
-            b = (uint8_t)((b * 255 + a / 2) / a);
-        }
-        out[index * 4 + 0] = b;
-        out[index * 4 + 1] = g;
-        out[index * 4 + 2] = r;
-        out[index * 4 + 3] = a;
-    }
-    HBITMAP mask = CreateBitmap(width, height, 1, 1, NULL);
-    ICONINFO info;
-    memset(&info, 0, sizeof info);
-    info.fIcon = TRUE;
-    info.hbmMask = mask;
-    info.hbmColor = color;
-    HICON icon = CreateIconIndirect(&info);
-    DeleteObject(color);
-    DeleteObject(mask);
-    if (icon != NULL) {
-        SendMessageW(dxc_window, WM_SETICON, ICON_BIG, (LPARAM)icon);
-        SendMessageW(dxc_window, WM_SETICON, ICON_SMALL, (LPARAM)icon);
-    }
+    dxc_icon_fit(rgba, width, height, dxc_w->icon_kept, DXC_ICON_KEPT);
+    dxc_wear_icon(dxc_window, GetDpiForWindow(dxc_window));
 }
 
 /** What is on the clipboard as text, copied into [out] as UTF-8, and its length. */
