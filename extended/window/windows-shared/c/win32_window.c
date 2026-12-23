@@ -3922,6 +3922,44 @@ static uint32_t dxc_windows_build(void) {
     return (uint32_t)version.dwBuildNumber;
 }
 
+/** DWM's last composition and its refresh period, in ms on dxc_now_ms's clock. Zero without timing. */
+static int dxc_composition_times(double *composed, double *period) {
+    static int looked_up;
+    typedef HRESULT(WINAPI * dxc_composition_timing_fn)(HWND, DWM_TIMING_INFO *);
+    static dxc_composition_timing_fn timing;
+    if (!looked_up) {
+        looked_up = 1;
+        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+        if (dwm != NULL) timing = (dxc_composition_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
+    }
+    if (timing == NULL) return 0;
+    DWM_TIMING_INFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    if (FAILED(timing(NULL, &info)) || info.qpcRefreshPeriod == 0) return 0;
+    LARGE_INTEGER frequency;
+    QueryPerformanceFrequency(&frequency);
+    double unit = 1000.0 / (double)frequency.QuadPart;
+    *composed = (double)info.qpcCompose * unit;
+    *period = (double)info.qpcRefreshPeriod * unit;
+    return 1;
+}
+
+/** Waits [wait] ms on dxc_now_ms's clock, from [now]; a few milliseconds at most, so it spins. */
+static void dxc_spin_until(double now, double wait) {
+    while (dxc_now_ms() < now + wait) YieldProcessor();
+}
+
+/** Lets a composition go by that a drag step's copy could not make (dxc_route_step_wait_ms). */
+static double dxc_drag_step_wait(void) {
+    double composed, period;
+    if (!dxc_composition_times(&composed, &period)) return 0.0;
+    double now = dxc_now_ms();
+    double wait = dxc_route_step_wait_ms(now, composed, period, DXC_ROUTE_STEP_NEEDS_MS);
+    dxc_spin_until(now, wait);
+    return wait;
+}
+
 /**
  * Waits, after the ahead DwmFlush, until the ahead commit's lead before DWM's next composition
  * (dxc_route_commit_lead_ms by this Windows build, dxc_route_commit_wait_ms from
@@ -3931,29 +3969,17 @@ static uint32_t dxc_windows_build(void) {
 static void dxc_commit_lead_wait(void) {
     static int looked_up;
     static double lead;
-    typedef HRESULT(WINAPI * dxc_composition_timing_fn)(HWND, DWM_TIMING_INFO *);
-    static dxc_composition_timing_fn timing;
     if (!looked_up) {
         looked_up = 1;
         uint32_t build = dxc_windows_build();
         lead = dxc_route_commit_lead_ms(build);
-        HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
-        if (dwm != NULL) timing = (dxc_composition_timing_fn)(void *)GetProcAddress(dwm, "DwmGetCompositionTimingInfo");
         fprintf(stderr, "compose-rust: dcomp: ahead commit lead %.0f ms before the next composition (build %u)\n",
                 lead, (unsigned)build);
     }
-    if (lead <= 0.0 || timing == NULL) return;
-    DWM_TIMING_INFO info;
-    memset(&info, 0, sizeof info);
-    info.cbSize = sizeof info;
-    if (FAILED(timing(NULL, &info)) || info.qpcRefreshPeriod == 0) return;
-    LARGE_INTEGER frequency;
-    QueryPerformanceFrequency(&frequency);
-    double unit = 1000.0 / (double)frequency.QuadPart;
+    double composed, period;
+    if (lead <= 0.0 || !dxc_composition_times(&composed, &period)) return;
     double now = dxc_now_ms();
-    double until = now + dxc_route_commit_wait_ms(now, (double)info.qpcCompose * unit,
-                                                  (double)info.qpcRefreshPeriod * unit, lead);
-    while (dxc_now_ms() < until) YieldProcessor();
+    dxc_spin_until(now, dxc_route_commit_wait_ms(now, composed, period, lead));
 }
 
 // The handoffs between the visual and the redirection surface since the window opened, for the
@@ -4156,6 +4182,9 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
     double drawn_ms = dxc_elapsed_ms(started);
     // A drag step waits for one composition before the window takes it (the one path).
     int flushed = dragging && drawn ? dxc_dwm_flush() : 0;
+    // The flush can come back just before the next composition, which would then show the new
+    // size with the old picture. That one is let go by first.
+    double passed_ms = flushed ? dxc_drag_step_wait() : 0.0;
     if (dragging) {
         if (drawn) dxc_drag_predrawn_steps++;
         if (flushed) dxc_drag_flushed_steps++;
@@ -4164,10 +4193,11 @@ static void dxc_predraw_resize(HWND window, const RECT *client) {
             GetWindowRect(window, &before);
             fprintf(stderr,
                     "compose-rust: resize-mode: drag step %dx%d drawn before the window took it (%s, draw %.2f ms, "
-                    "%s %.2f ms, at %.1f ms) left=%ld top=%ld to client left=%ld top=%ld edge=%s\n",
+                    "%s %.2f ms, %.2f of it past a composition, at %.1f ms) left=%ld top=%ld to client left=%ld "
+                    "top=%ld edge=%s\n",
                     (int)width, (int)height, drawn ? "waiting for WM_SIZE" : "not drawn", drawn_ms,
-                    flushed ? "DwmFlush" : "no DwmFlush", dxc_elapsed_ms(started) - drawn_ms, dxc_now_ms(),
-                    before.left, before.top, client->left, client->top, dxc_sizing_edge_name(dxc_drag_sizing_edge));
+                    flushed ? "DwmFlush" : "no DwmFlush", dxc_elapsed_ms(started) - drawn_ms, passed_ms,
+                    dxc_now_ms(), before.left, before.top, client->left, client->top, dxc_sizing_edge_name(dxc_drag_sizing_edge));
         }
         return;
     }
