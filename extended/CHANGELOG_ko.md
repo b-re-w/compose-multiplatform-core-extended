@@ -77,6 +77,10 @@
   `dxc_native_frame_begin` 에서 스왑체인 리핏이 거부된 경우를 다루던 분기와 그 로그는 지웠습니다.
   DirectComposition 한 경로에서는 그 분기에 들어갈 일이 없습니다.
 
+- **수정.** 창 모듈과 디자인 시스템의 모든 klib에 짧은 이름을 줍니다(`window-common`,
+  `window-apple-webview`, `designsystem-cupertino`). 짧은 이름이 없으면, 공개 Kotlin에 이 형식이 나오는
+  iOS 앱이나 프레임워크의 Objective-C 헤더에 Maven 좌표가 콜론까지 그대로 들어가 컴파일되지
+  않았습니다 (compose-rust#1233).
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
   `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와
