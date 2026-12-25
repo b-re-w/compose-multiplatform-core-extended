@@ -658,6 +658,10 @@ class MacosWindow(
             }
             if (drew) {
                 frameDrawn()
+                // The clock's frames tell a reader what they changed (ComposeWindowHost.drawFrame).
+                // This one is not the clock's, and after the last step of a resize no other may
+                // follow, which left a reader with the places things had before it.
+                host?.describeForReaders()
                 onFrameDrawn?.invoke(measured.width, measured.height)
             }
         }
