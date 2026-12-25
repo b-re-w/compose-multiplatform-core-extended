@@ -28,6 +28,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
   the way it drew a resize before the picture stopped being stretched. Nothing set it.
 
+- **Fixed.** The GraalVM macOS window hides its empty toolbar in full screen, as the Kotlin/Native
+  window does, so no opaque band covers the top of the content. It reports no title bar until full
+  screen ends or AppKit cannot enter it (compose-rust#1170).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
