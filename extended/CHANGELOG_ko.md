@@ -27,6 +27,9 @@
   알립니다. 지금까지는 디스플레이 시계가 그린 프레임만 알려서, 그 뒤로 그리는 것이 없으면 낭독기에
   옛 위치가 남았습니다 (compose-rust#1148).
 
+- **기능.** `WindowSteps.listener`(`org.thisisthepy.compose.window.scene`)가 창의 첫 프레임이 화면에 나올 때까지
+  끝난 단계를 하나씩 받습니다. GPU 장치와 큐와 컨텍스트, 창, 장면, 드로어블, 그리기, Skia 의 flush, GPU 완료,
+  화면에 넘기기입니다. GPU, 창, 드로어블, 스케줄 단계는 Kotlin/Native macOS 창만 알립니다 (compose-rust#1250).
 - **기능.** `SceneFramePhases.listener`(`androidx.compose.ui.scene`, 내부 API)가 프레임의 각 단계가 언제
   시작하고 끝나는지 받습니다. 단계는 재구성, 레이아웃, 그리기이고, 데스크톱 창에서는 버퍼를 화면에 넘기는
   단계도 있습니다. iOS 와 웹을 포함해 툴킷이 그리는 모든 창에서 동작합니다 (compose-rust#1146).

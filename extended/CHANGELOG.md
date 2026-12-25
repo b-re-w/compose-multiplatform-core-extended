@@ -28,6 +28,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
   afterwards left the reader with the old places (compose-rust#1148).
 
+- **Feature.** `WindowSteps.listener` (`org.thisisthepy.compose.window.scene`) hears each step a window
+  finishes until its first frame is on the screen: the GPU device, queue and context, the window, the
+  scene, the drawable, the drawing, Skia's flush, the GPU finishing, the present. The GPU, window,
+  drawable and scheduling steps come from the Kotlin/Native macOS window only (compose-rust#1250).
 - **Feature.** `SceneFramePhases.listener` (`androidx.compose.ui.scene`, internal API) is told where
   each phase of a frame starts and ends: recomposition, layout, drawing and, on the desktop windows,
   handing the buffer to the display. It works for every window the toolkit draws, iOS and the web

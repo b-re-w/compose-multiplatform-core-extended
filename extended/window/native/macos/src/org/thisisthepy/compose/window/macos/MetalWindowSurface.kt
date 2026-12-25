@@ -19,6 +19,8 @@ import org.jetbrains.skia.SurfaceOrigin
 import org.jetbrains.skia.SurfaceProps
 import org.thisisthepy.compose.window.WindowPlatform
 import org.thisisthepy.compose.window.scene.FrameTarget
+import org.thisisthepy.compose.window.scene.WindowStep
+import org.thisisthepy.compose.window.scene.WindowSteps
 import org.thisisthepy.compose.window.scene.WindowSurface
 
 /**
@@ -44,6 +46,7 @@ class MetalWindowSurface(private val window: MacosWindow) : WindowSurface {
         val drawableWidth = MetalSurface.roundUp(width)
         val drawableHeight = MetalSurface.roundUp(height)
         val drawable = metal.nextDrawable() ?: return null
+        WindowSteps.finished(WindowStep.DrawableTaken)
         val texture = MetalSurface.sendForObject(drawable, MetalSurface.TEXTURE) ?: return null
         val target = BackendRenderTarget.makeMetal(drawableWidth, drawableHeight, texture.rawValue)
         val surface = Surface.makeFromBackendRenderTarget(
@@ -81,6 +84,7 @@ class MetalWindowSurface(private val window: MacosWindow) : WindowSurface {
                             commands.commit()
                             commands.waitUntilScheduled()
                         }
+                        WindowSteps.finished(WindowStep.Scheduled)
                         MetalSurface.sendForNothing(drawable, MetalSurface.PRESENT)
                     }
                 } finally {
