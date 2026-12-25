@@ -158,6 +158,19 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Fix.** A trackpad pull at a scrollable's edge reaches nested scroll (`onPostScroll`) and the
   `OverscrollEffect`, as a touch drag does; the wheel is unchanged (#372, #378,
   DarkPyonix/compose-rust#1116).
+- **Change.** The fork is on JetBrains' `v1.13.0-rc01` (Jetpack Compose 1.12.0-beta01 sources,
+  Kotlin 2.4.20, skiko 0.156.1), and everything publishes as `1.13.0-rc01-ext.1` (#349). A
+  consumer moves its one version and builds with Kotlin 2.4.20.
+- **Removed.** Lifecycle, SavedState, NavigationEvent, WindowManager and the internal annotation
+  and collection libraries are no longer published under `org.thisisthepy.compose`, as JetBrains
+  stopped too (#3357, #3151): take Google's `androidx.*` artifacts, which cover every target this
+  fork ships, Linux and MinGW included.
+- **New.** `ui-skiko` and `material3-ripple`, upstream's new modules, are published, with the
+  fork's Linux and MinGW targets. `Font(identity, SkData)` lives in `ui-skiko` now.
+- **Fix.** In `ui-test` on skiko targets (desktop, native, web), `cancel()` in
+  `performTouchInput` and `performMouseInput` cancels the gesture in the content as Android's
+  `ACTION_CANCEL` does: the pressed pointers end with a consumed up, so `tryAwaitRelease()` returns
+  false and no tap fires. It was a no-op. A mouse event after the cancel is not pressed. (#196)
 
 ### Window modules (`org.thisisthepy.compose.window`)
 

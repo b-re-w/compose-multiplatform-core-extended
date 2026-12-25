@@ -4,6 +4,23 @@
 영어판은 [CHANGELOG.md](CHANGELOG.md) 입니다.
 
 ## 미출시
+## 출시 전
+
+### 기반과 좌표
+
+- **바뀐 것.** 포크가 JetBrains 의 `v1.13.0-rc01`(Jetpack Compose 1.12.0-beta01 소스, Kotlin 2.4.20,
+  skiko 0.156.1) 위에 있고, 모든 것이 `1.13.0-rc01-ext.1` 로 배포됩니다 (#349). 소비자는 한 버전을 옮기고
+  Kotlin 2.4.20 으로 빌드합니다.
+- **없앤 것.** Lifecycle, SavedState, NavigationEvent, WindowManager 와 내부용 annotation, collection
+  라이브러리는 더 이상 `org.thisisthepy.compose` 아래로 배포하지 않습니다. JetBrains 도 멈췄습니다 (#3357,
+  #3151). Google 의 `androidx.*` 아티팩트를 쓰면 됩니다. 이 포크가 내는 모든 타깃, Linux 와 MinGW 까지
+  덮습니다.
+- **추가.** 업스트림의 새 모듈 `ui-skiko` 와 `material3-ripple` 을 포크의 Linux, MinGW 타깃과 함께
+  배포합니다. `Font(identity, SkData)` 는 이제 `ui-skiko` 에 있습니다.
+- **고친 것.** skiko 타깃(데스크톱, 네이티브, 웹)의 `ui-test` 에서 `performTouchInput` 과
+  `performMouseInput` 의 `cancel()` 이 Android 의 `ACTION_CANCEL` 처럼 콘텐츠의 제스처를 취소합니다. 눌린
+  포인터는 소비된 up 으로 끝나므로 `tryAwaitRelease()` 가 false 를 돌려주고 탭은 일어나지 않습니다. 이전에는
+  아무 일도 하지 않았습니다. 취소 뒤의 마우스 이벤트는 눌린 상태가 아닙니다. (#196)
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
