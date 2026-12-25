@@ -168,6 +168,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   (C `dxc_native_set_cursor_appkit`) set the `NSCursor` that `CursorShape.appKit` names, vertical
   I-beam, contextual menu, drag copy and link, not-allowed and the one-sided resizes included, and
   hide the pointer for `None`. The six-shape `setPointerShape(Int)` is unchanged for its callers.
+- **Feature.** The GraalVM Linux and Windows windows set the pointer by CSS cursor keyword
+  (#283): `X11Window.setCursorShape(CursorShape)` sets the X cursor font glyph
+  `CursorShape.x11Font` names through the new C `dxc_native_set_cursor_font`, and
+  `Win32GraalWindow.setCursorShape(CursorShape)` the system cursor `CursorShape.win32Idc` names
+  through `dxc_native_set_cursor_id`, the tables and calls the Kotlin/Native windows use. Every
+  keyword has its shape, and `None` hides the pointer. The six-shape `setCursor(Int)` is
+  unchanged for its callers.
 - **Feature.** A trackpad scroll is a pan with a lift: the macOS windows (Kotlin/Native and
   GraalVM) and the Windows window send `WindowEvent.PAN_START`, `PAN_MOVE` and `PAN_END` (25, 26,
   27) instead of `SCROLL`, and the scene hands them to Compose as `PanStart`, `PanMove` and
