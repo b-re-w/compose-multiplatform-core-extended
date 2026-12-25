@@ -5,6 +5,13 @@
 
 ## 미출시
 
+### Compose 모듈 (`org.thisisthepy.compose`)
+
+- **변경.** Skia 데이터로 만드는 글꼴은 이제 ui-skiko 의 `SkiaDataFont(identity, getData, weight,
+  style, variationSettings)` 입니다. `Font(identity, data, weight, style)` 를 대신합니다. 글꼴은
+  typeface 를 읽을 때마다 데이터를 요청하고 직접 보관하지 않으므로, Compose 의 캐시에 글꼴이 남아
+  있어도 파일을 놓아줄 수 있습니다. 가변 글꼴 설정도 받습니다 (compose-rust#1042).
+
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
 - **수정.** `common` 을 JVM 전용 모듈로도 컴파일할 수 있습니다 (#441). `Win32Idc` 를 Objective-C 헤더에서
@@ -23,6 +30,10 @@
 - **기능.** `SceneFramePhases.listener`(`androidx.compose.ui.scene`, 내부 API)가 프레임의 각 단계가 언제
   시작하고 끝나는지 받습니다. 단계는 재구성, 레이아웃, 그리기이고, 데스크톱 창에서는 버퍼를 화면에 넘기는
   단계도 있습니다. iOS 와 웹을 포함해 툴킷이 그리는 모든 창에서 동작합니다 (compose-rust#1146).
+
+- **수정.** GraalVM macOS 창도 Kotlin/Native 창처럼 전체 화면에서 빈 툴바를 숨깁니다. 그래서 내용 위를
+  덮는 불투명한 띠가 생기지 않습니다. 전체 화면이 끝나거나 들어가지 못할 때까지 제목 표시줄이 없다고
+  알립니다 (compose-rust#1170).
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
   `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와

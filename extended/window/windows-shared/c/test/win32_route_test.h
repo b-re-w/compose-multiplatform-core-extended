@@ -211,9 +211,26 @@ static void route_commit_wait(void) {
     }
 }
 
+/** A drag step does not take its size just before a composition its copy cannot make. */
+static void route_step_wait(void) {
+    // Composed at 100, period 16: next at 116. Right after it there is time enough.
+    CHECK(dxc_route_step_wait_ms(101.0, 100.0, 16.0, 5.0) == 0.0);
+    CHECK(dxc_route_step_wait_ms(111.0, 100.0, 16.0, 5.0) == 0.0);
+    // A DwmFlush that returned late, 1 ms before the next one: past it.
+    CHECK(dxc_route_step_wait_ms(115.0, 100.0, 16.0, 5.0) == 1.0);
+    // The last composition known is old (100, now 147): next at 148.
+    CHECK(dxc_route_step_wait_ms(147.0, 100.0, 16.0, 5.0) == 1.0);
+    // No timing: no wait.
+    CHECK(dxc_route_step_wait_ms(115.0, 100.0, 0.0, 5.0) == 0.0);
+    // At 6 ms a refresh only the second half waits, so steps still go through.
+    CHECK(dxc_route_step_wait_ms(102.0, 100.0, 6.0, 5.0) == 0.0);
+    CHECK(dxc_route_step_wait_ms(104.0, 100.0, 6.0, 5.0) == 2.0);
+}
+
 static void route_tests(void) {
     route_commit_lead_by_build();
     route_commit_wait();
+    route_step_wait();
     route_maximise_and_restore();
     route_snap_and_back();
     route_drag();
