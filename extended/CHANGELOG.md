@@ -7,6 +7,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A Kotlin/Native macOS window tells a listening reader where things are after the last
+  frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
+  afterwards left the reader with the old places (compose-rust#1148).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running

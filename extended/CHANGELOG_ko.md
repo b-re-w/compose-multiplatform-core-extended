@@ -7,6 +7,9 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **수정.** Kotlin/Native macOS 창이 창 크기를 끌어서 바꾼 마지막 프레임 뒤에도 화면 낭독기에 위치를
+  알립니다. 지금까지는 디스플레이 시계가 그린 프레임만 알려서, 그 뒤로 그리는 것이 없으면 낭독기에
+  옛 위치가 남았습니다 (compose-rust#1148).
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
   `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와
