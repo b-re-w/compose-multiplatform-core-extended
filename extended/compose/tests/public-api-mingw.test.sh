@@ -13,7 +13,6 @@ cd "$root"
 
 python3 -I - <<'PY'
 import glob, os, re, sys
-import yaml
 
 failures = []
 def fail(message):
@@ -22,8 +21,9 @@ def fail(message):
 
 # 1. The workflow.
 workflow = ".github/workflows/check-public-api.yml"
-steps = yaml.safe_load(open(workflow))["jobs"]["check-public-api"]["steps"]
-runs = [step.get("run", "") for step in steps]
+# Each step of its only job, without the comments. The macOS runner's Python has no yaml module.
+source = re.sub(r"(?m)^\s*#.*\n", "", open(workflow).read())
+runs = re.split(r"(?m)^ {6}- ", source)[1:]
 def first(pattern):
     return next((i for i, run in enumerate(runs) if re.search(pattern, run)), None)
 test = first(r"extended/compose/tests/public-api-mingw\.test\.sh")

@@ -125,8 +125,6 @@ static int64_t want_cancel = 0;
 static int is_cancelled(void) { return cancelled_id == want_cancel; }
 static int never(void) { return 0; }
 
-static int never(void) { return 0; }
-
 static const char *eval(dxc_webview *view, const char *script, int *ok) {
     static int64_t next = 100;
     want_script = ++next;

@@ -4,8 +4,8 @@
 // agent suffix; a custom scheme is answered from another thread, a file by its path and a
 // folder or nothing as 404, and a request the page gave up on is cancelled; a denied navigation
 // does not happen; the plug, reparented into a window as a native view slot does it, shows the
-// page where it is put; focus by direction puts the page's first element in focus for 1 and its
-// last for 2, by WebKitGTK's own; destroy.
+// page where it is put; focus gives the page the keyboard, and the element a script then picks, as
+// the host's bridge script does, is the one in focus; destroy.
 //
 // Built with cc against ../../cinterop/include/x11_webview.c and -lX11 -ldl -lpthread. Prints
 // "webview probe: ..." lines and exits 1 if any check failed.
@@ -313,24 +313,26 @@ int main(void) {
     value = eval("location.href", &ok);
     CHECK(ok == 1 && strcmp(value, "\"app://other/\"") == 0, "after a denied navigation the page is %s", value);
 
-    // Focus by direction: the slot gives the plug the X focus, then the view moves it to the
-    // page's first element for 1 and its last for 2 (no bridge script here: WebKitGTK's own).
+    // Focus by direction: the slot gives the plug the X focus, then the view gives it to the page.
+    // Which element has it is the host's second step, its bridge script; here one line stands for it.
     dxc_webview_load_html(current, "<!doctype html><button id=first>1</button><button id=last>2</button>",
                           "app://focus/");
     wait_loads(1);
     const int directions[2] = {1, 2};
-    const char *const wanted[2] = {"\"first\"", "\"last\""};
+    const char *const wanted[2] = {"\"true first\"", "\"true last\""};
+    const char *const picks[2] = {"document.getElementById('first').focus(); 0", "document.getElementById('last').focus(); 0"};
     for (int i = 0; i < 2; i++) {
         XSetInputFocus(display, (Window)host, RevertToParent, CurrentTime);
         XSync(display, False);
         dxc_webview_focus(current, directions[i]);
+        eval(picks[i], &ok);
         value = "";
         for (int tries = 0; tries < 50; tries++) {
-            value = eval("document.activeElement ? document.activeElement.id : ''", &ok);
+            value = eval("document.hasFocus() + ' ' + (document.activeElement ? document.activeElement.id : '')", &ok);
             if (ok == 1 && strcmp(value, wanted[i]) == 0) break;
             pump_until(never, 0.1);
         }
-        CHECK(ok == 1 && strcmp(value, wanted[i]) == 0, "focus %d put %s in focus, not %s", directions[i], value,
+        CHECK(ok == 1 && strcmp(value, wanted[i]) == 0, "after focus %d the page has the focus and its element: %s, not %s", directions[i], value,
               wanted[i]);
     }
 

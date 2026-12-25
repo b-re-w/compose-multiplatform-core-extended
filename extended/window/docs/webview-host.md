@@ -281,7 +281,7 @@ first page.
      | WebView2 | `MoveFocus(NEXT / PREVIOUS / PROGRAMMATIC)` on the controller | WebView2's own, from the reason |
      | WKWebView, macOS | `makeFirstResponder:` the WKWebView | the bridge script only |
      | WKWebView, iOS | `becomeFirstResponder` | the bridge script only |
-     | WebKitGTK | XEmbed `FOCUS_IN` with `FIRST` / `LAST`, then `gtk_widget_child_focus` (`TAB_FORWARD` / `TAB_BACKWARD`) on the plug | WebKitGTK's own, from the direction |
+     | WebKitGTK | XEmbed `FOCUS_IN` with `FIRST` / `LAST`, then `gtk_widget_child_focus` (`TAB_FORWARD` / `TAB_BACKWARD`) on the plug | the bridge script only: WebKitGTK gives the page the focus and picks no element |
      | Android | `requestFocus(FOCUS_DOWN / FOCUS_UP)` | the bridge script |
 
   2. the §6.6 script focuses the page's first element, or its last, for `Next` and `Previous`.
@@ -640,7 +640,7 @@ Linux: `linux-webview/test/c/x11_webview_probe.c` against Ubuntu 24.04's WebKitG
 and a thrown error; the user agent suffix; the plug, reparented as a slot does it, showing the
 page where it is put, by pixels; a custom scheme answered from another thread, once; a file
 answered by path and a folder answered 404; a cancelled request; a denied navigation; the XEmbed
-focus putting the page's first element in focus for 1 and its last for 2; destroy),
+focus giving the page the keyboard, and the element a script then picks being in focus; destroy),
 `LinuxWebViewHostTest`, and common's
 `NativeWebViewHostTest` for the layer both systems share
 (`.github/workflows/extended-window-linux-webview.yml`).

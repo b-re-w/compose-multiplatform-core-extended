@@ -137,14 +137,12 @@ class NativeWebViewHostTest {
         backend.say(NativeWebViewEvent.LOAD_FINISHED, url = "https://a.example/", success = true)
         backend.say(NativeWebViewEvent.TITLE_CHANGED, text = "A")
         backend.say(NativeWebViewEvent.NEW_WINDOW, url = "https://b.example/")
-        backend.say(NativeWebViewEvent.PROCESS_GONE, text = "the web content process ended")
-        assertEquals(
-            listOf("ready", "loaded https://a.example/ true", "title A", "new window https://b.example/", "gone the web content process ended"),
-            heard.events,
-        )
+        assertEquals(listOf("ready", "loaded https://a.example/ true", "title A", "new window https://b.example/"), heard.events)
         assertEquals(true, backend.sink!!.navigationStarting("https://a.example/next", mainFrame = true, userInitiated = true))
         assertEquals(false, backend.sink!!.navigationStarting("https://a.example/denied", mainFrame = false, userInitiated = false))
         assertTrue("navigate https://a.example/denied false false" in heard.events)
+        backend.say(NativeWebViewEvent.PROCESS_GONE, text = "the web content process ended")
+        assertEquals("gone the web content process ended", heard.events.last())
     }
 
     @Test

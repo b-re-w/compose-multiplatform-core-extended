@@ -39,6 +39,9 @@ static int shown(unsigned long *serial) {
 }
 
 int main(void) {
+    /* A theme may draw a glyph as an animation (the watch), and the server reports an animated cursor to
+       XFixes as one empty pixel. libXcursor loads the first frame alone with this. */
+    setenv("XCURSOR_ANIM", "0", 1);
     struct dxc_native_window w;
     if (dxc_native_window_open("cursor", 320, 240, &w) != 0) {
         fprintf(stderr, "FAIL: no window\n");
