@@ -15,7 +15,18 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Removed.** Upstream's stable drops Material 3's experimental `ComponentStyles` and
   `ComponentProperties` (androidx material3 1.5.0); code that used them from rc01 no longer compiles.
 
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,
+  variationSettings)` in ui-skiko, in place of `Font(identity, data, weight, style)`. It asks for
+  the data each time a typeface is loaded and keeps none, so its owner can let go of the file while
+  Compose's caches still hold the font, and it takes the settings of a variable font
+  (compose-rust#1042).
+
 ### Window modules (`org.thisisthepy.compose.window`)
+
+- **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
+  the way it drew a resize before the picture stopped being stretched. Nothing set it.
 
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
