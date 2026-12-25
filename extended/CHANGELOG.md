@@ -7,6 +7,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** `SceneFramePhases.listener` (`androidx.compose.ui.scene`, internal API) is told where
+  each phase of a frame starts and ends: recomposition, layout, drawing and, on the desktop windows,
+  handing the buffer to the display. It works for every window the toolkit draws, iOS and the web
+  included (compose-rust#1146).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
