@@ -12,6 +12,11 @@
   포인터는 소비된 up 으로 끝나므로 `tryAwaitRelease()` 가 false 를 돌려주고 탭은 일어나지 않습니다. 이전에는
   아무 일도 하지 않았습니다. 취소 뒤의 마우스 이벤트는 눌린 상태가 아닙니다. (#196)
 
+- **변경.** Skia 데이터로 만드는 글꼴은 이제 ui-skiko 의 `SkiaDataFont(identity, getData, weight,
+  style, variationSettings)` 입니다. `Font(identity, data, weight, style)` 를 대신합니다. 글꼴은
+  typeface 를 읽을 때마다 데이터를 요청하고 직접 보관하지 않으므로, Compose 의 캐시에 글꼴이 남아
+  있어도 파일을 놓아줄 수 있습니다. 가변 글꼴 설정도 받습니다 (compose-rust#1042).
+
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
 - **수정.** Kotlin/Native macOS 창이 `MacosWindow.onElements` 를 다시 부릅니다. 리더에 요소 목록이
@@ -55,6 +60,11 @@
 - **수정.** `common` 을 JVM 전용 모듈로도 컴파일할 수 있습니다 (#441). `Win32Idc` 를 Objective-C 헤더에서
   빼던 주석은 Kotlin 이 공통 소스에서만 받으므로, 주석 대신 `internal` 로 바꿨습니다. 커서 번호는
   `CursorShape.win32Idc` 로 읽습니다.
+
+- **수정.** GraalVM macOS 창도 Kotlin/Native 창처럼 전체 화면에서 빈 툴바를 숨깁니다. 그래서 내용 위를
+  덮는 불투명한 띠가 생기지 않습니다. 전체 화면이 끝나거나 들어가지 못할 때까지 제목 표시줄이 없다고
+  알립니다 (compose-rust#1170).
+
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
   `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와

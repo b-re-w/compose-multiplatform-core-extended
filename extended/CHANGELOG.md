@@ -12,6 +12,12 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `ACTION_CANCEL` does: the pressed pointers end with a consumed up, so `tryAwaitRelease()` returns
   false and no tap fires. It was a no-op. A mouse event after the cancel is not pressed. (#196)
 
+- **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,
+  variationSettings)` in ui-skiko, in place of `Font(identity, data, weight, style)`. It asks for
+  the data each time a typeface is loaded and keeps none, so its owner can let go of the file while
+  Compose's caches still hold the font, and it takes the settings of a variable font
+  (compose-rust#1042).
+
 ### Window modules (`org.thisisthepy.compose.window`)
 
 - **Fix.** The Kotlin/Native macOS window calls `MacosWindow.onElements` again, with the whole
@@ -57,6 +63,14 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Fix.** `common` compiles as a module for the JVM alone (#441). `Win32Idc` is internal now, in
   place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
   common sources only; read a cursor's number from `CursorShape.win32Idc`.
+
+- **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
+  the way it drew a resize before the picture stopped being stretched. Nothing set it.
+
+- **Fixed.** The GraalVM macOS window hides its empty toolbar in full screen, as the Kotlin/Native
+  window does, so no opaque band covers the top of the content. It reports no title bar until full
+  screen ends or AppKit cannot enter it (compose-rust#1170).
+
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
