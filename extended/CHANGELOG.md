@@ -19,6 +19,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Fix.** A Kotlin/Native macOS window tells a listening reader where things are after the last
   frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
   afterwards left the reader with the old places (compose-rust#1148).
+
+- **Feature.** `SceneFramePhases.listener` (`androidx.compose.ui.scene`, internal API) is told where
+  each phase of a frame starts and ends: recomposition, layout, drawing and, on the desktop windows,
+  handing the buffer to the display. It works for every window the toolkit draws, iOS and the web
+  included (compose-rust#1146).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running

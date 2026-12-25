@@ -15,6 +15,8 @@ import androidx.compose.ui.platform.LocalCursorBlinkEnabled
 import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.scene.SceneFramePhase
+import androidx.compose.ui.scene.SceneFramePhases
 import androidx.compose.ui.scene.hasInvalidations
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -526,11 +528,11 @@ class ComposeWindowHost(
             current.frame(target.surface.canvas.asComposeCanvas(), clock.frameNanos())
             // Submitted, not only recorded: a buffer presented before the work behind it
             // runs is a buffer with nothing in it.
-            target.surface.flushAndSubmit(true)
+            SceneFramePhases.run(SceneFramePhase.Draw) { target.surface.flushAndSubmit(true) }
         } finally {
             target.close()
         }
-        presentLog.record(platform.present(width, height))
+        presentLog.record(SceneFramePhases.run(SceneFramePhase.Present) { platform.present(width, height) })
         painted = true
         drewLast = true
     }
