@@ -54,6 +54,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `dxc_webview_respond_file`, which every backend and the native image implement, and
   `NativeWebViewCalls` adds `respondFile`: an implementation of its own must add it.
 
+- **Fix.** `common` compiles as a module for the JVM alone (#441). `Win32Idc` is internal now, in
+  place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
+  common sources only; read a cursor's number from `CursorShape.win32Idc`.
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
