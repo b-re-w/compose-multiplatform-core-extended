@@ -79,6 +79,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Fixed.** The GraalVM macOS window hides its empty toolbar in full screen, as the Kotlin/Native
   window does, so no opaque band covers the top of the content. It reports no title bar until full
   screen ends or AppKit cannot enter it (compose-rust#1170).
+- **Fix.** On the Windows window, a new size whose draw texture could not be made is asked for
+  again by the next frames (three in a row at most) instead of being dropped until the window is
+  given another size. The branch of `dxc_native_frame_begin` that handled a refused swapchain
+  refit, which the one DirectComposition route never takes, and its log are removed.
 
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
