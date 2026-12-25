@@ -13,7 +13,6 @@
   호환 계층은 없고 rc 버전은 다시 배포하지 않습니다. 소비자는 한 버전을 옮깁니다.
 - **없앤 것.** upstream 안정판은 Material 3 의 실험적 `ComponentStyles` 와 `ComponentProperties` 를
   없앱니다 (androidx material3 1.5.0). rc01 에서 이를 쓰던 코드는 더 이상 컴파일되지 않습니다.
-## 미출시
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 

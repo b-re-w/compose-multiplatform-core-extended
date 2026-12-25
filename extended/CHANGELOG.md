@@ -14,7 +14,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   one version.
 - **Removed.** Upstream's stable drops Material 3's experimental `ComponentStyles` and
   `ComponentProperties` (androidx material3 1.5.0); code that used them from rc01 no longer compiles.
-## Unreleased
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
