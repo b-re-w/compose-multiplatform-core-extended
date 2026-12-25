@@ -283,12 +283,6 @@ void dxc_native_set_draw_callback(void (*callback)(void *), void *isolate_thread
 // DXC_REPORT_RESIZE. A stretched step is one the reader saw as the old picture scaled.
 static struct dxc_resize_stats dxc_resize_stats;
 
-static int dxc_legacy_resize(void) {
-    static int cached = -1;
-    if (cached < 0) cached = getenv("DXC_LEGACY_RESIZE") != NULL ? 1 : 0;
-    return cached;
-}
-
 static int dxc_report_resize(void) {
     static int cached = -1;
     if (cached < 0) {
@@ -1211,7 +1205,7 @@ void dxc_native_set_cursor(int32_t shape) {
     CAMetalLayer *layer = [self.layer isKindOfClass:[CAMetalLayer class]]
         ? (CAMetalLayer *)self.layer : nil;
     BOOL prevPresentsWithTransaction = layer != nil ? layer.presentsWithTransaction : NO;
-    if (layer != nil && !dxc_legacy_resize()) {
+    if (layer != nil) {
         layer.presentsWithTransaction = YES;
     }
     NSSize old_size = self.frame.size;
@@ -1237,7 +1231,7 @@ void dxc_native_set_cursor(int32_t shape) {
     // an edge is dragged, so waiting for it leaves the layer showing the last frame
     // scaled to fit. Skipped before the renderer has registered, which covers the sizes
     // the window takes while it is being made.
-    if (dxc_draw_frame != NULL && !dxc_legacy_resize()) {
+    if (dxc_draw_frame != NULL) {
         uint64_t begun = mach_absolute_time();
         dxc_vprobe_via = "set-frame";
         dxc_draw_frame(dxc_draw_thread);
@@ -1256,14 +1250,14 @@ void dxc_native_set_cursor(int32_t shape) {
 
 - (void)viewWillStartLiveResize {
     [super viewWillStartLiveResize];
-    if (!dxc_legacy_resize() && [self.layer isKindOfClass:[CAMetalLayer class]]) {
+    if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
         ((CAMetalLayer *)self.layer).presentsWithTransaction = YES;
     }
 }
 
 - (void)viewDidEndLiveResize {
     [super viewDidEndLiveResize];
-    if (!dxc_legacy_resize() && [self.layer isKindOfClass:[CAMetalLayer class]]) {
+    if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
         ((CAMetalLayer *)self.layer).presentsWithTransaction = NO;
     }
     dxc_native_resize_report();
@@ -1468,9 +1462,7 @@ int32_t dxc_native_window_open(
         // that has not caught up, not like a stretched one. Presenting with the Core
         // Animation transaction is enabled only during live resize and setFrameSize: so
         // steady-state rendering avoids main-thread present stalls.
-        if (!dxc_legacy_resize()) {
-            layer.contentsGravity = kCAGravityTopLeft;
-        }
+        layer.contentsGravity = kCAGravityTopLeft;
         layer.masksToBounds = YES;
         // Drawn at the density of the screen the window is on rather than in points, so
         // text is as sharp as the display can draw it.
