@@ -88,6 +88,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `window-apple-webview`, `designsystem-cupertino`). Without one, an iOS application or framework
   whose public Kotlin mentions one of their types got the Maven coordinates, colon and all, into
   its generated Objective-C header, which then did not compile (compose-rust#1233).
+- **Fix.** A Kotlin/Native macOS window tells a listening reader where things are after the last
+  frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
+  afterwards left the reader with the old places (compose-rust#1148).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
