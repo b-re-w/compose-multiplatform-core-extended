@@ -10,6 +10,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Fix.** `common` compiles as a module for the JVM alone (#441). `Win32Idc` is internal now, in
   place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
   common sources only; read a cursor's number from `CursorShape.win32Idc`.
+
+- **Fix.** Every window module and design system klib has a short name (`window-common`,
+  `window-apple-webview`, `designsystem-cupertino`). Without one, an iOS application or framework
+  whose public Kotlin mentions one of their types got the Maven coordinates, colon and all, into
+  its generated Objective-C header, which then did not compile (compose-rust#1233).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
