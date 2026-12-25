@@ -7,6 +7,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
+  the way it drew a resize before the picture stopped being stretched. Nothing set it.
+
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
