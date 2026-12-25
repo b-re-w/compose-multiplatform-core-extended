@@ -141,6 +141,21 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   Multiplatform, so `extended/publish/check_skip_targets.py` now fails the publish workflow's
   plan when a release would leave out a target upstream publishes the UI stack for (desktop,
   macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs). tvOS and watchOS stay left out.
+### Building the fork
+
+- **Check.** The full public API check (`check-public-api.yml`, ci.yml's `check_public_api`)
+  checks every target's klib dump, Windows (`mingwX64`) included: it builds skiko's Kotlin half
+  for mingwX64 (`extended/skiko/build-skiko-mingw.sh --kotlin-only`) and then runs `jbApiCheck`
+  with no target turned off. The modules with a mingwX64 target are collection, runtime,
+  runtime-annotation, runtime-saveable, runtime-retain, runtime-test-utils, ui, ui-backhandler,
+  ui-geometry, ui-graphics, ui-skiko, ui-test, ui-text, ui-tooling-preview, ui-unit, ui-util,
+  animation, animation-core, foundation, foundation-layout, material, material-icons-core,
+  material-ripple, material3, material3-ripple, and the lifecycle, navigationevent and
+  navigation3 modules built here; each klib dump (`api/*.klib.api`) lists `mingwX64`. Material's
+  navigation, the adaptive family, the navigation suite, material3-window-size-class,
+  animation-graphics and navigation-compose have none, as they have no Linux target (f6cc96d):
+  they ask for artifacts with no Windows variant. `extended/compose/tests/public-api-mingw.test.sh`
+  keeps it so, and the check runs it first (#120).
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 

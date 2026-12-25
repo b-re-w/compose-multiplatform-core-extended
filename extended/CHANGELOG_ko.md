@@ -50,6 +50,19 @@
   `extended/publish/check_skip_targets.py` 가 배포 워크플로의 계획 단계를 실패시킵니다. tvOS, watchOS 는
   그대로 뺍니다.
 
+### 포크 빌드
+
+- **검사.** 전체 공개 API 검사(`check-public-api.yml`, ci.yml 의 `check_public_api`)가 Windows
+  (`mingwX64`)를 포함한 모든 타깃의 klib 덤프를 검사합니다. mingwX64 용 skiko 의 Kotlin 절반을
+  (`extended/skiko/build-skiko-mingw.sh --kotlin-only`) 빌드한 뒤 어떤 타깃도 끄지 않고 `jbApiCheck` 를
+  실행합니다. mingwX64 타깃이 있는 모듈은 collection, runtime 계열, ui 계열(ui-backhandler, ui-skiko 포함),
+  animation, animation-core, foundation, foundation-layout, material, material-icons-core, material-ripple,
+  material3, material3-ripple, 그리고 여기서 빌드하는 lifecycle, navigationevent, navigation3 모듈이며, 각 klib
+  덤프(`api/*.klib.api`)는 `mingwX64` 를 적습니다. Material 의 navigation, adaptive 계열, navigation suite,
+  material3-window-size-class, animation-graphics, navigation-compose 는 Linux 타깃이 없는 것과 같이(f6cc96d)
+  mingwX64 타깃이 없습니다. Windows 변형이 없는 아티팩트를 요구하기 때문입니다.
+  `extended/compose/tests/public-api-mingw.test.sh` 가 이를 지키고, 검사가 먼저 실행합니다 (#120).
+
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
 ### Compose 모듈 (`org.thisisthepy.compose`)
