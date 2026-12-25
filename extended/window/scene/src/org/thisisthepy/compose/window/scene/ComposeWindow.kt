@@ -231,6 +231,7 @@ class ComposeWindowHost(
         val measured = platform.measure()
         density = measured.scale
         size = IntSize(measured.width, measured.height)
+        WindowSteps.finished(WindowStep.PlatformOpened)
         // Before the scene: its constructor starts Compose's global snapshot observer on the
         // main dispatcher, which Compose asks for once.
         useAsComposeMainDispatcher(sceneMainWork)
@@ -253,6 +254,7 @@ class ComposeWindowHost(
                 keyboardModifiers = { modifiers.value },
             ),
         )
+        WindowSteps.finished(WindowStep.SceneMade)
         val cursorBlink = !isIdleSoakEnabled()
         created.setContent {
             CompositionLocalProvider(
@@ -274,6 +276,7 @@ class ComposeWindowHost(
                 if (locals != null) locals.Provide(body) else body()
             }
         }
+        WindowSteps.finished(WindowStep.ContentSet)
         scene = created
         frames = WindowFrames({ platform.measure() }) { width, height, scale -> paint(width, height, scale) }
         // Before the first frame and the first event is read: the events that mapped the
@@ -526,13 +529,21 @@ class ComposeWindowHost(
         density = scale
         try {
             current.frame(target.surface.canvas.asComposeCanvas(), clock.frameNanos())
+            WindowSteps.finished(WindowStep.SceneDrawn)
             // Submitted, not only recorded: a buffer presented before the work behind it
             // runs is a buffer with nothing in it.
-            SceneFramePhases.run(SceneFramePhase.Draw) { target.surface.flushAndSubmit(true) }
+            SceneFramePhases.run(SceneFramePhase.Draw) {
+                // In two calls so each can be timed: making the commands, then the GPU running them.
+                target.surface.flush()
+                WindowSteps.finished(WindowStep.Flushed)
+                target.surface.flushAndSubmit(true)
+                WindowSteps.finished(WindowStep.GpuFinished)
+            }
         } finally {
             target.close()
         }
         presentLog.record(SceneFramePhases.run(SceneFramePhase.Present) { platform.present(width, height) })
+        WindowSteps.finished(WindowStep.Presented)
         painted = true
         drewLast = true
     }
