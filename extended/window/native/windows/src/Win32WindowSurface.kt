@@ -129,9 +129,9 @@ class Win32D3DWindowSurface(private val window: Win32NativeWindow) : WindowSurfa
         }
     }
 
-    private fun rasterFrame(raster: RasterTarget, width: Int, height: Int): FrameTarget? {
+    private fun rasterFrame(raster: RasterTarget, width: Int, height: Int): FrameTarget {
         val info = ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.PREMUL, ColorSpace.sRGB)
-        val surface = Surface.makeRasterDirect(info, raster.pixels.rawValue, raster.rowBytes) ?: return null
+        val surface = Surface.makeRasterDirect(info, raster.pixels.rawValue, raster.rowBytes)
         return object : FrameTarget {
             override val surface: Surface = surface
             override fun close() {
