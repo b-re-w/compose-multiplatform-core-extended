@@ -64,6 +64,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
   common sources only; read a cursor's number from `CursorShape.win32Idc`.
 
+- **Feature.** `native/windows` (new module, `org.thisisthepy.compose.window:native-windows`,
+  `mingwX64`): the Compose scene on the Kotlin/Native Win32 window of `windows-shared`.
+  `windowsWindowSurface` draws with Skia over Direct3D 12 on the window's swapchain, and on the
+  CPU into the window's bitmap while an edge is dragged; `runWindowsWindow` opens and runs a
+  window as `runMacosWindow` does. `scene` gains `mingwX64`, and `Win32WindowPlatform.nativeWindow`
+  gives the opened `Win32NativeWindow`. The "Extended publish" workflow publishes `native-windows`
+  and `windows-shared` from a new `windows` job (windows-2022) and requires both in the bundle.
+  See `window/docs/native-windows.md`. (#343)
+
 - **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
   the way it drew a resize before the picture stopped being stretched. Nothing set it.
 

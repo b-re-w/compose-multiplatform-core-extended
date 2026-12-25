@@ -65,6 +65,14 @@
   덮는 불투명한 띠가 생기지 않습니다. 전체 화면이 끝나거나 들어가지 못할 때까지 제목 표시줄이 없다고
   알립니다 (compose-rust#1170).
 
+- **기능.** `native/windows`(새 모듈, `org.thisisthepy.compose.window:native-windows`, `mingwX64`):
+  `windows-shared` 의 Kotlin/Native Win32 창 위의 Compose 장면입니다. `windowsWindowSurface` 는 창의
+  스왑체인에 Direct3D 12 위의 Skia 로 그리고, 가장자리를 끄는 동안은 창의 비트맵에 CPU 로 그립니다.
+  `runWindowsWindow` 는 `runMacosWindow` 처럼 창을 열고 돌립니다. `scene` 에 `mingwX64` 가 더해지고,
+  `Win32WindowPlatform.nativeWindow` 가 연 `Win32NativeWindow` 를 줍니다. "Extended publish" 워크플로는
+  새 `windows` 잡(windows-2022)에서 `native-windows` 와 `windows-shared` 를 배포하고 번들에 둘 다
+  요구합니다. `window/docs/native-windows.md` 를 보세요. (#343)
+
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
   `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와
