@@ -42,6 +42,7 @@ settings:
     freeCompilerArgs:
       - -module-name
       - org.thisisthepy.compose.window:native-windows
+      - -Xshort-module-name=window-native-windows
       - -Xklib-duplicated-unique-name-strategy=allow-first-with-warning
     optIns:
       - kotlinx.cinterop.ExperimentalForeignApi
