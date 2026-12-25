@@ -155,6 +155,12 @@ echo stale > "$shared/ui-$V.jar.sha1"
 older="$repo/org/thisisthepy/compose/ui/ui-desktop/1.11.1-ext.1"
 mkdir -p "$older"
 cp "$ui/ui-desktop-$V.module" "$older/ui-desktop-1.11.1-ext.1.module"
+# A desktop module published before the root names the fork's skiko-awt already.
+earlier="$repo/org/thisisthepy/compose/ui/ui-text-desktop/$V"
+mkdir -p "$earlier"
+sed 's/"org.jetbrains.skiko","module":"skiko"/"org.thisisthepy.compose.skiko","module":"skiko-awt"/' \
+    "$ui/ui-desktop-$V.module" > "$earlier/ui-text-desktop-$V.module"
+grep -q '"skiko-awt"' "$earlier/ui-text-desktop-$V.module" || fail "the earlier desktop module was not made"
 # The desktop module of a target (desktop-jvm-macos-arm64) names the natives directly.
 jvm="$repo/org/thisisthepy/compose/desktop/desktop-jvm-macos-arm64/$V"
 mkdir -p "$jvm"
@@ -194,10 +200,10 @@ for pom in sys.argv[2:]:
     t = open(pom).read()
     assert re.search(r"<artifactId>skiko-awt-runtime-macos-arm64</artifactId>\s*<version>0.144.6</version>\s*<exclusions>\s*<exclusion>\s*<groupId>org.jetbrains.skiko</groupId>\s*<artifactId>skiko-awt</artifactId>", t), (pom, t)
 PY
-python3 -I - "$native/ui-linuxx64-$V" "$mingw/ui-mingwx64-$V" "$shared/ui-$V" <<'PY' || fail "every module must name the one skiko root"
+python3 -I - "$native/ui-linuxx64-$V" "$mingw/ui-mingwx64-$V" "$shared/ui-$V" "$earlier/ui-text-desktop-$V" <<'PY' || fail "every module must name the one skiko root"
 import hashlib, json, os, re, sys, zipfile
 fork = {"group": "org.thisisthepy.compose.skiko", "module": "skiko", "version": {"requires": "1.11.1-ext.2"}}
-native, mingw, shared = sys.argv[1:]
+native, mingw, shared, _ = sys.argv[1:]
 for stem in sys.argv[1:]:
     assert json.load(open(stem + ".module"))["variants"][0]["dependencies"][0] == fork, stem
 pom = open(native + ".pom").read()

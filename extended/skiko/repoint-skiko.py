@@ -8,8 +8,8 @@ under org/thisisthepy/compose whose version has a skiko root there
 (org.thisisthepy.compose.skiko:skiko:<version>, publish-skiko-root.py) is changed:
 
 - its .module, in every variant that depends on org.jetbrains.skiko:skiko, on JetBrains'
-  skiko-awt (a -desktop module) or on this fork's skiko-mingwx64 (a -mingwx64 module), to
-  depend on that root;
+  skiko-awt (a -desktop module), or on this fork's skiko-awt (a -desktop module) or
+  skiko-mingwx64 (a -mingwx64 module), to depend on that root;
 - the project structure in a root's metadata jar, which names the module each shared source
   set depends on: Kotlin follows only a dependency named there;
 - its .pom: a -desktop module to this fork's skiko-awt, since Maven reads no variants, and any
@@ -87,7 +87,9 @@ def names_skiko(dependency, artifact):
     group, module = dependency.get("group"), dependency.get("module")
     if group == UPSTREAM_GROUP:
         return module == ROOT or (module == AWT and artifact.endswith("-desktop"))
-    return group == GROUP and module == MINGW and artifact.endswith("-mingwx64")
+    # This fork's own name for one target: a release before the root (#436) was published with it.
+    return group == GROUP and ((module == MINGW and artifact.endswith("-mingwx64"))
+                               or (module == AWT and artifact.endswith("-desktop")))
 
 
 def repoint_structure(path):
