@@ -13,6 +13,35 @@
   호환 계층은 없고 rc 버전은 다시 배포하지 않습니다. 소비자는 한 버전을 옮깁니다.
 - **없앤 것.** upstream 안정판은 Material 3 의 실험적 `ComponentStyles` 와 `ComponentProperties` 를
   없앱니다 (androidx material3 1.5.0). rc01 에서 이를 쓰던 코드는 더 이상 컴파일되지 않습니다.
+## 미출시
+
+### 창 모듈 (`org.thisisthepy.compose.window`)
+
+- **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
+  시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
+  `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와
+  GraalVM)은 그동안 `EnableSecureEventInput` 을 켜고 입력기를 끕니다(ASCII 입력 소스만, 조합 없음).
+  GraalVM 창의 편집 > 잘라내기와 복사하기는 비활성화됩니다. Windows 편집 메뉴는
+  `DXC_EDIT_MENU_MASKED`(`EditMenuState(masked = true)`)를 받아 잘라내기와 복사하기를 회색으로
+  둡니다. `window/docs/masked-text-field.md` 참고.
+
+### 디자인 시스템 (`org.thisisthepy.compose.designsystem`)
+
+- **추가.** `ColorRole.StackFrameHighlight` 와 `ColorRole.FocusedStackFrameHighlight` (compose-rust 의 47, 48,
+  ordinal 46, 47, `HoverHighlight` 다음): 디버거가 멈춘 스택 프레임 줄과 포커스된 프레임 줄 뒤에 칠하는 비치는
+  강조색입니다 (compose-rust #1082). 모든 시스템이 Code-OSS 의 `editor.stackFrameHighlightBackground`
+  (밝은 모드 `0x33FFFF66`, 어두운 모드 `0x33FFFF00`)와 `editor.focusedStackFrameHighlightBackground`
+  (밝은 모드 `0x73CEE7CE`, 어두운 모드 `0x4D7ABD7A`)를 ARGB 로 그대로 씁니다. Liquid Glass 는
+  Cupertino 의 값을 씁니다. (#415)
+
+### 배포
+
+- **고친 것.** Maven Central 릴리스에 Kotlin/JS 를 다시 담습니다(#325). 1.11.1-ext.6 은 `js` 를 뺐으므로
+  (`CENTRAL_SKIP_TARGETS`) Kotlin/JS 소비자는 "No matching variant" 를 받았고, Gradle 플러그인의 JS 통합
+  테스트 12개가 실패했습니다. 이 포크는 업스트림 Compose Multiplatform 을 그대로 대신하므로, 업스트림이
+  UI 스택을 내는 타깃(desktop, macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs)을 릴리스가 빼면
+  `extended/publish/check_skip_targets.py` 가 배포 워크플로의 계획 단계를 실패시킵니다. tvOS, watchOS 는
+  그대로 뺍니다.
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 

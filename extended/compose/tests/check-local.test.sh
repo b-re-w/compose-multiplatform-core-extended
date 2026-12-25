@@ -97,6 +97,79 @@ mkdir -p "$work/older-only"
 module "$work/older-only" org/thisisthepy/compose/ui ui 1.11.1-ext.1 ""
 python3 -I "$compose/check-local.py" "$work/older-only" >/dev/null 2>&1 && fail "a repository holding only an older version passes"
 
+# A --dev run publishes at <version>-dev and nothing at the version gradle.properties names, so
+# the check passes only when it is told the version (fork run 49153834374: "nothing is published
+# under ... at 1.13.0-rc01-ext.2" after a complete -dev publish). publish-local-all.sh tells it.
+dev_only="$work/dev-only"
+module "$dev_only" org/thisisthepy/compose/ui ui "$current-dev" ""
+python3 -I "$compose/check-local.py" --version "$current-dev" "$dev_only" >/dev/null || fail "a repository holding only the -dev version fails when that version is the one checked"
+python3 -I "$compose/check-local.py" "$dev_only" >/dev/null 2>&1 && fail "a repository holding only the -dev version passes for the version gradle.properties names"
+grep -qxF 'python3 "$here/compose/check-local.py" --version "$version" --targets "android $targets"' "$compose/../publish-local-all.sh" ||
+    fail "publish-local-all.sh does not tell check-local.py the version and the targets it published"
+
+# Every Compose run on the roots host republishes the roots, so each one configures every platform
+# group: the mingwX64 run once asked for no JavaScript or Wasm and rewrote the roots without them
+# (b-re-w run 49177647643). And the roots are checked before the design systems consume them.
+all="$compose/../publish-local-all.sh"
+[[ "$(grep -c 'publish-local.sh" ${roots_args\[@\]+"${roots_args\[@\]}"}' "$all")" -eq 2 ]] ||
+    fail "publish-local-all.sh does not pass the roots arguments to both Compose runs"
+grep -qxF 'if [[ $full_host -eq 1 ]]; then roots_args=(--all-roots); fi' "$all" ||
+    fail "publish-local-all.sh does not configure every root on the roots host"
+[[ "$(grep -c 'check-local.py" --version "$version" --targets "android $targets"' "$all")" -eq 2 ]] ||
+    fail "publish-local-all.sh does not check the roots right after the Compose runs"
+
+# With --targets, every root of the libraries published for every target lists each target
+# named, and a target a root lists has its own module beside it. The Mac's roots once listed
+# no js, wasmJs or iOS variant, because its build had not configured them, and nothing said so
+# until a consumer's shared source set could not see the library.
+root_of() { # <repo> <group path> <artifact> <target>...
+    local repo="$1" path="$2" artifact="$3" variants="" target
+    shift 3
+    for target in "$@"; do
+        local suffix
+        suffix="$(tr '[:upper:]' '[:lower:]' <<< "$target")"
+        [[ "$target" == wasmJs ]] && suffix="wasm-js"
+        variants="${variants:+$variants,}$(printf '{"name":"%sApiElements-published","available-at":{"module":"%s-%s"}}' "$target" "$artifact" "$suffix")"
+        mkdir -p "$repo/$path/$artifact-$suffix/1.11.1-ext.1"
+        printf '{"variants":[]}\n' > "$repo/$path/$artifact-$suffix/1.11.1-ext.1/$artifact-$suffix-1.11.1-ext.1.module"
+    done
+    mkdir -p "$repo/$path/$artifact/1.11.1-ext.1"
+    printf '{"variants":[{"name":"metadataApiElements"},%s]}\n' "$variants" > "$repo/$path/$artifact/1.11.1-ext.1/$artifact-1.11.1-ext.1.module"
+}
+every_root() { # <repo> <target>...
+    local repo="$1" pair
+    shift
+    for pair in runtime/runtime ui/ui foundation/foundation animation/animation material3/material3; do
+        root_of "$repo" "org/thisisthepy/compose/${pair%/*}" "${pair#*/}" "$@"
+    done
+}
+wanted="desktop android js wasmJs iosArm64 iosSimulatorArm64 macosArm64"
+full="$work/full"
+# shellcheck disable=SC2086
+every_root "$full" $wanted
+check --targets "$wanted" "$full" >/dev/null || fail "roots that list every target named are reported as broken"
+narrow="$work/narrow"
+every_root "$narrow" desktop android macosArm64
+check "$narrow" >/dev/null || fail "without --targets, a root with fewer targets is reported"
+out="$(check --targets "$wanted" "$narrow" || true)"
+for target in js wasmjs iosarm64 iossimulatorarm64; do
+    grep -q "runtime-1.11.1-ext.1.module lists no $target variant" <<< "$out" || fail "a root with no $target variant is not reported"
+done
+grep -q "lists no desktop variant" <<< "$out" && fail "a target the root lists is reported as missing"
+unbuilt="$work/unbuilt"
+# shellcheck disable=SC2086
+every_root "$unbuilt" $wanted
+rm -r "$unbuilt/org/thisisthepy/compose/ui/ui-wasm-js"
+out="$(check --targets "$wanted" "$unbuilt" || true)"
+grep -q "org.thisisthepy.compose.ui:ui-wasm-js:1.11.1-ext.1 is not published, the wasmjs variant" <<< "$out" ||
+    fail "a target a root lists and nobody published is not reported"
+rootless="$work/rootless"
+# shellcheck disable=SC2086
+every_root "$rootless" $wanted
+rm -r "$rootless/org/thisisthepy/compose/material3/material3"
+out="$(check --targets "$wanted" "$rootless" || true)"
+grep -q "org.thisisthepy.compose.material3:material3:1.11.1-ext.1 has no root" <<< "$out" || fail "a library with no root is not reported"
+
 echo "publish-local.sh --list"
 
 tasks="$("$compose/publish-local.sh" --list macosArm64)"
@@ -109,8 +182,29 @@ grep -qx ':compose:desktop:desktop:publishJvmmacos-arm64PublicationToMavenLocal'
 grep -qx ':compose:ui:ui-test-junit4:publishDesktopPublicationToMavenLocal' <<< "$desktop" || fail "ui-test-junit4 is not published for the desktop"
 grep -qx ':compose:ui:ui-skiko:publishDesktopPublicationToMavenLocal' <<< "$desktop" || fail "ui-skiko, which ui names, is not published for the desktop"
 grep -qx ':compose:material3:material3-ripple:publishDesktopPublicationToMavenLocal' <<< "$desktop" || fail "material3-ripple, which material3 names, is not published for the desktop"
+for module in ui-tooling ui-tooling-data; do
+    grep -qx ":compose:ui:$module:publishDesktopPublicationToMavenLocal" <<< "$desktop" || fail "$module, which the desktop preview runs on, is not published for the desktop"
+    grep -qx "?:compose:ui:$module:publishKotlinMultiplatformPublicationToMavenLocal" <<< "$desktop" || fail "the root of $module is not asked for"
+    grep -qx "?:compose:ui:$module:publishAndroidPublicationToMavenLocal" <<< "$desktop" || fail "the Android redirect of $module is not asked for"
+done
 desktop_all="$("$compose/publish-local.sh" --list --all-modules desktop)"
 ! grep -qE '^\??:(annotation|collection|lifecycle|savedstate|navigationevent|window):' <<< "$desktop_all" || fail "a module upstream dropped for Google's androidx artifacts is published"
+
+# A root names every target its run configured (--all-roots), so the run that publishes it also
+# publishes the module for each of them: material and ui-test once had a root for every target
+# and a module for the desktop alone (b-re-w run 49192019201).
+plain="$("$compose/publish-local.sh" --list macosArm64 js)"
+! grep -qE ':compose:(material:material|ui:ui-test):publish(MacosArm64|Js)Publication' <<< "$plain" ||
+    fail "without --all-roots, material or ui-test is published for a target other than the desktop"
+rooted="$("$compose/publish-local.sh" --list --all-roots macosArm64 iosArm64 js wasmJs linuxX64 mingwX64)"
+for target in MacosArm64 IosArm64 Js WasmJs LinuxX64 MingwX64; do
+    for module in compose:material:material compose:ui:ui-test; do
+        grep -qx "?:$module:publish${target}PublicationToMavenLocal" <<< "$rooted" ||
+            fail "--all-roots does not publish $module for $target, whose variant its root lists"
+    done
+done
+tvos_rooted="$("$compose/publish-local.sh" --list --all-roots tvosArm64)"
+! grep -q 'material:material:publishTvos' <<< "$tvos_rooted" || fail "material is published for tvOS, which upstream does not"
 
 ios="$("$compose/publish-local.sh" --list --all-modules iosArm64 js wasmJs)"
 grep -qx '?:compose:ui:ui:publishIosArm64PublicationToMavenLocal' <<< "$ios" || fail "iosArm64 does not publish ui for its target"
