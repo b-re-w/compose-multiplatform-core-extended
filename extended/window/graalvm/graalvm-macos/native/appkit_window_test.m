@@ -775,6 +775,37 @@ static void check_slot_root(NSWindow *window, void *view_pointer) {
     }
 }
 
+// Every AppKitCursor, by its ordinal, sets the NSCursor it names (#301), and Hidden hides the
+// pointer once: a second hide is not counted, and the next cursor shows it again.
+static void check_appkit_cursors(void) {
+    NSCursor *named[] = {
+        NSCursor.arrowCursor, NSCursor.pointingHandCursor, NSCursor.IBeamCursor,
+        NSCursor.IBeamCursorForVerticalLayout, NSCursor.crosshairCursor, NSCursor.openHandCursor,
+        NSCursor.closedHandCursor, NSCursor.operationNotAllowedCursor, NSCursor.contextualMenuCursor,
+        NSCursor.dragCopyCursor, NSCursor.dragLinkCursor, NSCursor.resizeLeftRightCursor,
+        NSCursor.resizeUpDownCursor, NSCursor.resizeLeftCursor, NSCursor.resizeRightCursor,
+        NSCursor.resizeUpCursor, NSCursor.resizeDownCursor,
+    };
+    int32_t count = (int32_t)(sizeof named / sizeof named[0]);
+    for (int32_t cursor = 0; cursor < count; cursor++) {
+        dxc_native_set_cursor_appkit(cursor);
+        CHECK(NSCursor.currentCursor == named[cursor], "AppKitCursor %d sets the cursor it names", cursor);
+        CHECK(!dxc_cursor_hidden, "AppKitCursor %d shows the pointer", cursor);
+    }
+    int32_t hidden = count; // AppKitCursor.Hidden, the last entry
+    dxc_native_set_cursor_appkit(hidden);
+    CHECK(dxc_cursor_hidden, "Hidden hides the pointer");
+    dxc_native_set_cursor_appkit(hidden);
+    dxc_native_set_cursor_appkit(10);
+    CHECK(!dxc_cursor_hidden, "the next cursor shows the pointer again");
+    CHECK(NSCursor.currentCursor == NSCursor.dragLinkCursor, "and is the one asked for");
+    // The six shapes of the old call still land on their cursors.
+    dxc_native_set_cursor(1);
+    CHECK(NSCursor.currentCursor == NSCursor.pointingHandCursor, "the old hand is the pointing hand");
+    dxc_native_set_cursor(99);
+    CHECK(NSCursor.currentCursor == NSCursor.arrowCursor, "an unknown old shape is the arrow");
+}
+
 // compose-rust#1170: full screen draws no toolbar band and has no title bar to lay content out
 // under, and leaving it, or failing to enter it, brings both back. The delegate is told what
 // AppKit tells it, because a runner's session may refuse a real full screen Space.
@@ -872,6 +903,7 @@ int main(void) {
             dxc_native_window_close(opened[index].window, opened[index].view,
                                     opened[index].device, opened[index].queue, opened[index].layer);
         }
+        check_appkit_cursors();
         check_close_and_veto();
     }
     if (failures > 0) {

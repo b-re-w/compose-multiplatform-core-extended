@@ -111,11 +111,12 @@ Windows 에서 Skia 는 실행 파일 옆의 `icudtl.dat` 를 찾고, 없으면 
 | 모듈 | 아티팩트 | 플랫폼 | 내용 |
 |---|---|---|---|
 | `common` | `org.thisisthepy.compose.window:common` | JVM, Android, `macosArm64`, `iosArm64`, `iosSimulatorArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | `WindowPlatform`, 이벤트와 상태와 정책 타입, 모든 플랫폼 계층이 함께 쓰는 규칙. 툴킷도 Compose 도 없습니다 |
-| `scene` | `org.thisisthepy.compose.window:scene` | JVM, `macosArm64`, `linuxX64`, `linuxArm64` | `WindowPlatform` 으로 연 창에 Compose 장면을 올립니다. 프레임 루프, Compose 의 플랫폼 텍스트 입력을 거치는 포인터, 키, IME 텍스트, 캡션(`LocalWindowCaption`, 플랫폼이 창 버튼을 그리지 않을 때 그리는 버튼, 그 버튼과 가장자리로 하는 이동과 크기 조절), 그리고 읽는 프로그램이 들을 때 플랫폼의 접근성 다리로 넘기는 semantics 와 그 프로그램이 요청한 동작의 실행 |
+| `scene` | `org.thisisthepy.compose.window:scene` | JVM, `macosArm64`, `linuxX64`, `linuxArm64`, `mingwX64` | `WindowPlatform` 으로 연 창에 Compose 장면을 올립니다. 프레임 루프, Compose 의 플랫폼 텍스트 입력을 거치는 포인터, 키, IME 텍스트, 캡션(`LocalWindowCaption`, 플랫폼이 창 버튼을 그리지 않을 때 그리는 버튼, 그 버튼과 가장자리로 하는 이동과 크기 조절), 그리고 읽는 프로그램이 들을 때 플랫폼의 접근성 다리로 넘기는 semantics 와 그 프로그램이 요청한 동작의 실행 |
 | `native/macos` | `org.thisisthepy.compose.window:native-macos` | `macosArm64` | Kotlin/Native 창: AppKit, Metal, 네이티브 텍스트 메뉴와 편집 메뉴, 창 크롬 |
 | `apple-webview` | `org.thisisthepy.compose.window:apple-webview` | `macosArm64`, `iosArm64`, `iosSimulatorArm64` | `AppleWebViewHost` (macOS 와 iOS 가 같은 Kotlin): `common` 의 `WebViewHost` 뒤의 시스템 WKWebView. 네이티브 뷰 슬롯에 놓입니다(docs/webview-host.md). `native/macos` 와 따로 둡니다. WebKit 은 링크하지 않고 첫 웹뷰가 불러오므로, 웹 콘텐츠를 보이지 않는 애플리케이션은 WebKit 을 불러오지 않습니다(#384) |
 | `native/linux` | `org.thisisthepy.compose.window:native-linux` | `linuxX64`, `linuxArm64` | Kotlin/Native 창: Xlib, GLX, XIM, D-Bus 위의 AT-SPI |
 | `native/linux-scene` | `org.thisisthepy.compose.window:native-linux-scene` | `linuxX64`, `linuxArm64` | Kotlin/Native X11 창에서 `scene`이 그리는 GL 표면 `x11WindowSurface`. 창이 장면을 링크하지 않도록 `native/linux` 와 따로 둡니다 |
+| `native/windows` | `org.thisisthepy.compose.window:native-windows` | `mingwX64` | `windows-shared` 의 Kotlin/Native Win32 창 위의 Compose 장면: `windowsWindowSurface`(Direct3D 12 위의 Skia, 창 크기를 끄는 동안은 CPU 프레임)와 `runWindowsWindow`. "Extended publish" 의 `windows` 잡이 배포합니다(docs/native-windows.md) |
 | `graalvm/graalvm-macos` | `org.thisisthepy.compose.window:graalvm-macos` | JVM (native image) | native image 용 AppKit 창: `appkit_window.m` 과 그 Kotlin 쪽, 그리고 `scene`이 그리는 Metal 표면 `appKitWindowSurface` |
 | `graalvm/graalvm-linux` | `org.thisisthepy.compose.window:graalvm-linux` | JVM (native image) | native image 용 X11 창: `x11_window.c` 와 그 Kotlin 쪽, 그리고 `scene`이 그리는 GL 표면 `x11WindowSurface` |
 | `windows-webview` | `org.thisisthepy.compose.window:windows-webview` | `mingwX64` | `WindowsWebViewHost`: `common` 의 `WebViewHost` 뒤의 WebView2. 네이티브 뷰 슬롯에 놓이는 자식 창 안에 있습니다(docs/webview-host.md). C++ (`c/win32_webview.cpp`) 는 애플리케이션의 MSVC 링크가 `WebView2LoaderStatic.lib` 와 함께 링크하며, 그 라이브러리는 `fetch-webview2-sdk.sh` 가 받아 옵니다 |
@@ -341,8 +342,9 @@ runtime 은 그 버전의 `androidx.compose.runtime` 에서만 와야 하고, �
 
 skiko 는 JetBrains 그룹을 유지합니다. 모든 Compose 모듈이 skiko 를 그 그룹으로 찾기 때문입니다. 다만
 패치한 skiko-awt 는 이 포크의 `org.thisisthepy.compose.skiko:skiko-awt` 입니다. 그 메타데이터의 각 variant 는
-자기 좌표만 capability 로 선언합니다(Amper 는 그 외를 받지 않습니다). 포크의 데스크톱 모듈은 JetBrains 의
-skiko 대신 이것에 의존하므로, 클래스패스에는 skiko-awt 가 하나만 올라옵니다. 네이티브는 JetBrains 의 `0.156.1` 런타임 jar 입니다.
+자기 좌표만 capability 로 선언합니다(Amper 는 그 외를 받지 않습니다). 포크의 모듈은 모두
+`org.thisisthepy.compose.skiko:skiko` 에 의존하고, 이 루트가 데스크톱은 이 jar 로, 다른 타깃은 JetBrains 의
+klib 으로 보냅니다. 그래서 클래스패스에는 skiko-awt 가 하나만 올라오고, 공유 코드에서 `org.jetbrains.skia` 가 보입니다. 네이티브는 JetBrains 의 `0.156.1` 런타임 jar 입니다.
 
 아직 공개 저장소에 올린 것은 없습니다. 사용하는 쪽은 `mavenLocal()` 을 맨 앞에 둡니다.
 
