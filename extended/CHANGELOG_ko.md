@@ -4,25 +4,53 @@
 영어판은 [CHANGELOG.md](CHANGELOG.md) 입니다.
 
 ## 미출시
-## 출시 전
 
-### 기반과 좌표
+### Compose 모듈 (`org.thisisthepy.compose`)
 
-- **바뀐 것.** 포크가 JetBrains 의 `v1.13.0-rc01`(Jetpack Compose 1.12.0-beta01 소스, Kotlin 2.4.20,
-  skiko 0.156.1) 위에 있고, 모든 것이 `1.13.0-rc01-ext.1` 로 배포됩니다 (#349). 소비자는 한 버전을 옮기고
-  Kotlin 2.4.20 으로 빌드합니다.
-- **없앤 것.** Lifecycle, SavedState, NavigationEvent, WindowManager 와 내부용 annotation, collection
-  라이브러리는 더 이상 `org.thisisthepy.compose` 아래로 배포하지 않습니다. JetBrains 도 멈췄습니다 (#3357,
-  #3151). Google 의 `androidx.*` 아티팩트를 쓰면 됩니다. 이 포크가 내는 모든 타깃, Linux 와 MinGW 까지
-  덮습니다.
-- **추가.** 업스트림의 새 모듈 `ui-skiko` 와 `material3-ripple` 을 포크의 Linux, MinGW 타깃과 함께
-  배포합니다. `Font(identity, SkData)` 는 이제 `ui-skiko` 에 있습니다.
 - **고친 것.** skiko 타깃(데스크톱, 네이티브, 웹)의 `ui-test` 에서 `performTouchInput` 과
   `performMouseInput` 의 `cancel()` 이 Android 의 `ACTION_CANCEL` 처럼 콘텐츠의 제스처를 취소합니다. 눌린
   포인터는 소비된 up 으로 끝나므로 `tryAwaitRelease()` 가 false 를 돌려주고 탭은 일어나지 않습니다. 이전에는
   아무 일도 하지 않았습니다. 취소 뒤의 마우스 이벤트는 눌린 상태가 아닙니다. (#196)
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
+
+- **수정.** Kotlin/Native macOS 창이 `MacosWindow.onElements` 를 다시 부릅니다. 리더에 요소 목록이
+  주어질 때마다 전체 목록을 넘깁니다. 선언만 되어 있고 불리지 않았습니다 (#228).
+
+- **기능.** macOS 창이 CSS cursor 키워드로 포인터를 정합니다 (#301). Kotlin/Native 의
+  `MacosWindow.setCursorShape(CursorShape)` 와 GraalVM 의 `setPointerShape(CursorShape)`
+  (C `dxc_native_set_cursor_appkit`) 가 `CursorShape.appKit` 이 가리키는 `NSCursor` 를 씁니다. 세로 I-beam,
+  컨텍스트 메뉴, 드래그 복사와 링크, 금지, 한쪽 방향 크기 조절까지 포함하고, `None` 이면 포인터를 숨깁니다.
+  여섯 모양의 `setPointerShape(Int)` 는 그대로입니다.
+
+- **기능.** GraalVM Linux 와 Windows 창이 CSS cursor 키워드로 포인터를 정합니다 (#283).
+  `X11Window.setCursorShape(CursorShape)` 는 `CursorShape.x11Font` 가 가리키는 X 커서 폰트 글리프를 새 C
+  함수 `dxc_native_set_cursor_font` 로, `Win32GraalWindow.setCursorShape(CursorShape)` 는
+  `CursorShape.win32Idc` 가 가리키는 시스템 커서를 `dxc_native_set_cursor_id` 로 씁니다. Kotlin/Native 창과 같은
+  표와 같은 호출입니다. 모든 키워드가 제 모양을 갖고, `None` 이면 포인터를 숨깁니다. 여섯 모양의
+  `setCursor(Int)` 는 그대로입니다.
+
+- **기능.** 웹뷰가 호출을 받는지 알립니다. `WebView.state` 가 `WebViewState.Creating`, `Ready`, `Gone` 중
+  하나이고, `WebViewListener.onStateChanged` 가 바뀔 때마다 `onReady`, `onFailed`, `onProcessGone` 보다 먼저
+  알립니다. Ready 가 아니면 `focus` 와 `destroy` 말고는 아무 일도 하지 않고, `evaluateJavaScript` 는 바로
+  실패합니다. 페이지의 프로세스가 끝날 때 돌던 스크립트는 그 이유와 함께 실패합니다. 프로세스가 끝난 뷰는
+  모든 시스템에서 다시 Ready 가 되지 않습니다. 없애고 새로 만듭니다. WebView2 는 iframe, GPU, 도우미 프로세스가
+  끝난 것을 더 이상 `onProcessGone` 으로 알리지 않습니다. 페이지가 그대로 있기 때문입니다. Creating 동안 요청한
+  `focus` 는 Ready 가 된 뒤 `onReady` 다음에 합니다. `focus(Next)` 와 `focus(Previous)` 는 모든 시스템에서
+  페이지의 첫 요소나 마지막 요소에 포커스를 둡니다. `WebView` 에 `state` 가 새로 생겼으므로 포크 밖의 구현은
+  이것을 더해야 합니다. `window/docs/webview-host.md` §4.1, §5 를 보세요. (#360)
+
+- **기능.** 웹뷰 호스트가 `WebViewConfig.allowedOrigins` 를 받습니다 (#357): 호스트와 말을 주고받는
+  페이지의 출처(origin)들로, `scheme://host[:port]` 꼴입니다. 다른 페이지의 메시지는 `onMessage` 에
+  닿지 않고, `postMessage` 도 그 페이지에 아무것도 보내지 않습니다. 기본값 null 은 예전처럼
+  애플리케이션 자신의 출처이고, 집합을 주면 그것이 목록 전부입니다. 형식이 틀린 출처는 config 를
+  만들 때 실패합니다.
+
+- **기능.** 웹뷰 호스트가 로컬 폴더를 내어줍니다, `WebViewConfig.folder = WebViewFolder(path, origin)`
+  (#359). `file://` 이 아니라 `site://app` 같은 사용자 정의 스킴의 출처에서: 폴더 아래의 파일만, GET
+  에만, 확장자에 따른 `Content-Type` 으로 답하고, 폴더·없는 파일·폴더를 벗어나는 경로는 목록 없이
+  404 입니다. C 계약에 `dxc_webview_respond_file` 이 더해져 모든 백엔드와 네이티브 이미지가 구현하고,
+  `NativeWebViewCalls` 에 `respondFile` 이 더해졌습니다: 직접 구현한 곳은 이것을 더해야 합니다.
 
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
@@ -98,39 +126,6 @@
   재생 중인 것을 알려 주고, `dxc_media_controls_set_wake` 로 등록한 깨우기 뒤에 UI 스레드에서 재생, 일시정지,
   탐색, 건너뛰기 누름을 꺼냅니다. 부르지 않는 애플리케이션에는 바뀌는 것이 없습니다.
   (DarkPyonix/compose-rust#1168)
-- **수정.** Kotlin/Native macOS 창이 `MacosWindow.onElements` 를 다시 부릅니다. 리더에 요소 목록이
-  주어질 때마다 전체 목록을 넘깁니다. 선언만 되어 있고 불리지 않았습니다 (#228).
-- **기능.** macOS 창이 CSS cursor 키워드로 포인터를 정합니다 (#301). Kotlin/Native 의
-  `MacosWindow.setCursorShape(CursorShape)` 와 GraalVM 의 `setPointerShape(CursorShape)`
-  (C `dxc_native_set_cursor_appkit`) 가 `CursorShape.appKit` 이 가리키는 `NSCursor` 를 씁니다. 세로 I-beam,
-  컨텍스트 메뉴, 드래그 복사와 링크, 금지, 한쪽 방향 크기 조절까지 포함하고, `None` 이면 포인터를 숨깁니다.
-  여섯 모양의 `setPointerShape(Int)` 는 그대로입니다.
-- **기능.** GraalVM Linux 와 Windows 창이 CSS cursor 키워드로 포인터를 정합니다 (#283).
-  `X11Window.setCursorShape(CursorShape)` 는 `CursorShape.x11Font` 가 가리키는 X 커서 폰트 글리프를 새 C
-  함수 `dxc_native_set_cursor_font` 로, `Win32GraalWindow.setCursorShape(CursorShape)` 는
-  `CursorShape.win32Idc` 가 가리키는 시스템 커서를 `dxc_native_set_cursor_id` 로 씁니다. Kotlin/Native 창과 같은
-  표와 같은 호출입니다. 모든 키워드가 제 모양을 갖고, `None` 이면 포인터를 숨깁니다. 여섯 모양의
-  `setCursor(Int)` 는 그대로입니다.
-- **기능.** 웹뷰가 호출을 받는지 알립니다. `WebView.state` 가 `WebViewState.Creating`, `Ready`, `Gone` 중
-  하나이고, `WebViewListener.onStateChanged` 가 바뀔 때마다 `onReady`, `onFailed`, `onProcessGone` 보다 먼저
-  알립니다. Ready 가 아니면 `focus` 와 `destroy` 말고는 아무 일도 하지 않고, `evaluateJavaScript` 는 바로
-  실패합니다. 페이지의 프로세스가 끝날 때 돌던 스크립트는 그 이유와 함께 실패합니다. 프로세스가 끝난 뷰는
-  모든 시스템에서 다시 Ready 가 되지 않습니다. 없애고 새로 만듭니다. WebView2 는 iframe, GPU, 도우미 프로세스가
-  끝난 것을 더 이상 `onProcessGone` 으로 알리지 않습니다. 페이지가 그대로 있기 때문입니다. Creating 동안 요청한
-  `focus` 는 Ready 가 된 뒤 `onReady` 다음에 합니다. `focus(Next)` 와 `focus(Previous)` 는 모든 시스템에서
-  페이지의 첫 요소나 마지막 요소에 포커스를 둡니다. `WebView` 에 `state` 가 새로 생겼으므로 포크 밖의 구현은
-  이것을 더해야 합니다. `window/docs/webview-host.md` §4.1, §5 를 보세요. (#360)
-
-- **기능.** 웹뷰 호스트가 `WebViewConfig.allowedOrigins` 를 받습니다 (#357): 호스트와 말을 주고받는
-  페이지의 출처(origin)들로, `scheme://host[:port]` 꼴입니다. 다른 페이지의 메시지는 `onMessage` 에
-  닿지 않고, `postMessage` 도 그 페이지에 아무것도 보내지 않습니다. 기본값 null 은 예전처럼
-  애플리케이션 자신의 출처이고, 집합을 주면 그것이 목록 전부입니다. 형식이 틀린 출처는 config 를
-  만들 때 실패합니다.
-- **기능.** 웹뷰 호스트가 로컬 폴더를 내어줍니다, `WebViewConfig.folder = WebViewFolder(path, origin)`
-  (#359). `file://` 이 아니라 `site://app` 같은 사용자 정의 스킴의 출처에서: 폴더 아래의 파일만, GET
-  에만, 확장자에 따른 `Content-Type` 으로 답하고, 폴더·없는 파일·폴더를 벗어나는 경로는 목록 없이
-  404 입니다. C 계약에 `dxc_webview_respond_file` 이 더해져 모든 백엔드와 네이티브 이미지가 구현하고,
-  `NativeWebViewCalls` 에 `respondFile` 이 더해졌습니다: 직접 구현한 곳은 이것을 더해야 합니다.
 - **기능.** Windows 창이 보이지 않게 된 때를 알립니다. 최소화되거나 세션이 잠기면
   `WindowEvent.WINDOW_HIDDEN`, 복원·최대화되고 잠금이 풀리면 `WindowEvent.WINDOW_SHOWN` 이 오고, 이유
   (`HIDDEN_MINIMISED`, `HIDDEN_SESSION_LOCKED`)는 `keyCode` 에 담깁니다. Kotlin/Native 와 GraalVM 창 모두 같은
