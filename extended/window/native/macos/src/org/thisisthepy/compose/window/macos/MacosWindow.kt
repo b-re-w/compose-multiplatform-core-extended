@@ -34,6 +34,7 @@ import kotlinx.cinterop.value
 import kotlinx.cinterop.addressOf
 import org.jetbrains.skia.Canvas
 import org.thisisthepy.compose.window.AccessibleElement
+import org.thisisthepy.compose.window.CursorShape
 import org.thisisthepy.compose.window.MacosAx
 import org.thisisthepy.compose.window.ResizeStats
 import org.thisisthepy.compose.window.WindowConfig
@@ -367,6 +368,12 @@ class MacosWindow(
      * schedule, and the present, which follow the compositor rather than the scene.
      */
     var onFrameRendered: ((nanos: Long) -> Unit)? = null
+
+    /**
+     * Sets the pointer over the window by its CSS keyword (FR-47.1, #301): the `NSCursor`
+     * [CursorShape.appKit] names, or hidden for [CursorShape.None]. Main thread only.
+     */
+    fun setCursorShape(shape: CursorShape) = setAppKitCursor(shape.appKit)
 
     /**
      * Asks for one frame on the window's next display tick (docs/frame-clock.md). Any number of
