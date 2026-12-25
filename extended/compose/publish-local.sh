@@ -14,7 +14,9 @@
 #              every Apple target built too, because those libraries' shared metadata names them.
 #   --all-roots  configures every platform group that does not need something this host lacks
 #              (JavaScript and Wasm; Windows only with mingwX64), so each module's root lists the
-#              targets other hosts build. The run that publishes the roots takes this.
+#              targets other hosts build. The run that publishes the roots takes this, and then
+#              also publishes Material 2 and ui-test for every Skiko target, so that no root
+#              names a variant that is missing.
 #
 # Runs from anywhere; the Gradle build is the checkout this script is in. Every module is
 # published at the version gradle.properties gives its line (1.13.0-rc01-ext.2 for Compose), so a
@@ -66,11 +68,15 @@ common_modules=(
 )
 # What a desktop application reaches beyond those: compose.desktop.currentOs is the desktop
 # module and its per-system jar, which bring Material 2, and compose.desktop.uiTestJUnit4 is
-# ui-test-junit4 and ui-test.
+# ui-test-junit4 and ui-test. The Gradle plugin's desktop preview runs on ui-tooling and
+# ui-tooling-data, which upstream publishes for desktop and Android only (ComposePlatforms.JVM_BASED);
+# the Android half is the root's -android redirect that add_module publishes with it.
 desktop_modules=(
     compose:material:material
     compose:ui:ui-test
     compose:ui:ui-test-junit4
+    compose:ui:ui-tooling
+    compose:ui:ui-tooling-data
 )
 # The per-system publications of the desktop module, whatever system builds them: the jar
 # names its natives by coordinate and carries none of them itself.
@@ -106,10 +112,13 @@ skiko_modules=(
     navigation:navigation-compose
     navigation3:navigation3-ui
 )
-# Desktop and Android only (ComposePlatforms.JVM_BASED).
-jvm_only_modules=(
-    compose:ui:ui-tooling
-    compose:ui:ui-tooling-data
+# The modules this fork publishes for the desktop on every run, and so for the other Skiko targets
+# only when their root is published (--all-roots): a root lists every target its run configured,
+# and one that names a target nobody published leaves a consumer on that target with a variant
+# that does not exist. Upstream publishes both for SKIKO_SUPPORT (JetBrainsPublication.kt).
+root_skiko_modules=(
+    compose:material:material
+    compose:ui:ui-test
 )
 
 list=0
@@ -187,6 +196,9 @@ for target in "${targets[@]}"; do
     if [[ $skiko_target -eq 1 && $all_modules -eq 1 ]]; then
         for module in "${skiko_modules[@]}"; do add_module "$module" "$publication" "?"; done
     fi
+    if [[ $all_roots -eq 1 && "$target" != desktop && "$target" != tvos* && "$target" != watchos* ]]; then
+        for module in "${root_skiko_modules[@]}"; do add_module "$module" "$publication" "?"; done
+    fi
     if [[ "$target" == iosArm64 || "$target" == iosSimulatorArm64 ]]; then
         add_task "?:compose:ui:ui-uikit:publish${publication}PublicationToMavenLocal"
     fi
@@ -196,7 +208,6 @@ for target in "${targets[@]}"; do
     add_task "?:compose:ui:ui-uikit:publishKotlinMultiplatformDecoratedPublicationToMavenLocal"
     if [[ "$target" == desktop ]]; then
         for module in "${desktop_modules[@]}"; do add_module "$module" "$publication"; done
-        [[ $all_modules -eq 0 ]] || for module in "${jvm_only_modules[@]}"; do add_module "$module" "$publication" "?"; done
         add_task "?:compose:desktop:desktop:publishKotlinMultiplatformPublicationToMavenLocal"
         add_task ":compose:desktop:desktop:publishJvmPublicationToMavenLocal"
         for system in "${desktop_systems[@]}"; do

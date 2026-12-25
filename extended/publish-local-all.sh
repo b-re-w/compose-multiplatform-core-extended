@@ -21,10 +21,12 @@
 # Which host publishes what. A Kotlin Multiplatform library's root (its .module and the
 # metadata of its shared source sets) has to be written by one build that has every target, or a
 # consumer's shared source set misses the targets another host built. Kotlin/Native compiles
-# every desktop target from macOS, so a Mac publishes everything with a root: Compose for the
-# desktop JVM, macosArm64, linuxX64, linuxArm64 and mingwX64 (with skiko for mingwX64, which
-# skiko does not publish: its Kotlin half and, as an msvc zip, its C++ half), skiko-awt,
-# the window modules but three, and the plugin. The three that need their own system:
+# every desktop and iOS target from macOS, and JavaScript and Wasm build on any host, so a Mac
+# publishes everything with a root: Compose for the desktop JVM, Android (a root's redirect to
+# androidx), macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs, linuxX64, linuxArm64 and
+# mingwX64 (with skiko for mingwX64, which skiko does not publish: its Kotlin half and, as an
+# msvc zip, its C++ half), skiko-awt, the window modules but three, and the plugin. The last
+# step fails if a root misses one of those targets. The three that need their own system:
 #
 #   native/linux     its cinterop reads the system's X11, GL and XIM headers; on Linux x86-64
 #                    (Kotlin/Native has no arm64 Linux host), against the Compose a Mac published
@@ -112,7 +114,7 @@ case "$os" in
     Darwin)
         full_host=1
         if [[ -z "$targets" ]]; then
-            targets="desktop macosArm64 linuxX64 linuxArm64 mingwX64"
+            targets="desktop macosArm64 iosArm64 iosSimulatorArm64 js wasmJs linuxX64 linuxArm64 mingwX64"
             xwin="${XWIN_DIR:-$HOME/Library/Caches/cargo-xwin/xwin}"
             [[ -d "$xwin/sdk/include/ucrt" ]] || die "no MSVC runtime and Windows SDK headers under $xwin" \
                 "skiko's C++ half for mingwX64 is compiled against them. Run" \
@@ -140,6 +142,11 @@ mkdir -p "$work"
 
 # What the Compose build is told, and the version line the design systems are checked against.
 compose_args=()
+# Every Compose run here republishes the roots, and a root lists only the platform groups its run
+# configured: on the host that publishes the roots, each run configures them all, or the mingwX64
+# run (which asks for no JavaScript or Wasm) rewrites the roots without them.
+roots_args=()
+if [[ $full_host -eq 1 ]]; then roots_args=(--all-roots); fi
 properties="$root/gradle.properties"
 if [[ $dev -eq 1 ]]; then
     compose_args=(-- -Pextended.publication.dev=true)
@@ -157,7 +164,7 @@ if [[ $windows_host -eq 0 && -n "$targets" ]]; then
     for target in $targets; do [[ "$target" == mingwX64 ]] || others+=("$target"); done
     if [[ ${#others[@]} -gt 0 ]]; then
         echo "==> 1. Compose for ${others[*]}, as $version"
-        "$here/compose/publish-local.sh" "${others[@]}" ${compose_args[@]+"${compose_args[@]}"}
+        "$here/compose/publish-local.sh" ${roots_args[@]+"${roots_args[@]}"} "${others[@]}" ${compose_args[@]+"${compose_args[@]}"}
     fi
     if [[ " $targets " == *" mingwX64 "* ]]; then
         # skiko publishes no mingwX64 artifact. build-skiko-mingw.sh builds both halves: the Kotlin
@@ -168,11 +175,13 @@ if [[ $windows_host -eq 0 && -n "$targets" ]]; then
         # mingwX64 modules are pointed at it (republish-skiko-mingw.py says why).
         echo "==> 1b. skiko for mingwX64 (both halves), then Compose for mingwX64"
         XWIN_DIR="${xwin:-${XWIN_DIR:-}}" "$here/skiko/build-skiko-mingw.sh" "$work/skiko-mingw"
-        "$here/compose/publish-local.sh" mingwX64 ${compose_args[@]+"${compose_args[@]}"}
+        "$here/compose/publish-local.sh" ${roots_args[@]+"${roots_args[@]}"} mingwX64 ${compose_args[@]+"${compose_args[@]}"}
         skiko_upstream="$(sed -n 's/^PUBLISHED_AS="\(.*\)"$/\1/p' "$here/skiko/build-skiko-mingw.sh")"
         python3 "$here/skiko/republish-skiko-mingw.py" "$HOME/.m2/repository" "$skiko_upstream" "$version" \
             "$work/skiko-mingw/out/windows-x64"
     fi
+    echo "==> 1c. every root lists every target this run published"
+    python3 "$here/compose/check-local.py" --version "$version" --targets "android $targets"
 fi
 
 if [[ $full_host -eq 1 && " $targets " == *" desktop "* ]]; then
@@ -254,7 +263,11 @@ git -C "$plugin" -c advice.detachedHead=false checkout -q --force "$PLUGIN_REVIS
 )
 
 echo "==> 5. what is in the local repository"
-python3 "$here/compose/check-local.py"
+# The version this run published, said outright: left to itself the check reads
+# gradle.properties, which a --dev run does not publish at. And the targets this run published,
+# Android with them (a root's Android variant is published with the root): a root that misses
+# one is a root a consumer's shared source set cannot use for it.
+python3 "$here/compose/check-local.py" --version "$version" --targets "android $targets"
 
 echo
 echo "published $version to $HOME/.m2/repository/org/thisisthepy/compose"
