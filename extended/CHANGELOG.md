@@ -5,6 +5,14 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ## Unreleased
 
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,
+  variationSettings)` in ui-skiko, in place of `Font(identity, data, weight, style)`. It asks for
+  the data each time a typeface is loaded and keeps none, so its owner can let go of the file while
+  Compose's caches still hold the font, and it takes the settings of a variable font
+  (compose-rust#1042).
+
 ### Window modules (`org.thisisthepy.compose.window`)
 
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
