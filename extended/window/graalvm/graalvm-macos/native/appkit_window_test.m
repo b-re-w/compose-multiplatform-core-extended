@@ -828,8 +828,6 @@ static void send_quit_event(void) {
     [event sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:NULL];
 }
 
-// A quit from the system and one from the application menu both end the renderer's loop, which
-// asks dxc_native_window_closed, and neither ends the process inside the pump.
 static bool dxc_test_quitting;
 
 // AppKit's own quit calls exit(0) from inside the pump, which would read as a pass.
@@ -839,6 +837,8 @@ static void fail_an_exit_inside_the_quit(void) {
     _exit(1);
 }
 
+// A quit from the system and one from the application menu both end the renderer's loop, which
+// asks dxc_native_window_closed, and neither ends the process inside the pump.
 static void check_quit(void) {
     atexit(fail_an_exit_inside_the_quit);
     dxc_test_quitting = true;
