@@ -66,6 +66,12 @@
   404 입니다. C 계약에 `dxc_webview_respond_file` 이 더해져 모든 백엔드와 네이티브 이미지가 구현하고,
   `NativeWebViewCalls` 에 `respondFile` 이 더해졌습니다: 직접 구현한 곳은 이것을 더해야 합니다.
 
+- **수정.** 캡션 막대의 버튼에서 시작한 끌기가 macOS 창을 옮기면서 버튼까지 누르던 문제를 Kotlin/Native
+  창과 GraalVM 창에서 고쳤습니다 (#432). 이제 두 창은 장면이 `startMove()` 로 넘긴 누름으로만 움직입니다.
+  창은 포인터가 움직이면 누른 지점을 포인터 아래에 둔 채 따라가고, 두 번 클릭하면 시스템 설정에서 제목
+  막대에 고른 동작을 합니다. 시스템이 포인터를 가져갈 때 장면은 누름이 끝났다는 알림을 받습니다. GraalVM
+  창에서 아무 일도 하지 않던 `dxc_native_window_begin_drag(0)` 도 같은 일을 합니다.
+
 - **수정.** `common` 을 JVM 전용 모듈로도 컴파일할 수 있습니다 (#441). `Win32Idc` 를 Objective-C 헤더에서
   빼던 주석은 Kotlin 이 공통 소스에서만 받으므로, 주석 대신 `internal` 로 바꿨습니다. 커서 번호는
   `CursorShape.win32Idc` 로 읽습니다.
@@ -93,6 +99,14 @@
 - **수정.** Kotlin/Native macOS 창이 창 크기를 끌어서 바꾼 마지막 프레임 뒤에도 화면 낭독기에 위치를
   알립니다. 지금까지는 디스플레이 시계가 그린 프레임만 알려서, 그 뒤로 그리는 것이 없으면 낭독기에
   옛 위치가 남았습니다 (compose-rust#1148).
+
+- **기능.** `WindowSteps.listener`(`org.thisisthepy.compose.window.scene`)가 창의 첫 프레임이 화면에 나올 때까지
+  끝난 단계를 하나씩 받습니다. GPU 장치와 큐와 컨텍스트, 창, 장면, 드로어블, 그리기, Skia 의 flush, GPU 완료,
+  화면에 넘기기입니다. GPU, 창, 드로어블, 스케줄 단계는 Kotlin/Native macOS 창만 알립니다 (compose-rust#1250).
+- **기능.** `SceneFramePhases.listener`(`androidx.compose.ui.scene`, 내부 API)가 프레임의 각 단계가 언제
+  시작하고 끝나는지 받습니다. 단계는 재구성, 레이아웃, 그리기이고, 데스크톱 창에서는 버퍼를 화면에 넘기는
+  단계도 있습니다. iOS 와 웹을 포함해 툴킷이 그리는 모든 창에서 동작합니다 (compose-rust#1146).
+
 - **기능.** 가려진(비밀번호) 텍스트 필드를 그렇게 다룹니다 (#416, 접근성은 #392). 필드의 입력 세션이
   시작될 때 장면이 `ImeOptions.keyboardType`(Password 또는 NumberPassword)을 읽어 새
   `WindowPlatform.setMaskedTextInput(true)` 를, 끝나면 `false` 를 부릅니다. macOS 창(Kotlin/Native 와

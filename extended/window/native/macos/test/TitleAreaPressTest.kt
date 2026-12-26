@@ -3,10 +3,17 @@
 package org.thisisthepy.compose.window.macos
 
 import kotlinx.cinterop.useContents
+import org.thisisthepy.compose.window.WindowEvent
 import platform.AppKit.NSApplication
+import platform.AppKit.NSEvent
+import platform.AppKit.NSEventTypeLeftMouseDown
+import platform.AppKit.NSEventTypeLeftMouseDragged
+import platform.AppKit.NSEventTypeLeftMouseUp
+import platform.CoreGraphics.CGPointMake
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 /**
  * A press on the window's content never moves the window by itself.
@@ -44,6 +51,46 @@ class TitleAreaPressTest {
             window.window.orderOut(null)
         }
     }
+
+    /** The system keeps the release of a press it moves a window by, so the content is told of it. */
+    @Test
+    fun a_press_that_moves_the_window_ends_once_for_the_content() {
+        NSApplication.sharedApplication()
+        val window = MacosWindow(name = "title area release", width = 200, height = 120)
+        try {
+            var moves = 0
+            window.systemMovesWindow = { moves++ }
+            val heard = mutableListOf<Int>()
+            window.onEvent = { heard += it.kind }
+            window.view.mouseDown(mouse(window, NSEventTypeLeftMouseDown))
+            assertTrue(window.startMove(), "a held press was refused")
+            assertEquals(0, moves, "the window waits for the pointer")
+            window.view.mouseDragged(mouse(window, NSEventTypeLeftMouseDragged))
+            assertEquals(1, moves)
+            assertEquals(listOf(WindowEvent.POINTER_DOWN, WindowEvent.POINTER_UP), heard)
+            window.view.mouseDragged(mouse(window, NSEventTypeLeftMouseDragged))
+            window.view.mouseUp(mouse(window, NSEventTypeLeftMouseUp))
+            assertEquals(listOf(WindowEvent.POINTER_DOWN, WindowEvent.POINTER_UP), heard, "the press ended twice")
+            window.view.mouseDown(mouse(window, NSEventTypeLeftMouseDown))
+            window.view.mouseUp(mouse(window, NSEventTypeLeftMouseUp))
+            assertEquals(WindowEvent.POINTER_DOWN, heard[2], "the next click is a new press")
+            assertEquals(1, moves)
+        } finally {
+            window.window.orderOut(null)
+        }
+    }
+
+    private fun mouse(window: MacosWindow, type: ULong): NSEvent = NSEvent.mouseEventWithType(
+        type = type,
+        location = CGPointMake(100.0, 110.0),
+        modifierFlags = 0u,
+        timestamp = 1.0,
+        windowNumber = window.window.windowNumber,
+        context = null,
+        eventNumber = 0,
+        clickCount = 1,
+        pressure = 1.0f,
+    )!!
 
     @Test
     fun the_window_catches_up_with_the_pointer_before_it_is_moved() {

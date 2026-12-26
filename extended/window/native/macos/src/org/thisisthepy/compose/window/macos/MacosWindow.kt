@@ -42,6 +42,8 @@ import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.scene.ComposeWindowHost
+import org.thisisthepy.compose.window.scene.WindowStep
+import org.thisisthepy.compose.window.scene.WindowSteps
 import platform.AppKit.NSAllRomanInputSourcesLocaleIdentifier
 import platform.AppKit.NSApplication
 import platform.AppKit.NSBackingStoreBuffered
@@ -270,6 +272,12 @@ class MacosWindow(
     /** Whether the held press moves the window as soon as the pointer goes. */
     private var moveWaits = false
 
+    /** Whether the system has the pointer for a move. The scene was told of the release then. */
+    private var moving = false
+
+    /** Gives the window to the system to move. A test stands in for it, as a move needs a real pointer. */
+    internal var systemMovesWindow: (NSEvent) -> Unit = { window.performWindowDragWithEvent(it) }
+
     /**
      * Makes the press that is held now a press on a title bar: the window moves with it once
      * the pointer goes, and the second press of a double click does what the user chose for
@@ -322,7 +330,7 @@ class MacosWindow(
             clickCount = 1,
             pressure = 1.0f,
         ) ?: return
-        window.performWindowDragWithEvent(event)
+        systemMovesWindow(event)
     }
 
     /**
@@ -542,6 +550,10 @@ class MacosWindow(
             slots?.firstResponderChanged()
             return made
         }
+    }
+
+    init {
+        WindowSteps.finished(WindowStep.WindowMade)
     }
 
     private val backdrop = object : NSVisualEffectView(contentBounds(width, height)) {
@@ -811,6 +823,10 @@ class MacosWindow(
         // held), so that its release is marked the same, whatever is held by then.
         private var controlClick = false
 
+        // Where the held press landed, which is where the scene hears it end when the system
+        // takes the pointer for a move.
+        private var pressInView = Offset.Zero
+
         // Whether the scene has been told where the pointer is. It is told by every move,
         // press, release or enter, and a scroll goes to the last of those places.
         private var pointerPlaced = false
@@ -844,15 +860,20 @@ class MacosWindow(
             controlClick = control
             pressOnScreen = if (control) null else window?.convertPointToScreen(event.locationInWindow)?.useContents { x to y }
             pressClicks = event.clickCount.toInt()
+            pressInView = event.offsetInView
             moveWaits = false
+            moving = false
             postPointer(event, WindowEvent.POINTER_DOWN, if (control) WindowEvent.SECONDARY_BUTTON else 0)
         }
 
         override fun mouseUp(event: NSEvent) {
+            val told = moving
             pressOnScreen = null
             moveWaits = false
+            moving = false
             val was = controlClick
             controlClick = false
+            if (told) return
             postPointer(event, WindowEvent.POINTER_UP, if (was) WindowEvent.SECONDARY_BUTTON else 0)
         }
 
@@ -901,8 +922,27 @@ class MacosWindow(
         }
 
         override fun mouseDragged(event: NSEvent) {
-            // A press the content gave to the window: the system takes the pointer from here.
-            if (moveWaits) return beginMove()
+            if (moving) return
+            // A press the content gave to the window: the system takes the pointer from here,
+            // and the release that ends the press with it. The scene hears that release now, or
+            // it would believe the button is still down and lose the next click.
+            if (moveWaits) {
+                moving = true
+                onEvent?.invoke(
+                    WindowEvent(
+                        kind = WindowEvent.POINTER_UP,
+                        x = pressInView.x,
+                        y = pressInView.y,
+                        buttons = 0,
+                        modifiers = event.modifierFlags.toInt(),
+                        keyCode = 0,
+                        codePoint = 0,
+                        text = "",
+                        timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+                    ),
+                )
+                return beginMove()
+            }
             postPointer(event, WindowEvent.POINTER_MOVE)
         }
 
@@ -1116,6 +1156,7 @@ class MacosWindow(
         }
         view.registerForDraggedTypes(listOf(NSFilenamesPboardType))
         measureCaption()
+        WindowSteps.finished(WindowStep.WindowShown)
     }
 
     private fun placeWindow() {
