@@ -15,6 +15,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** With `COMPOSE_WINDOW_POINTER_LOG=1` a Kotlin/Native macOS window writes a line on
+  standard error for each mouse event: what AppKit sent, the buttons the system has down, and what
+  the scene was given. It writes places, buttons and times, and no text (dioxus-compose#374).
+
 - **Feature.** A macOS window takes the height of the bar the application draws under the title bar
   (compose-rust#1302): `WindowConfig.titleBarHeight`, `MacosWindow.setTitleBarHeight(points)` on
   Kotlin/Native and `NativeWindow.setTitleBarHeight(points)` on GraalVM. The window buttons are
@@ -29,7 +33,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `MacosApplicationLoop.install()` first, which also gives it a menu with Hide and Quit, and
   `quitRequested` tells a quit from a last window closed. On GraalVM `isWindowClosed()` answers true.
   `installApplicationMenu()` without a name uses the application's.
-
 - **Fix.** Screen readers on Windows, Linux and macOS hear which option an editable combobox points
   at. The windows matched the option by the combobox's value, which in an editable one is what was
   typed; they now follow its id, `AccessibleElement.activeOptionId`. `struct dxc_element` ends in
