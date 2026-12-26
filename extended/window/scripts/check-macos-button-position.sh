@@ -8,8 +8,8 @@
 # (standardWindowButton and setFrameOrigin), in two ways:
 #
 #   once    moved one time. Printed only: it says when AppKit puts them back.
-#   kept    moved again whenever AppKit says the window or a button's frame changed, and on
-#           each update of the window. This has
+#   kept    moved again whenever AppKit says the window or a button's frame changed, and
+#           before each commit to the screen. This has
 #           to hold after resizes, a change of title, appearance and key window, and a real
 #           trip through full screen, and it has to hold in every frame drawn on the way
 #           outside full screen, or the buttons would be seen jumping.
@@ -60,6 +60,7 @@ static NSPoint centre_of(NSWindow *window, NSButton *button) {
 @property BOOL fullScreen;  // from the start of entering to the end of leaving
 @property BOOL left;
 @property BOOL kept;
+@property(strong) id beforeCommit;
 @property BOOL entered;
 @property int moves;
 @property int frames;
@@ -93,11 +94,20 @@ static NSPoint centre_of(NSWindow *window, NSButton *button) {
         [center addObserver:self selector:@selector(changed:)
                        name:NSViewFrameDidChangeNotification object:button.superview];
     }
-    // A new title or appearance lays the title bar out with no resize and no frame notice
-    // from the buttons this started with. AppKit posts this one on each pass of the event
-    // loop, before the pass is drawn.
-    [center addObserver:self selector:@selector(changed:)
-                   name:NSWindowDidUpdateNotification object:self.window];
+    // A new title or appearance puts the buttons back with no notice at all: no resize, no
+    // frame change, and NSWindowDidUpdateNotification only with the next event, which is
+    // some frames late. So they are also looked at before each commit of Core Animation
+    // (its observer has order 2000000), once the window has done the layout it owes.
+    __weak Keeper *me = self;
+    self.beforeCommit = CFBridgingRelease(CFRunLoopObserverCreateWithHandler(
+        NULL, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999999,
+        ^(CFRunLoopObserverRef o, CFRunLoopActivity a) {
+            if (me.fullScreen) return;
+            [me.window layoutIfNeeded];
+            [me place];
+        }));
+    CFRunLoopAddObserver(CFRunLoopGetMain(), (__bridge CFRunLoopObserverRef)self.beforeCommit,
+                         kCFRunLoopCommonModes);
     self.kept = YES;
     [self place];
 }
@@ -204,9 +214,11 @@ static void run(double bar, BOOL kept) {
     pump(0.3);
     report(keeper, before, how, "after an animated resize", kept);
     window.title = @"another title";
+    pump(0.3);
+    report(keeper, before, how, "after a new title", kept);
     window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     pump(0.3);
-    report(keeper, before, how, "after a new title and appearance", kept);
+    report(keeper, before, how, "after a new appearance", kept);
     printf("%s bar %.0f: the close button is %s object as at the start\n", how, bar,
            first == [window standardWindowButton:NSWindowCloseButton] ? "the same" : "not the same");
     NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(700, 100, 200, 120)
@@ -247,6 +259,9 @@ static void run(double bar, BOOL kept) {
     CFRunLoopRemoveObserver(CFRunLoopGetMain(), drawn, kCFRunLoopCommonModes);
     CFRelease(drawn);
     [NSNotificationCenter.defaultCenter removeObserver:keeper];
+    if (keeper.beforeCommit) {
+        CFRunLoopObserverInvalidate((__bridge CFRunLoopObserverRef)keeper.beforeCommit);
+    }
     [window close];
     pump(0.3);
 }
