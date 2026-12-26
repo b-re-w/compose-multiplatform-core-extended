@@ -130,6 +130,7 @@ env:
     org.thisisthepy.compose.window:linux-webview
     org.thisisthepy.compose.window:android-webview
     org.thisisthepy.compose.window:native-linux
+    org.thisisthepy.compose.window:native-linux-scene
     org.thisisthepy.compose.window:windows-shared
     org.thisisthepy.compose.window:native-windows
     org.thisisthepy.compose.window:graalvm-macos
@@ -139,6 +140,7 @@ env:
     org.thisisthepy.compose.skiko:skiko
     org.thisisthepy.compose.skiko:skiko-awt
     org.thisisthepy.compose.designsystem:designsystem
+    org.thisisthepy.compose.designsystem:designsystem-adaptive
     org.thisisthepy.compose.designsystem:designsystem-liquid-glass
     org.thisisthepy.compose.designsystem:designsystem-material3
     org.thisisthepy.compose.designsystem:designsystem-cupertino
