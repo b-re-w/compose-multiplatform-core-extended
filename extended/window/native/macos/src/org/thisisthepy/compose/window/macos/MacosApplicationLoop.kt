@@ -68,13 +68,9 @@ object MacosApplicationLoop {
     /** Asks the application to quit, as its menu does. */
     fun quit() {
         val app = NSApplication.sharedApplication()
-        if (ending) {
-            // Asked twice, or while the last window closes: the loop is on its way out already.
-            quitRequested = true
-            return
-        }
-        if (!app.running) {
-            // Whoever pumps events by hand has no `run` to return from.
+        if (!app.running && !ending) {
+            // Whoever pumps events by hand has no `run` to return from. A loop on its way out,
+            // asked again, does.
             app.terminate(null)
             return
         }
