@@ -663,15 +663,10 @@ static int dxc_drag_flushed_steps;
 // When the current drag began (WM_ENTERSIZEMOVE), on the performance counter in ms.
 static double dxc_drag_started_ms;
 // When each step of a size change outside a drag ran, on the performance counter in ms: the
-// frame drawn ahead was ready (WM_NCCALCSIZE about to return), WM_WINDOWPOSCHANGED and WM_SIZE
-// arrived, the frame was copied into the window, the child was fitted, and it was shown. A
-// composed frame with the new size and the old picture falls between the window taking its
-// rectangle and the present landing (about 1.4 ms, most of it before WM_WINDOWPOSCHANGED
-// arrives), and the present then waits for that composition: the log line shows it.
-enum {
-    DXC_STATE_READY, DXC_STATE_CHANGED, DXC_STATE_SIZE, DXC_STATE_COPIED, DXC_STATE_FITTED, DXC_STATE_SHOWN,
-    DXC_STATE_MARK_COUNT
-};
+// frame drawn ahead was ready (WM_NCCALCSIZE about to return; zero when there is none), and
+// WM_WINDOWPOSCHANGED and WM_SIZE arrived. A composition between the first two shows the new
+// picture in the old window or the old picture in the new one, so WM_SIZE logs all three.
+enum { DXC_STATE_READY, DXC_STATE_CHANGED, DXC_STATE_SIZE, DXC_STATE_MARK_COUNT };
 static double dxc_state_marks[DXC_STATE_MARK_COUNT];
 /**
  * One line on stderr for every change of a state that decides how resize frames are
@@ -3871,7 +3866,6 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
         dxc_raster_width = width;
         dxc_raster_height = height;
         dxc_raster_copy();
-        dxc_state_marks[DXC_STATE_COPIED] = dxc_now_ms();
     }
     dxc_resizing = 0;
     if (dxc_cpu_mode) {
@@ -4784,6 +4778,15 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             dxc_set_hidden_reason(DXC_HIDDEN_MINIMISED, wparam == SIZE_MINIMIZED);
         }
         dxc_state_marks[DXC_STATE_SIZE] = dxc_now_ms();
+        if (dxc_state_marks[DXC_STATE_READY] > 0.0) {
+            fprintf(stderr,
+                    "compose-rust: resize-mode: the window took %dx%d (ready %.1f ms, WM_WINDOWPOSCHANGED %.1f ms "
+                    "after it, WM_SIZE %.1f ms after it)\n",
+                    (int)LOWORD(lparam), (int)HIWORD(lparam), dxc_state_marks[DXC_STATE_READY],
+                    dxc_state_marks[DXC_STATE_CHANGED] - dxc_state_marks[DXC_STATE_READY],
+                    dxc_state_marks[DXC_STATE_SIZE] - dxc_state_marks[DXC_STATE_READY]);
+            dxc_state_marks[DXC_STATE_READY] = 0.0;
+        }
         if (wparam != dxc_last_size_kind &&
             (wparam == SIZE_MAXIMIZED || wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED)) {
             dxc_mode("window", dxc_size_kind_name(dxc_last_size_kind), dxc_size_kind_name(wparam),
