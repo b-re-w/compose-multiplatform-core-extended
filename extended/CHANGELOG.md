@@ -15,6 +15,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** With `COMPOSE_WINDOW_POINTER_LOG=1` a Kotlin/Native macOS window writes a line on
+  standard error for each mouse event: what AppKit sent, the buttons the system has down, and what
+  the scene was given. It writes places, buttons and times, and no text (dioxus-compose#374).
 - **Fix.** Screen readers on Windows, Linux and macOS hear which option an editable combobox points
   at. The windows matched the option by the combobox's value, which in an editable one is what was
   typed; they now follow its id, `AccessibleElement.activeOptionId`. `struct dxc_element` ends in

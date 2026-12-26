@@ -728,18 +728,32 @@ class MacosWindow(
 
         private fun postPointerAt(event: NSEvent, kind: Int, position: Offset, eventButton: Int = 0) {
             if (kind != WindowEvent.POINTER_EXIT) pointerPlaced = true
-            val buttons = WindowEvent.pointerButtons(NSEvent.pressedMouseButtons.toInt(), eventButton)
-            onEvent?.invoke(
-                WindowEvent(
-                    kind = kind,
-                    x = position.x,
-                    y = position.y,
-                    buttons = buttons,
-                    modifiers = event.modifierFlags.toInt(),
-                    keyCode = 0,
-                    codePoint = 0,
-                    text = "",
-                    timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+            val pressed = NSEvent.pressedMouseButtons.toInt()
+            val given = WindowEvent(
+                kind = kind,
+                x = position.x,
+                y = position.y,
+                buttons = WindowEvent.pointerButtons(pressed, eventButton),
+                modifiers = event.modifierFlags.toInt(),
+                keyCode = 0,
+                codePoint = 0,
+                text = "",
+                timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+            )
+            logPointer(event, pressed, given)
+            onEvent?.invoke(given)
+        }
+
+        private fun logPointer(event: NSEvent, pressed: Int, given: WindowEvent?) {
+            if (!PointerLog.enabled) return
+            PointerLog.line(
+                pointerLogLine(
+                    seconds = event.timestamp,
+                    window = event.windowNumber,
+                    appKitType = event.type.toLong(),
+                    appKitButton = event.buttonNumber,
+                    systemPressed = pressed.toLong(),
+                    given = given,
                 ),
             )
         }
@@ -788,6 +802,7 @@ class MacosWindow(
                     pointerInNativeView = true
                     postPointer(event, WindowEvent.POINTER_EXIT)
                 }
+                logPointer(event, NSEvent.pressedMouseButtons.toInt(), given = null)
                 return
             }
             if (pointerInNativeView) {
