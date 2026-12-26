@@ -123,10 +123,27 @@ Windows 에서 Skia 는 실행 파일 옆의 `icudtl.dat` 를 찾고, 없으면 
 | `android-webview` | `org.thisisthepy.compose.window:android-webview` | Android | `AndroidWebViewHost`: `common` 의 `WebViewHost` 뒤의 android.webkit.WebView. 다른 시스템과 같은 `NativeWebViewHost` 아래에 있고, 문서 시작 스크립트, 출처를 아는 메시지, 이름 붙은 프로필에 androidx.webkit 을 씁니다. `viewOf(handle)` 가 놓을 `WebView` 를 줍니다 |
 | `graalvm/graalvm-webview` | `org.thisisthepy.compose.window:graalvm-webview` | JVM (native image) | `GraalWebViewHost`: native image 의 웹뷰 호스트. 각 시스템의 웹뷰 C (`dxc_webview.h`) 를 이름으로 부릅니다. 시스템마다 이미지가 링크하는 것은 모듈의 README 에 있습니다 |
 
-버전은 모두 포크의 한 버전 `1.13.0-rc01-ext.2` 입니다. "Extended window publish" 워크플로가 compose-rust 가 쓰는 방식대로 이를
-로컬 Maven 저장소에 배포합니다. `native/linux` 는 [#111](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/111) 에서 여기에 더해집니다.
-아직 공개 저장소에 올린 것은 없습니다. Windows 창 `windows-shared` 는 [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32) 에서
-열려 있습니다.
+버전은 모두 포크의 한 버전 `1.13.0-rc01-ext.2` 이고 Maven Central 에 있습니다. 아직 나오지 않은 빌드를 쓰는 쪽을 위해
+"Extended window publish" 워크플로가 이를 로컬 Maven 저장소에 배포합니다. Windows 용 Kotlin/Native 모듈(`windows-shared`,
+`windows-webview`, `mingwX64` 의 `scene`)은 아직 Maven Central 에 없습니다.
+
+### Gradle 에서 쓰는 macOS Kotlin/Native 창
+
+창 모듈은 Amper 로 빌드하고, Gradle 빌드는 Maven 좌표로 씁니다.
+[`extended/window/samples/gradle-macos`](window/samples/gradle-macos) 는 Material 3 화면을 포크의 AppKit, Metal 창에
+띄우는 `macosArm64` 실행 파일을 만드는 Kotlin Multiplatform 프로젝트입니다. 필요한 것은 모두 Maven Central 에 있습니다.
+
+```sh
+cd extended/window/samples/gradle-macos
+./gradlew runDebugExecutableMacosArm64
+```
+
+- **창에 띄우기.** `native-macos` 에 의존합니다. `MacosWindow(...).setContent { }` 가 Compose 씬을 띄우고, `scene` 은
+  함께 따라옵니다.
+- **Material 3.** 이 포크의 `org.thisisthepy.compose.material3:material3` 를 나머지와 같은 버전으로 씁니다. JetBrains 의
+  `org.jetbrains.compose.material3` 는 함께 쓰지 않습니다. JetBrains 의 Compose 를 하나 더 끌고 오기 때문입니다.
+- **Kotlin.** 빌드의 Kotlin 은 klib 을 컴파일한 버전(`.module` 파일의 `kotlin-stdlib`) 이상이어야 합니다. 더 새 컴파일러가
+  만든 klib 은 링크되지 않습니다.
 
 ### macOS 제목 표시줄과 접근성
 
@@ -344,13 +361,12 @@ skiko 는 JetBrains 그룹을 유지합니다. 모든 Compose 모듈이 skiko �
 자기 좌표만 capability 로 선언합니다(Amper 는 그 외를 받지 않습니다). 포크의 데스크톱 모듈은 JetBrains 의
 skiko 대신 이것에 의존하므로, 클래스패스에는 skiko-awt 가 하나만 올라옵니다. 네이티브는 JetBrains 의 `0.156.1` 런타임 jar 입니다.
 
-아직 공개 저장소에 올린 것은 없습니다. 사용하는 쪽은 `mavenLocal()` 을 맨 앞에 둡니다.
+라이브러리는 Maven Central 에 있습니다.
 
 ```kotlin
 // settings.gradle.kts
 dependencyResolutionManagement {
     repositories {
-        mavenLocal()
         mavenCentral()
         google()
     }
@@ -396,10 +412,13 @@ kotlin {
 Sonatype 는 네임스페이스가 한 달에 올리는 파일 수와 바이트를 모두 세고, Central 의 버전은 바꿀 수
 없습니다. 그래서 릴리스에는 빌드가 만드는 전부가 아니라 소비자가 쓰는 것만 담습니다.
 
-- 워크플로의 `CENTRAL_SKIP_TARGETS` 에 있는 타깃(tvOS, watchOS, Kotlin/JS. Wasm 은 남습니다)은
+- 워크플로의 `CENTRAL_SKIP_TARGETS` 에 있는 타깃(tvOS, watchOS)은
   라이브러리의 공유 메타데이터가 이름을 부르므로 빌드는 하되 번들에서 뺍니다
   (`central_bundle.py stage --skip-target`). 루트도 남은 타깃만 나열하므로, 뺀 타깃의 소비자는 모듈이
   그 타깃을 지원하지 않는다는 안내를 받습니다. `all_targets` 를 켜고 수동 실행하면 모든 타깃을 냅니다.
+  이 포크는 업스트림 Compose Multiplatform 을 그대로 대신하므로, 업스트림이 UI 스택을 내는 타깃은
+  Kotlin/JS 와 Wasm 을 포함해 하나도 빼지 않습니다. 빼면 `extended/publish/check_skip_targets.py` 가 배포
+  계획 단계를 실패시킵니다.
 - 파일마다 Central 이 요구하는 `.md5`, `.sha1` 과 `.asc` 만 붙이고, 선택인 `.sha256`, `.sha512` 는
   붙이지 않습니다(`central_bundle.py sign --all-checksums` 가 붙입니다).
 - Javadoc jar 는 Central 이 허용하는 대로 비어 있고, sources jar 는 실제 소스입니다.

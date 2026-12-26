@@ -65,6 +65,7 @@ static int failures;
     do { if (!(condition)) { printf("fail: %s (line %d)\n", #condition, __LINE__); failures++; } } while (0)
 
 #include "win32_route_test.h"
+#include "win32_icon_test.h"
 
 // EXT-WIN-13: nothing under extended/window names a renderer. The toasts wake whatever the
 // application registered with dxc_notify_set_wake when an answer arrives, and no one before.
@@ -1887,6 +1888,54 @@ static void fr81_native_views_in_a_real_window(void) {
 }
 
 // Changing an open window's resizable and color scheme (FR-53).
+/** How wide the icon of kind [which] is that [window] answers WM_GETICON with, or 0 for none. */
+static int worn_icon_width(HWND window, WPARAM which) {
+    HICON icon = (HICON)SendMessageW(window, WM_GETICON, which, 0);
+    ICONINFO info;
+    if (icon == NULL || !GetIconInfo(icon, &info)) return 0;
+    BITMAP color;
+    memset(&color, 0, sizeof color);
+    if (info.hbmColor != NULL) GetObjectW(info.hbmColor, sizeof color, &color);
+    if (info.hbmColor != NULL) DeleteObject(info.hbmColor);
+    if (info.hbmMask != NULL) DeleteObject(info.hbmMask);
+    return (int)color.bmWidth;
+}
+
+/** An application's 1024 pixel icon is worn at the sizes Windows draws, also after a change of DPI. */
+static void fr53_window_wears_its_icon_at_the_sizes_windows_asks_for(void) {
+    if (!real_windows_ok) { printf("skip: fr53_window_wears_its_icon_at_the_sizes_windows_asks_for\n"); return; }
+    struct dxc_native_window w;
+    memset(&w, 0, sizeof w);
+    if (!open_test_window(&w, "icon")) {
+        printf("fail: fr53 the icon window could not be made\n");
+        failures++;
+        return;
+    }
+    pump_all();
+    HWND hwnd = (HWND)w.window;
+    CHECK(worn_icon_width(hwnd, ICON_BIG) == 0);
+    const int32_t large = 1024;
+    uint8_t *picture = (uint8_t *)malloc((size_t)large * large * 4);
+    CHECK(picture != NULL);
+    if (picture != NULL) {
+        memset(picture, 255, (size_t)large * large * 4);
+        dxc_native_window_select(w.window);
+        dxc_native_set_icon(picture, large, large);
+        free(picture);
+        UINT dpi = GetDpiForWindow(hwnd);
+        if (dpi == 0) dpi = 96;
+        CHECK(worn_icon_width(hwnd, ICON_BIG) == GetSystemMetricsForDpi(SM_CXICON, dpi));
+        CHECK(worn_icon_width(hwnd, ICON_SMALL) == GetSystemMetricsForDpi(SM_CXSMICON, dpi));
+        UINT other = dpi == 192 ? 96 : 192;
+        deliver_dpi_change(hwnd, dpi, other);
+        CHECK(worn_icon_width(hwnd, ICON_BIG) == GetSystemMetricsForDpi(SM_CXICON, other));
+        CHECK(worn_icon_width(hwnd, ICON_SMALL) == GetSystemMetricsForDpi(SM_CXSMICON, other));
+    }
+    dxc_native_window_destroy(w.window);
+    pump_all();
+    dxc_native_window_release(w.window);
+}
+
 static void open_window_scheme(void) {
     uint32_t base = 0x10CF0000u; // WS_OVERLAPPEDWINDOW | WS_VISIBLE
     CHECK(dxc_scheme_style(base, 0) == (base & ~0x00050000u));
@@ -2846,6 +2895,10 @@ int main(int argc, char **argv) {
     fr53_window_position_round_trips();
     fr82_dpi_change_keeps_the_size_in_points();
     fr82_maximised_window_stays_maximised_across_a_dpi_change();
+    fr53_icon_keeps_its_colours_at_every_size();
+    fr53_icon_that_is_not_square_is_centred();
+    fr53_icon_of_one_pixel_fills_its_square();
+    fr53_window_wears_its_icon_at_the_sizes_windows_asks_for();
     pointer_events_carry_the_message_time();
     wheel_messages_reach_the_scene_with_the_documented_sign();
     direct_manipulation_failure_is_logged_once_per_window();

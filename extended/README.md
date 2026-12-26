@@ -123,10 +123,27 @@ says so), so any Compose application can open a window through it.
 | `android-webview` | `org.thisisthepy.compose.window:android-webview` | Android | `AndroidWebViewHost`: android.webkit.WebView behind `common`'s `WebViewHost`, under the same `NativeWebViewHost` as the other systems, with androidx.webkit for document-start scripts, origin-aware messages and named profiles. `viewOf(handle)` gives the `WebView` to place |
 | `graalvm/graalvm-webview` | `org.thisisthepy.compose.window:graalvm-webview` | JVM (native image) | `GraalWebViewHost`: the webview host for the native image, every system's webview C (`dxc_webview.h`) called by name. What an image links on each system is in its README |
 
-Each is at the fork's one version, `1.13.0-rc01-ext.2`. The "Extended window publish" workflow publishes them to the local
-Maven repository the way compose-rust consumes them; `native/linux` joins it in
-[#111](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/111). Nothing is on a public repository yet. The Windows window,
-`windows-shared`, is open in [#32](https://github.com/thisisthepy/compose-multiplatform-core-extended/pull/32).
+Each is at the fork's one version, `1.13.0-rc01-ext.2`, on Maven Central. The "Extended window publish" workflow
+publishes them to a local Maven repository instead, for a consumer of an unreleased build. The Kotlin/Native
+modules for Windows (`windows-shared`, `windows-webview` and `scene` for `mingwX64`) are not on Maven Central yet.
+
+### Kotlin/Native on macOS from Gradle
+
+The window modules are built with Amper, and a Gradle build uses them by their Maven coordinates.
+[`extended/window/samples/gradle-macos`](window/samples/gradle-macos) is a Kotlin Multiplatform project with a
+`macosArm64` executable that hosts a Material 3 screen in the fork's AppKit and Metal window. Everything it needs is on
+Maven Central:
+
+```sh
+cd extended/window/samples/gradle-macos
+./gradlew runDebugExecutableMacosArm64
+```
+
+- **Hosting.** Depend on `native-macos`. `MacosWindow(...).setContent { }` hosts the Compose scene, and `scene` comes with it.
+- **Material 3.** It comes from this fork, `org.thisisthepy.compose.material3:material3`, at the same version as the rest.
+  JetBrains' `org.jetbrains.compose.material3` does not go with it: it brings JetBrains' Compose in a second time.
+- **Kotlin.** The build's Kotlin has to be at least the one the klibs were compiled with (`kotlin-stdlib` in their
+  `.module` files). A klib from a newer compiler does not link.
 
 ### macOS title bar and accessibility
 
@@ -380,13 +397,12 @@ its metadata declares only its own coordinate (Amper accepts nothing else). The 
 modules depend on it instead of on JetBrains' skiko, so only one skiko-awt reaches a class path;
 its natives are JetBrains' runtime jars at `0.156.1`.
 
-Nothing is on a public repository yet. A consumer puts `mavenLocal()` first:
+The libraries are on Maven Central:
 
 ```kotlin
 // settings.gradle.kts
 dependencyResolutionManagement {
     repositories {
-        mavenLocal()
         mavenCentral()
         google()
     }
@@ -435,11 +451,12 @@ it, and uploaded nowhere.
 Sonatype counts every file and byte a namespace uploads in a month, and a version on Central is
 never replaced, so a release carries what its consumers use, not everything the build makes:
 
-- The targets in the workflow's `CENTRAL_SKIP_TARGETS` (tvOS, watchOS and Kotlin/JS; Wasm stays)
-  are built, because the libraries' shared metadata names them, and left out of the bundle
+- The targets in the workflow's `CENTRAL_SKIP_TARGETS` (tvOS and watchOS) are built, because the libraries' shared metadata names them, and left out of the bundle
   (`central_bundle.py stage --skip-target`); the roots then list only the targets that are
   there, so a consumer on a left-out target is told the module does not support it. A dispatch
-  with `all_targets` publishes every target.
+  with `all_targets` publishes every target. No target upstream publishes the UI stack for is
+  ever left out, Kotlin/JS and Wasm included, since the fork is a drop-in for upstream Compose
+  Multiplatform: `extended/publish/check_skip_targets.py` fails the plan job on one.
 - Each file gets the `.md5` and `.sha1` Central requires and its `.asc`, not the optional
   `.sha256` and `.sha512` (`central_bundle.py sign --all-checksums` writes them).
 - Javadoc jars are empty, as Central allows; sources jars are the real ones.

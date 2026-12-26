@@ -5,8 +5,44 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ## Unreleased
 
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,
+  variationSettings)` in ui-skiko, in place of `Font(identity, data, weight, style)`. It asks for
+  the data each time a typeface is loaded and keeps none, so its owner can let go of the file while
+  Compose's caches still hold the font, and it takes the settings of a variable font
+  (compose-rust#1042).
+
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** `common` compiles as a module for the JVM alone (#441). `Win32Idc` is internal now, in
+  place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
+  common sources only; read a cursor's number from `CursorShape.win32Idc`.
+
+- **Fix.** Every window module and design system klib has a short name (`window-common`,
+  `window-apple-webview`, `designsystem-cupertino`). Without one, an iOS application or framework
+  whose public Kotlin mentions one of their types got the Maven coordinates, colon and all, into
+  its generated Objective-C header, which then did not compile (compose-rust#1233).
+
+- **Fix.** A Kotlin/Native macOS window tells a listening reader where things are after the last
+  frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
+  afterwards left the reader with the old places (compose-rust#1148).
+
+- **Feature.** `WindowSteps.listener` (`org.thisisthepy.compose.window.scene`) hears each step a window
+  finishes until its first frame is on the screen: the GPU device, queue and context, the window, the
+  scene, the drawable, the drawing, Skia's flush, the GPU finishing, the present. The GPU, window,
+  drawable and scheduling steps come from the Kotlin/Native macOS window only (compose-rust#1250).
+- **Feature.** `SceneFramePhases.listener` (`androidx.compose.ui.scene`, internal API) is told where
+  each phase of a frame starts and ends: recomposition, layout, drawing and, on the desktop windows,
+  handing the buffer to the display. It works for every window the toolkit draws, iOS and the web
+  included (compose-rust#1146).
+
+- **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
+  the way it drew a resize before the picture stopped being stretched. Nothing set it.
+
+- **Fixed.** The GraalVM macOS window hides its empty toolbar in full screen, as the Kotlin/Native
+  window does, so no opaque band covers the top of the content. It reports no title bar until full
+  screen ends or AppKit cannot enter it (compose-rust#1170).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running
@@ -132,6 +168,15 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `editor.stackFrameHighlightBackground` (`0x33FFFF66` light, `0x33FFFF00` dark) and
   `editor.focusedStackFrameHighlightBackground` (`0x73CEE7CE` light, `0x4D7ABD7A` dark), as
   ARGB. Liquid Glass takes Cupertino's. (#415)
+
+### Publishing
+
+- **Fix.** Releases on Maven Central carry Kotlin/JS again (#325). 1.11.1-ext.6 left `js` out
+  (`CENTRAL_SKIP_TARGETS`), so a Kotlin/JS consumer of the fork got "No matching variant", and
+  the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose
+  Multiplatform, so `extended/publish/check_skip_targets.py` now fails the publish workflow's
+  plan when a release would leave out a target upstream publishes the UI stack for (desktop,
+  macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs). tvOS and watchOS stay left out.
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 
