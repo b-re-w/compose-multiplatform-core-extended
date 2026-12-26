@@ -28,12 +28,11 @@
 # extended/COORDINATES.md, and fails the run when a coordinate, or a target not left out (below),
 # is missing.
 #
-# What a release carries is less than what is built (Sonatype counts every file and byte a
-# namespace uploads each month, and a version on Central is never replaced): the targets in
-# CENTRAL_SKIP_TARGETS below are built, because the libraries' shared metadata names them, and
-# left out of the bundle (central_bundle.py stage --skip-target), so the roots offer only the
-# targets someone consumes; and each file gets the .md5 and .sha1 Central requires, not .sha256
-# and .sha512. A dispatch with all_targets set publishes every target. Only a release tag or a
+# A release carries every target that is built. Targets named in CENTRAL_SKIP_TARGETS below would
+# be built and left out of the bundle (central_bundle.py stage --skip-target) unless a dispatch
+# sets all_targets; it names none since 1.13.0-ext.1 (#434). Each file gets the .md5 and .sha1
+# Central requires, not .sha256 and .sha512, since Sonatype counts every file and byte a namespace
+# uploads each month, and a version on Central is never replaced. Only a release tag or a
 # dispatch starts this workflow (extended/publish/check_publish_triggers.py, run by the plan
 # job, fails it otherwise), and a dispatch without a tag uploads nothing.
 #
@@ -108,12 +107,11 @@ env:
     -Dorg.gradle.internal.repository.initial.backoff=1000
     -Dorg.gradle.internal.http.connectionTimeout=120000
     -Dorg.gradle.internal.http.socketTimeout=120000
-  # Targets built and left out of the bundle (fork owner, 2026-11-21). With js they were 3,810
-  # of the 17,844 files 1.11.1-ext.5 uploaded. The fork is a drop-in for upstream Compose
-  # Multiplatform (#325), so no target upstream publishes the UI stack for is left out:
-  # extended/publish/check_skip_targets.py fails the plan job on one. all_targets publishes them.
-  CENTRAL_SKIP_TARGETS: >-
-    tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64
+  # Targets built and left out of the bundle: none. The fork is a drop-in for upstream Compose
+  # Multiplatform (#325), and tvOS and watchOS, left out until 1.13.0-rc01-ext.2, go in since
+  # 1.13.0-ext.1 (fork owner, 2026-12-26, #434). extended/publish/check_skip_targets.py fails the
+  # plan job on a target upstream publishes.
+  CENTRAL_SKIP_TARGETS: ''
   # Every coordinate the bundle must carry. The check also follows every dependency and
   # variant the bundle names, so this list is the roots, not the closure.
   REQUIRED: >-
@@ -203,7 +201,7 @@ jobs:
       - name: Test the skipped-targets check
         run: python3 -I extended/publish/tests/check_skip_targets_test.py
 
-      - name: A release leaves out no target of the Compose UI stack
+      - name: A release leaves out no target upstream publishes
         run: python3 -I extended/publish/check_skip_targets.py .github/workflows/extended-publish.yml
 
       - name: Work out the mode, the ref and the version
@@ -220,7 +218,7 @@ jobs:
             echo "every target is published"
             echo "skip=" >> "$GITHUB_OUTPUT"
           else
-            echo "left out: $CENTRAL_SKIP_TARGETS"
+            echo "left out: ${CENTRAL_SKIP_TARGETS:-nothing}"
             echo "skip=$CENTRAL_SKIP_TARGETS" >> "$GITHUB_OUTPUT"
           fi
           tag=""
