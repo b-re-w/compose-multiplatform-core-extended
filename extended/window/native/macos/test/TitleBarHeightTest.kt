@@ -11,7 +11,9 @@ import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSMakeRect
 import platform.Foundation.NSRunLoop
+import platform.Foundation.compare
 import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.runMode
 import kotlin.test.Test
 import kotlin.test.assertEquals
 

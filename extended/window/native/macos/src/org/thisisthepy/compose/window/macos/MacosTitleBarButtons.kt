@@ -13,6 +13,7 @@ import platform.AppKit.NSWindowCloseButton
 import platform.AppKit.NSWindowDidResizeNotification
 import platform.AppKit.NSWindowMiniaturizeButton
 import platform.AppKit.NSWindowZoomButton
+import platform.AppKit.layoutIfNeeded
 import platform.CoreFoundation.CFRelease
 import platform.CoreFoundation.CFRunLoopAddObserver
 import platform.CoreFoundation.CFRunLoopGetMain
