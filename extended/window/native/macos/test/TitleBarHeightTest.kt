@@ -44,6 +44,26 @@ class TitleBarHeightTest {
     private fun barHeight(window: MacosWindow): Float = window.caption.value.height.value
 
     @Test
+    fun fr19_macos_a_window_opens_with_the_bar_height_it_was_given() {
+        NSApplication.sharedApplication()
+        val window = MacosWindow("bar", 480, 320)
+        window.setTitleBarHeight(36.0)
+        window.initWindow()
+        try {
+            spin()
+            assertCentred(window, 18.0, 36f, "given before the window opened")
+            window.setTitleBarHeight(null)
+            val own = centres(window).first()
+            window.window.title = "laid out again"
+            spin()
+            assertEquals(own, centres(window).first(), 0.5, "given back where AppKit puts them itself")
+        } finally {
+            window.close()
+            spin(0.05)
+        }
+    }
+
+    @Test
     fun fr19_macos_the_window_buttons_centre_in_the_bar_height() {
         NSApplication.sharedApplication()
         val window = MacosWindow("bar", 480, 320)

@@ -342,22 +342,24 @@ class MacosWindow(
     val caption = mutableStateOf(WindowCaption.None)
 
     private val titleBarButtons: MacosTitleBarButtons by lazy { MacosTitleBarButtons(window) }
-    private var titleBarHeightAsked = false
+    private var titleBarHeightAsked: Double? = null
 
     /**
      * Centres the window buttons in a bar of [points] and makes [caption] that high, or gives both
      * back to the system for null. Held between 28 points and the system's own bar. A window that
-     * keeps the system's title bar ignores it.
+     * keeps the system's title bar ignores it. Given before the window opens, it opens that way.
      */
     fun setTitleBarHeight(points: Double?) {
-        if (closed || !chrome.fullSizeContentView || (points == null && !titleBarHeightAsked)) return
-        titleBarHeightAsked = points != null
+        if (closed || !chrome.fullSizeContentView || (points == null && titleBarHeightAsked == null)) return
+        titleBarHeightAsked = points
+        // Before it opens the window has no toolbar, so its bar is not the one to centre in yet.
+        if (!windowInitialized) return
         titleBarButtons.follow(points)
         measureCaption()
     }
 
     private fun forgetTitleBarButtons() {
-        if (titleBarHeightAsked) titleBarButtons.stop()
+        if (titleBarHeightAsked != null) titleBarButtons.stop()
     }
 
     private var fullScreen = false
@@ -403,7 +405,7 @@ class MacosWindow(
         // A frame set without displaying leaves the title bar where it was until the window
         // is next laid out, and the rect with it.
         window.layoutIfNeeded()
-        if (titleBarHeightAsked) titleBarButtons.settle()
+        if (titleBarHeightAsked != null) titleBarButtons.settle()
         val close = window.standardWindowButton(NSWindowCloseButton)
         val zoom = window.standardWindowButton(NSWindowZoomButton)
         val windowHeight = window.frame.useContents { size.height }
@@ -1034,6 +1036,7 @@ class MacosWindow(
         // closing cannot free memory another reference still uses.
         window.releasedWhenClosed = false
         placeWindow()
+        titleBarHeightAsked?.let { titleBarButtons.follow(it) }
         window.makeKeyAndOrderFront(null)
         window.makeFirstResponder(view)
         dispatch_async(dispatch_get_main_queue()) {
