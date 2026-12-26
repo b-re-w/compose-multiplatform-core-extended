@@ -2236,6 +2236,17 @@ static void probe_judge_arithmetic(void) {
     struct probe_box pointer_on_code = {60 + 70, 50 + 30, 60 + 102, 50 + 62};
     probe_judge_see(&desk, &border, &calibration, pointer_on_code, &see);
     CHECK(!see.faulty && see.covered);
+    // Several places of the pointer make one box over all of them, and one far from the code
+    // leaves an unreadable code a fault.
+    struct probe_box places = {0, 0, 0, 0};
+    probe_cover_pointer(&places, 400, 300);
+    CHECK(probe_box_is(places, 400, 300, 512, 412));
+    probe_judge_see(&desk, &border, &calibration, places, &see);
+    CHECK(see.faulty && see.unreadable && !see.covered);
+    probe_cover_pointer(&places, 60 + 70, 50 + 30);
+    CHECK(probe_box_is(places, 130, 80, 512, 412));
+    probe_judge_see(&desk, &border, &calibration, places, &see);
+    CHECK(!see.faulty && !see.unreadable && see.covered);
     // One pixel off: within the tolerance.
     desk = probe_desk_draw(inner, 1, 300, 200, 1, 0);
     CHECK(probe_find_border(&desk, 4, &border));
