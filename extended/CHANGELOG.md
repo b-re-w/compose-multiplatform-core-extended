@@ -231,6 +231,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `editor.focusedStackFrameHighlightBackground` (`0x73CEE7CE` light, `0x4D7ABD7A` dark), as
   ARGB. Liquid Glass takes Cupertino's. (#415)
 
+- **New.** Every design system is published for `mingwX64`, the fork's Windows target, beside the
+  targets it had. Until now a Windows Kotlin/Native application could not resolve one, although the
+  window and Compose under it were there. The adaptive theme picks Fluent on Windows.
+
 ### Publishing
 
 - **Fixed.** Code shared by the desktop and a native target sees `org.jetbrains.skia` through
@@ -245,7 +249,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose
   Multiplatform, so `extended/publish/check_skip_targets.py` now fails the publish workflow's
   plan when a release would leave out a target upstream publishes the UI stack for (desktop,
-  macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs). tvOS and watchOS stay left out.
+  macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs).
+- **Added.** Releases on Maven Central carry tvOS and watchOS (`tvosArm64`, `tvosSimulatorArm64`,
+  `watchosArm64`, `watchosArm32`, `watchosSimulatorArm64`) of `runtime`, `runtime-saveable`,
+  `navigation-common` and `navigation-runtime`, as upstream does (#434).
 
 ## 1.13.0-rc01-ext.2 (2026-12-05)
 

@@ -39,6 +39,8 @@ COMPILE_ONLY = {
     ("compose-publish-dry-run.yml", "compose-native-publish", None),
     # The device slice is linked, never run.
     ("design-systems.yml", "build", "iosArm64"),
+    # Klibs only; the Windows executable is linked on Windows.
+    ("design-systems.yml", "build", "mingwX64"),
     # Publishes the design systems to the local repository the bundle reads; runs nothing. The
     # ext.1 release waited eleven attempts for an arm64 runner here (47101633613).
     ("extended-publish.yml", "design-systems", None),

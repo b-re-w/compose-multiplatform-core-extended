@@ -101,6 +101,10 @@
   (밝은 모드 `0x73CEE7CE`, 어두운 모드 `0x4D7ABD7A`)를 ARGB 로 그대로 씁니다. Liquid Glass 는
   Cupertino 의 값을 씁니다. (#415)
 
+- **추가.** 모든 디자인 시스템을 포크의 Windows 타깃인 `mingwX64` 로도 배포합니다. 지금까지는 창과 Compose 는 있는데
+  디자인 시스템은 없어서 Windows Kotlin/Native 애플리케이션이 가져다 쓸 수 없었습니다. adaptive 테마는 Windows 에서
+  Fluent 를 고릅니다.
+
 ### 배포
 
 - **수정.** 데스크톱과 네이티브 타깃이 함께 쓰는 코드에서, skiko 의존성을 따로 적지 않아도
@@ -114,8 +118,10 @@
   (`CENTRAL_SKIP_TARGETS`) Kotlin/JS 소비자는 "No matching variant" 를 받았고, Gradle 플러그인의 JS 통합
   테스트 12개가 실패했습니다. 이 포크는 업스트림 Compose Multiplatform 을 그대로 대신하므로, 업스트림이
   UI 스택을 내는 타깃(desktop, macosArm64, iosArm64, iosSimulatorArm64, js, wasmJs)을 릴리스가 빼면
-  `extended/publish/check_skip_targets.py` 가 배포 워크플로의 계획 단계를 실패시킵니다. tvOS, watchOS 는
-  그대로 뺍니다.
+  `extended/publish/check_skip_targets.py` 가 배포 워크플로의 계획 단계를 실패시킵니다.
+- **더한 것.** Maven Central 릴리스에 업스트림처럼 `runtime`, `runtime-saveable`, `navigation-common`,
+  `navigation-runtime` 의 tvOS 와 watchOS(`tvosArm64`, `tvosSimulatorArm64`, `watchosArm64`, `watchosArm32`,
+  `watchosSimulatorArm64`)를 담습니다(#434).
 
 ### 포크 빌드
 
