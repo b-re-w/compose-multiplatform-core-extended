@@ -8,7 +8,8 @@
 # (standardWindowButton and setFrameOrigin), in two ways:
 #
 #   once    moved one time. Printed only: it says when AppKit puts them back.
-#   kept    moved again whenever AppKit says the window or a button's frame changed. This has
+#   kept    moved again whenever AppKit says the window or a button's frame changed, and on
+#           each update of the window. This has
 #           to hold after resizes, a change of title, appearance and key window, and a real
 #           trip through full screen, and it has to hold in every frame drawn on the way
 #           outside full screen, or the buttons would be seen jumping.
@@ -92,6 +93,11 @@ static NSPoint centre_of(NSWindow *window, NSButton *button) {
         [center addObserver:self selector:@selector(changed:)
                        name:NSViewFrameDidChangeNotification object:button.superview];
     }
+    // A new title or appearance lays the title bar out with no resize and no frame notice
+    // from the buttons this started with. AppKit posts this one on each pass of the event
+    // loop, before the pass is drawn.
+    [center addObserver:self selector:@selector(changed:)
+                   name:NSWindowDidUpdateNotification object:self.window];
     self.kept = YES;
     [self place];
 }
@@ -162,6 +168,7 @@ static void run(double bar, BOOL kept) {
     NSPoint before[3];
     for (int i = 0; i < 3; i++) before[i] = centre_of(window, [window standardWindowButton:KINDS[i]]);
     const char *how = kept ? "kept" : "once";
+    NSButton *first = [window standardWindowButton:NSWindowCloseButton];
     printf("%s bar %.0f: the system's centre is at %.2fpt\n", how, bar, before[0].y);
 
     Keeper *keeper = [Keeper new];
@@ -200,6 +207,8 @@ static void run(double bar, BOOL kept) {
     window.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     pump(0.3);
     report(keeper, before, how, "after a new title and appearance", kept);
+    printf("%s bar %.0f: the close button is %s object as at the start\n", how, bar,
+           first == [window standardWindowButton:NSWindowCloseButton] ? "the same" : "not the same");
     NSWindow *other = [[NSWindow alloc] initWithContentRect:NSMakeRect(700, 100, 200, 120)
                                                   styleMask:NSWindowStyleMaskTitled
                                                     backing:NSBackingStoreBuffered defer:NO];
