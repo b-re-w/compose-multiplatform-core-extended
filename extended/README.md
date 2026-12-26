@@ -435,14 +435,13 @@ dry run: the same bundle, signed with a key made for that run, checked the way C
 it, and uploaded nowhere.
 
 Sonatype counts every file and byte a namespace uploads in a month, and a version on Central is
-never replaced, so a release carries what its consumers use, not everything the build makes:
+never replaced. What that decides:
 
-- The targets in the workflow's `CENTRAL_SKIP_TARGETS` (tvOS and watchOS) are built, because the libraries' shared metadata names them, and left out of the bundle
-  (`central_bundle.py stage --skip-target`); the roots then list only the targets that are
-  there, so a consumer on a left-out target is told the module does not support it. A dispatch
-  with `all_targets` publishes every target. No target upstream publishes the UI stack for is
-  ever left out, Kotlin/JS and Wasm included, since the fork is a drop-in for upstream Compose
-  Multiplatform: `extended/publish/check_skip_targets.py` fails the plan job on one.
+- A release carries every target upstream publishes, tvOS and watchOS included since 1.13.0-ext.1
+  (they were left out until 1.13.0-rc01-ext.2), since the fork is a drop-in for upstream Compose
+  Multiplatform. The workflow's `CENTRAL_SKIP_TARGETS` can name a target to build and leave out of
+  the bundle (`central_bundle.py stage --skip-target`). It names none, and
+  `extended/publish/check_skip_targets.py` fails the plan job on a target upstream publishes.
 - Each file gets the `.md5` and `.sha1` Central requires and its `.asc`, not the optional
   `.sha256` and `.sha512` (`central_bundle.py sign --all-checksums` writes them).
 - Javadoc jars are empty, as Central allows; sources jars are the real ones.
