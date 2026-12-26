@@ -14,6 +14,12 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **수정.** 캡션 막대의 버튼에서 시작한 끌기가 macOS 창을 옮기면서 버튼까지 누르던 문제를 Kotlin/Native
+  창과 GraalVM 창에서 고쳤습니다 (#432). 이제 두 창은 장면이 `startMove()` 로 넘긴 누름으로만 움직입니다.
+  창은 포인터가 움직이면 누른 지점을 포인터 아래에 둔 채 따라가고, 두 번 클릭하면 시스템 설정에서 제목
+  막대에 고른 동작을 합니다. 시스템이 포인터를 가져갈 때 장면은 누름이 끝났다는 알림을 받습니다. GraalVM
+  창에서 아무 일도 하지 않던 `dxc_native_window_begin_drag(0)` 도 같은 일을 합니다.
+
 - **수정.** `common` 을 JVM 전용 모듈로도 컴파일할 수 있습니다 (#441). `Win32Idc` 를 Objective-C 헤더에서
   빼던 주석은 Kotlin 이 공통 소스에서만 받으므로, 주석 대신 `internal` 로 바꿨습니다. 커서 번호는
   `CursorShape.win32Idc` 로 읽습니다.

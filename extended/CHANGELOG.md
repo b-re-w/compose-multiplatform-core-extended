@@ -15,6 +15,14 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A drag that starts on a button in a caption bar no longer moves a macOS window and
+  presses the button as well, on the Kotlin/Native and the GraalVM window (#432). Both windows now
+  move only by a press the scene gives them with `startMove()`. The window moves once the pointer
+  goes, with the pressed point under it, and the second press of a double click does what the user
+  chose for title bars in System Settings. The scene hears the press end when the system takes the
+  pointer. `dxc_native_window_begin_drag(0)` does the same on the GraalVM window, where it did
+  nothing.
+
 - **Fix.** `common` compiles as a module for the JVM alone (#441). `Win32Idc` is internal now, in
   place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
   common sources only; read a cursor's number from `CursorShape.win32Idc`.
