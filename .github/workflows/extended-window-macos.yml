@@ -233,6 +233,33 @@ jobs:
             grep 'window steps, second window' steps.log
           done | tee -a "$GITHUB_STEP_SUMMARY"
 
+      # Whether the slow part of that, making the window, is AppKit's own cost (compose-rust#1250).
+      # A program with nothing but AppKit makes the same window beside the renderer's test, each
+      # after `purge` has emptied the file cache. Both run once before that, so neither is timed
+      # while the system checks a program it has not seen. Measured, not a gate.
+      - name: The first window from an emptied file cache, beside AppKit alone
+        run: |
+          set -euo pipefail
+          kexe="$(find build/tasks -type f -name '*.kexe' -path '*/_macos_linkMacosArm64Test*/*' | head -1)"
+          [ -n "$kexe" ] || { echo "::error::no macos test .kexe under build/tasks"; exit 1; }
+          mkdir -p build/native
+          clang -fobjc-arc -O1 -o build/native/appkit_first_window_probe \
+            macos-shared/c/test/appkit_first_window_probe.m \
+            -framework AppKit -framework Metal -framework QuartzCore
+          renderer() {
+            "$kexe" --ktest_filter='*WindowStepsTest*' > steps.log 2>&1 || { cat steps.log; exit 1; }
+            grep 'window steps, first window' steps.log || { cat steps.log; echo "::error::the steps were not printed"; exit 1; }
+          }
+          renderer | sed 's/^/not emptied: /'
+          build/native/appkit_first_window_probe > /dev/null
+          build/native/appkit_first_window_probe | sed 's/^/not emptied: /'
+          for run in 1 2 3 4 5; do
+            sudo purge
+            renderer | sed 's/^/emptied: /'
+            sudo purge
+            build/native/appkit_first_window_probe | sed 's/^/emptied: /'
+          done | tee -a "$GITHUB_STEP_SUMMARY"
+
       - name: What the test link was given (on failure)
         if: failure()
         run: |
