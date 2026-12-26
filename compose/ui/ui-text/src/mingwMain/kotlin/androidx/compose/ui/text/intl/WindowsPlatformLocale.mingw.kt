@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.text.intl
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.runtime.Immutable
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.allocArray
@@ -99,4 +100,5 @@ actual class Locale actual constructor(languageTag: String) {
 // are all of them.
 private val rightToLeft = setOf("ar", "dv", "fa", "he", "iw", "ps", "sd", "ug", "ur", "yi")
 
-internal actual fun Locale.isRtl(): Boolean = language in rightToLeft
+@InternalComposeUiApi
+actual fun Locale.isRtl(): Boolean = language in rightToLeft

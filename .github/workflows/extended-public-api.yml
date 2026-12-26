@@ -4,16 +4,23 @@
 name: extended public api
 
 on:
-  workflow_dispatch:
-  pull_request:
-    branches: [ extended ]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call: {}
 
 permissions:
   contents: read
+
+env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
   public-api:
@@ -34,7 +41,9 @@ jobs:
           # Only files whose net change against the base is non-empty count. A commit that
           # adds a line another commit reverts leaves no net change and is ignored.
           net=$(git diff --name-only origin/base...HEAD -- '*.api' ':!extended' || true)
-          for c in $(git rev-list --no-merges origin/base..HEAD); do
+          # The branch's own commits only (--first-parent): a base move merges upstream's history,
+          # whose commits are upstream's and were never this fork's to label (#355, v1.13.0-rc01).
+          for c in $(git rev-list --first-parent --no-merges origin/base..HEAD); do
             [ -z "$net" ] && break
             files=$(git diff-tree --no-commit-id --name-only -r "$c" | grep -x -F "$net" || true)
             [ -z "$files" ] && continue
@@ -67,11 +76,34 @@ jobs:
             d=$(dirname "$f")
             while [ "$d" != "." ] && [ ! -f "$d/build.gradle" ] && [ ! -f "$d/build.gradle.kts" ]; do d=$(dirname "$d"); done
             [ "$d" = "." ] && continue
+            # A compatibility stub's directory is not its own project (as below, for a
+            # build-wide change): a dump changed there names no task to check.
+            case "$d" in *-compatibility-stub) continue ;; esac
             ls "$d"/api/desktop/*.api >/dev/null 2>&1 || continue
             t=":$(echo "$d" | tr / :):desktopApiCheck"
             case " $tasks " in *" $t "*) ;; *) tasks="$tasks $t" ;; esac
           done
-          if [ "$all" = 1 ]; then tasks="jbApiCheck"; fi
+          # A build-wide change checks every module's desktop API, the same check as above for
+          # each module. Not jbApiCheck, which also checks every target's klib dump and so
+          # compiles mingwX64 klibs this repository cannot resolve yet (#120).
+          if [ "$all" = 1 ]; then
+            # The modules this fork publishes (JetBrainsPublication), each that has a desktop
+            # dump and is its own project rather than a compatibility stub's name.
+            tasks="$(python3 - <<'PY'
+          import os, re
+          source = open("buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt").read()
+          tasks = []
+          for path in re.findall(r'ComposeComponent\(\s*(?:path\s*=\s*)?"(:[^"]+)"', source):
+              directory = path[1:].replace(":", "/")
+              if os.path.isdir(directory + "-compatibility-stub"):
+                  continue
+              dumps = os.path.join(directory, "api", "desktop")
+              if os.path.isdir(dumps) and any(name.endswith(".api") for name in os.listdir(dumps)):
+                  tasks.append(path + ":desktopApiCheck")
+          print(" ".join(tasks))
+          PY
+          )"
+          fi
           echo "tasks=$tasks" >> "$GITHUB_OUTPUT"
           echo "gradle tasks: ${tasks:-none}"
 
@@ -89,4 +121,14 @@ jobs:
       # Desktop (jvm) targets only. No Android SDK is installed, so Android must stay off.
       - name: apiCheck against the committed dumps
         if: steps.modules.outputs.tasks != ''
-        run: ./gradlew ${{ steps.modules.outputs.tasks }} -Pcompose.platforms=jvm --no-daemon --stacktrace
+        run: |
+          for attempt in 1 2 3; do
+            if ./gradlew ${{ steps.modules.outputs.tasks }} -Pcompose.platforms=jvm --no-daemon --stacktrace; then
+              break
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit 1
+            fi
+            echo "gradlew failed on attempt $attempt; retrying in $((attempt * 15))s..." >&2
+            sleep $((attempt * 15))
+          done

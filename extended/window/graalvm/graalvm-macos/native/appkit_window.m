@@ -21,12 +21,14 @@
 #import <Metal/Metal.h>
 #import <CoreVideo/CoreVideo.h>
 #include <stdatomic.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <pthread.h>
 #include "appkit_resize.h"
+#include "appkit_vresize_probe.h"
 #include "appkit_frame_time.h"
 #include <unistd.h>
 #include <mach/mach_time.h>
@@ -64,15 +66,34 @@ enum {
     // selector's name in the text. Which Compose key it becomes is decided on the other
     // side, in the same table the Kotlin/Native window uses.
     DXC_EVENT_EDIT_COMMAND = 16,
+    // A modifier key went down or up alone (flagsChanged:), with the flags after it; which
+    // of the two is decided on the other side, by the table the Kotlin/Native window uses
+    // (AppKitModifierKeys). Fork #337.
+    DXC_EVENT_FLAGS_CHANGED = 24,
 
     // An entry of the text edit menu the window put up on a right click was chosen. The
     // key_code field says which, as the id the menu was described with.
     DXC_EVENT_MENU_COMMAND = 17,
+
+    // A scrollWheel: as AppKit gave it, decided on the Kotlin side (AppKitScrollGesture), which
+    // makes it a SCROLL, a trackpad pan (PAN_START, PAN_MOVE, PAN_END) or nothing, as the
+    // Kotlin/Native window does (#401). C-only, outside the shared numbers, as X11's
+    // DXC_EVENT_TEXT_PASTE is: x and y are scrollingDeltaX and scrollingDeltaY, key_code the
+    // phase, code_point the momentum phase, and buttons carries DXC_SCROLL_PRECISE.
+    DXC_EVENT_APPKIT_SCROLL = 64,
 };
 
-// Set in `buttons` on a press or release of the secondary button. The buttons held down
-// cannot say which one was let go.
+// Set in a DXC_EVENT_APPKIT_SCROLL's buttons when the deltas are precise (points, not lines).
+// Above every button bit. AppKitWindow.kt's SCROLL_PRECISE is the same.
+#define DXC_SCROLL_PRECISE (1 << 24)
+
+// Set in `buttons` on a press or release of a button other than the primary. The buttons
+// held down cannot say which one was let go. The same values as WindowEvent.SECONDARY_BUTTON,
+// MIDDLE_BUTTON, BACK_BUTTON and FORWARD_BUTTON.
 #define DXC_SECONDARY_BUTTON (1 << 16)
+#define DXC_MIDDLE_BUTTON (1 << 17)
+#define DXC_BACK_BUTTON (1 << 18)
+#define DXC_FORWARD_BUTTON (1 << 19)
 
 // Room for what an input method is composing, which is a syllable or a word and never a
 // document. Text longer than this arrives as several commits, which reads the same in a
@@ -92,7 +113,14 @@ struct dxc_event {
     int32_t code_point;
     // UTF-8, ending at the first zero. Empty for everything that is not text.
     char text[DXC_TEXT_BYTES];
+    // When AppKit says the event happened, `NSEvent.timestamp` in milliseconds, so a press
+    // read after a slow frame still counts towards a double click by when it was made. Zero
+    // for an event that did not come from an NSEvent, which the scene times on arrival.
+    int64_t time_millis;
 };
+
+_Static_assert(offsetof(struct dxc_event, time_millis) == 128, "dxc_event time_millis starts at 128");
+_Static_assert(sizeof(struct dxc_event) == 136, "struct dxc_event is 136 bytes");
 
 /**
  * Runs a block on the main thread and waits for it.
@@ -107,49 +135,6 @@ static void dxc_on_main(void (^work)(void)) {
         work();
     } else {
         dispatch_sync(dispatch_get_main_queue(), work);
-    }
-}
-
-// What the window would tell a reader who cannot see it.
-//
-// A snapshot rather than a question. Accessibility is asked for on the thread AppKit
-// answers on, at moments nobody chose, and the tree it describes lives where the scene
-// does: answering by asking across would block whichever thread asked, and one of them is
-// the thread the frame is drawn from. The scene pushes what it has whenever it changes,
-// and this answers from that.
-struct dxc_element {
-    int32_t role;
-    // In points from the top left of the view, which is what the scene measures in.
-    float x;
-    float y;
-    float width;
-    float height;
-    char label[DXC_TEXT_BYTES];
-};
-
-// Rebuilt whenever the scene pushes, which is rarely: a tree changes when the screen
-// does, not when a frame is drawn.
-static NSArray<NSAccessibilityElement *> *dxc_accessibility_children;
-
-// The roles a scene can describe, as numbers, because a name would be a string crossing
-// for every element on every push. Which AppKit role each one is is decided here.
-enum {
-    DXC_ROLE_GROUP = 0,
-    DXC_ROLE_BUTTON = 1,
-    DXC_ROLE_TEXT = 2,
-    DXC_ROLE_FIELD = 3,
-    DXC_ROLE_CHECKBOX = 4,
-    DXC_ROLE_IMAGE = 5,
-};
-
-static NSAccessibilityRole dxc_appkit_role(int32_t role) {
-    switch (role) {
-        case DXC_ROLE_BUTTON: return NSAccessibilityButtonRole;
-        case DXC_ROLE_TEXT: return NSAccessibilityStaticTextRole;
-        case DXC_ROLE_FIELD: return NSAccessibilityTextFieldRole;
-        case DXC_ROLE_CHECKBOX: return NSAccessibilityCheckBoxRole;
-        case DXC_ROLE_IMAGE: return NSAccessibilityImageRole;
-        default: return NSAccessibilityGroupRole;
     }
 }
 
@@ -178,60 +163,7 @@ static void dxc_push_event(struct dxc_event event) {
     pthread_mutex_unlock(&dxc_event_lock);
 }
 
-/**
- * Replaces what the window tells a reader who cannot see it.
- *
- * Called from the thread the scene lives on, and the elements it builds are read from the
- * thread AppKit asks on, so the array is swapped whole: a reader either sees the tree
- * before this call or the one after it, never half of each.
- */
-void dxc_native_set_accessibility(const struct dxc_element *elements, int32_t count, void *view_pointer) {
-    // Built where the caller already is. The window this renders into runs on the thread
-    // AppKit answers on, so this is that thread and there is nothing to hand the work to.
-    //
-    // It was queued for a while, from when the renderer ran on a thread of its own and
-    // waiting here would have stopped it draining the window's events. Queuing outlived
-    // that: a block put on the main queue runs when the run loop turns, and a loop that
-    // only takes events never turns for it, so the window described nothing at all.
-    size_t bytes = (size_t)count * sizeof(struct dxc_element);
-    struct dxc_element *copy = count > 0 ? malloc(bytes) : NULL;
-    if (copy != NULL) {
-        memcpy(copy, elements, bytes);
-    }
-    dxc_on_main(^{
-        NSView *view = (__bridge NSView *)view_pointer;
-        NSMutableArray<NSAccessibilityElement *> *built =
-            [NSMutableArray arrayWithCapacity:count];
-        for (int32_t index = 0; index < count; index++) {
-            const struct dxc_element *element = &copy[index];
-            NSString *label = [NSString stringWithUTF8String:element->label];
-            NSAccessibilityElement *made = [NSAccessibilityElement
-                accessibilityElementWithRole:dxc_appkit_role(element->role)
-                                       frame:NSZeroRect
-                                       label:label != nil ? label : @""
-                                      parent:view];
-            // The scene's pixels, turned into the view's points.
-            CGFloat scale = view.window.backingScaleFactor > 0 ? view.window.backingScaleFactor : 1;
-            NSRect local = NSMakeRect(element->x / scale, element->y / scale,
-                                      element->width / scale, element->height / scale);
-            NSRect inWindow = [view convertRect:local toView:nil];
-            NSRect onScreen = [view.window convertRectToScreen:inWindow];
-            [made setAccessibilityFrame:onScreen];
-            if (index == 0 && getenv("DXC_REPORT_FRAMES") != NULL) {
-                fprintf(stderr,
-                        "dxc frames: %s scene (%.0f %.0f %.0fx%.0f) -> screen "
-                        "(%.0f %.0f %.0fx%.0f)\n",
-                        element->label, local.origin.x, local.origin.y,
-                        local.size.width, local.size.height,
-                        onScreen.origin.x, onScreen.origin.y,
-                        onScreen.size.width, onScreen.size.height);
-            }
-            [built addObject:made];
-        }
-        dxc_accessibility_children = built;
-        free(copy);
-    });
-}
+#include "appkit_accessibility.h"
 
 /** No paste waits on this desktop: a paste is read through the clipboard call. Present because the shared Kotlin names it. */
 int32_t dxc_native_take_paste(char *out, int32_t capacity) {
@@ -350,12 +282,6 @@ void dxc_native_set_draw_callback(void (*callback)(void *), void *isolate_thread
 // What a resize cost and what it showed, kept for the report asked for with
 // DXC_REPORT_RESIZE. A stretched step is one the reader saw as the old picture scaled.
 static struct dxc_resize_stats dxc_resize_stats;
-
-static int dxc_legacy_resize(void) {
-    static int cached = -1;
-    if (cached < 0) cached = getenv("DXC_LEGACY_RESIZE") != NULL ? 1 : 0;
-    return cached;
-}
 
 static int dxc_report_resize(void) {
     static int cached = -1;
@@ -576,10 +502,19 @@ int32_t dxc_native_poll_event(struct dxc_event *out) {
 // answer existed, with every consonant and vowel standing separately.
 static NSString *dxc_marked_text;
 
+// Whether the focused field is masked, a password (dxc_native_set_secure_text_input, #416):
+// secure event input is on, the input method held to ASCII-capable sources, and Cut and Copy
+// disabled while it is.
+static int32_t dxc_secure_text_input;
+void dxc_native_set_secure_text_input(int32_t on);
+
 // Whether a key is being handed to the input context right now. An editing command that
 // arrives while it is came from that key, which the scene has already been given as a
 // key; one that arrives at any other time came from somewhere else and is passed on.
 static BOOL dxc_in_key_down;
+// Whether the input method handed the key being handled back as a command, which is how it
+// says the key was not part of what it is composing.
+static BOOL dxc_command_during_key;
 
 // `DXC_KEY_LOG=1`: a line for each key AppKit delivered, each text an input method
 // committed and each command it asked for, beside the lines the Kotlin side writes for
@@ -651,6 +586,8 @@ static NSString *dxc_dropped_paths;
 // dxc_native_context_menu takes: a line per entry, fields separated by a tab (id, enabled,
 // a separator after it, the label).
 static NSString *dxc_text_menu_spec = nil;
+#define DXC_CUT_COMMAND 1
+#define DXC_COPY_COMMAND 2
 #define DXC_PASTE_COMMAND 3
 
 void dxc_native_set_text_menu(const char *spec) {
@@ -681,23 +618,126 @@ static NSMenu *dxc_text_menu(id target) {
     return menu;
 }
 
-@interface DxcView : NSView <NSTextInputClient>
+@interface DxcView : NSView <NSTextInputClient> {
+@public
+    BOOL _inSetFrameSize;
+    BOOL _hasCachedTitleBar;
+    float _cachedTitleBar[6];
+    // The window is in full screen, or on its way in, with its content under the bar.
+    BOOL _fullScreen;
+    // Whether full screen hid the toolbar, which was showing, so that leaving shows it again.
+    BOOL _fullScreenHidToolbar;
+}
+- (void)dxcRefreshTitleBar;
+- (void)dxcBeginFullScreen;
+- (void)dxcEndFullScreen;
+- (void)dxcPushResize;
 @end
 
 /** True once the window has been closed, so the renderer knows to stop. */
 static atomic_bool dxc_window_closed;
+/** True when the user asked to close the window and the listener has not answered yet. */
+static atomic_bool dxc_window_close_requested;
+static atomic_bool dxc_window_key = true;
 
 int32_t dxc_native_window_closed(void) {
     return atomic_load(&dxc_window_closed) ? 1 : 0;
 }
+
+int32_t dxc_native_window_take_close_requested(void) {
+    return atomic_exchange(&dxc_window_close_requested, false) ? 1 : 0;
+}
+
+/**
+ * The window's content view: a plain layer-backed view the Metal view fills and the native
+ * view slots hang from, above it (appkit_native_views.h). The Metal view is layer-hosting (it
+ * sets its own CAMetalLayer), and AppKit supports no subviews of such a view, so the slots
+ * cannot hang from it. Not flipped: a slot's frame is flipped against its height.
+ */
+@interface DxcSlotRoot : NSView
+@end
+
+static void dxc_nv_reflow(void);
+
+@implementation DxcSlotRoot
+- (BOOL)isOpaque { return NO; }
+// A slot is placed in pixels from the top left; points and the flip change with the window's
+// scale and the root's height, so each slot is placed again from the region it was last given.
+- (void)setFrameSize:(NSSize)size {
+    [super setFrameSize:size];
+    dxc_nv_reflow();
+}
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    dxc_nv_reflow();
+}
+@end
+
+/** The Metal view of [window]: the bottom view of its slot root, nil for any other window. */
+static DxcView *dxc_scene_view(NSWindow *window) {
+    NSView *content = window.contentView;
+    if ([content isKindOfClass:[DxcView class]]) return (DxcView *)content;
+    if (![content isKindOfClass:[DxcSlotRoot class]]) return nil;
+    for (NSView *child in content.subviews) {
+        if ([child isKindOfClass:[DxcView class]]) return (DxcView *)child;
+    }
+    return nil;
+}
+
+#include "appkit_native_views.h"
+
+/** The window: tells the Kotlin side whenever the first responder may have moved. */
+@interface DxcWindow : NSWindow
+@end
+
+@implementation DxcWindow
+- (BOOL)makeFirstResponder:(NSResponder *)responder {
+    BOOL made = [super makeFirstResponder:responder];
+    dxc_nv_focus_maybe_moved();
+    return made;
+}
+@end
 
 // Hears the close button, which is the system's and not ours to draw or to wire up.
 @interface DxcWindowDelegate : NSObject <NSWindowDelegate>
 @end
 
 @implementation DxcWindowDelegate
+- (BOOL)windowShouldClose:(NSWindow *)sender {
+    (void)sender;
+    atomic_store(&dxc_window_close_requested, true);
+    return NO;
+}
 - (void)windowWillClose:(NSNotification *)notification {
     atomic_store(&dxc_window_closed, true);
+}
+- (void)windowDidBecomeKey:(NSNotification *)notification {
+    atomic_store(&dxc_window_key, true);
+    dxc_nv_focus_maybe_moved();
+}
+- (void)windowDidResignKey:(NSNotification *)notification {
+    atomic_store(&dxc_window_key, false);
+    dxc_nv_focus_maybe_moved();
+}
+- (void)windowDidResize:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    [dxc_scene_view(window) dxcRefreshTitleBar];
+}
+- (void)windowWillEnterFullScreen:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    [dxc_scene_view(window) dxcBeginFullScreen];
+}
+- (void)windowDidFailToEnterFullScreen:(NSWindow *)window {
+    [dxc_scene_view(window) dxcEndFullScreen];
+}
+- (void)windowDidEnterFullScreen:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    [dxc_scene_view(window) dxcRefreshTitleBar];
+}
+- (void)windowDidExitFullScreen:(NSNotification *)notification {
+    NSWindow *window = notification.object;
+    [dxc_scene_view(window) dxcRefreshTitleBar];
+    [dxc_scene_view(window) dxcEndFullScreen];
 }
 @end
 
@@ -769,14 +809,25 @@ void dxc_native_set_cursor(int32_t shape) {
                (event.type == NSEventTypeRightMouseUp || event.type == NSEventTypeLeftMouseUp)) {
         secondary_held = NO;
         record.buttons |= DXC_SECONDARY_BUTTON;
+    } else if (event.type == NSEventTypeOtherMouseDown || event.type == NSEventTypeOtherMouseUp) {
+        // AppKit numbers the buttons past the right one: 2 middle, 3 back, 4 forward.
+        record.buttons |= event.buttonNumber == 2 ? DXC_MIDDLE_BUTTON
+                        : event.buttonNumber == 3 ? DXC_BACK_BUTTON
+                        : event.buttonNumber == 4 ? DXC_FORWARD_BUTTON : 0;
     }
     record.modifiers = (int32_t)event.modifierFlags;
-    if (kind == DXC_EVENT_SCROLL) {
-        // The wheel's travel rides in the same two fields the pointer uses, because a
-        // scroll has no position of its own beyond where the pointer already is.
+    record.time_millis = (int64_t)(event.timestamp * 1000.0);
+    if (kind == DXC_EVENT_APPKIT_SCROLL) {
+        // AppKit's own numbers: what they become is decided once, in Kotlin. The travel rides in
+        // the two fields the pointer uses, because a scroll has no position of its own.
         record.x = (float)event.scrollingDeltaX;
         record.y = (float)event.scrollingDeltaY;
+        record.key_code = (int32_t)event.phase;
+        record.code_point = (int32_t)event.momentumPhase;
+        if (event.hasPreciseScrollingDeltas) record.buttons |= DXC_SCROLL_PRECISE;
     }
+    // A flagsChanged: event has no characters; asking for them throws.
+    if (kind == DXC_EVENT_FLAGS_CHANGED) record.key_code = (int32_t)event.keyCode;
     if (kind == DXC_EVENT_KEY_DOWN || kind == DXC_EVENT_KEY_UP) {
         record.key_code = (int32_t)event.keyCode;
         NSString *typed = event.charactersIgnoringModifiers;
@@ -785,14 +836,26 @@ void dxc_native_set_cursor(int32_t shape) {
     dxc_push_event(record);
 }
 
-- (void)mouseMoved:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
+// A move over a shown native view slot is the slot's: the scene hears the pointer leave for it
+// once, and come back, instead (appkit_native_views.h).
+- (void)mouseMoved:(NSEvent *)event {
+    if (!dxc_nv_scene_hears_move(self, event.locationInWindow)) return;
+    [self dxcSend:DXC_EVENT_POINTER_MOVE event:event];
+}
 - (void)mouseDragged:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
 - (void)mouseDown:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_DOWN event:event]; }
 - (void)mouseUp:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_UP event:event]; }
+- (void)rightMouseDragged:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
+- (void)otherMouseDown:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_DOWN event:event]; }
+- (void)otherMouseUp:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_UP event:event]; }
+- (void)otherMouseDragged:(NSEvent *)event { [self dxcSend:DXC_EVENT_POINTER_MOVE event:event]; }
 // The press goes to the scene first, so the field under the pointer takes focus and a word
-// under it can be selected the way a click would, and then the menu comes up under the
-// pointer. The menu's tracking swallows the release, so it is sent once the menu has gone,
-// or the scene would go on believing a button is held down.
+// under it can be selected the way a click would. Then, only where a text menu was set
+// (dxc_native_set_text_menu), the window's own menu comes up under the pointer. The
+// AppKitWindowPlatform sets none: Compose's menu is put up through dxc_native_context_menu
+// instead, and one of the window's own would be a second menu. A menu's tracking swallows
+// the release, so it is sent here, after any menu has gone, or the scene would go on
+// believing a button is held down.
 - (void)rightMouseDown:(NSEvent *)event {
     [self dxcSend:DXC_EVENT_POINTER_DOWN event:event];
     NSMenu *menu = dxc_text_menu(self);
@@ -815,14 +878,20 @@ void dxc_native_set_cursor(int32_t shape) {
 }
 
 // Paste is greyed out while the clipboard holds no text. Everything else stays available:
-// whether there is a selection to cut or copy is the field's to know.
+// whether there is a selection to cut or copy is the field's to know, except in a masked
+// field, where Cut and Copy are disabled, in the menu bar's Edit menu and in the window's own.
 - (BOOL)validateMenuItem:(NSMenuItem *)item {
+    if (dxc_secure_text_input) {
+        if (item.action == @selector(cut:) || item.action == @selector(copy:)) return NO;
+        if (item.action == @selector(dxcMenuCommand:) &&
+            (item.tag == DXC_CUT_COMMAND || item.tag == DXC_COPY_COMMAND)) return NO;
+    }
     if (item.action == @selector(dxcMenuCommand:) && item.tag == DXC_PASTE_COMMAND) {
         return [NSPasteboard.generalPasteboard stringForType:NSPasteboardTypeString] != nil;
     }
     return YES;
 }
-- (void)scrollWheel:(NSEvent *)event { [self dxcSend:DXC_EVENT_SCROLL event:event]; }
+- (void)scrollWheel:(NSEvent *)event { [self dxcSend:DXC_EVENT_APPKIT_SCROLL event:event]; }
 // Both, and in this order. The key itself is what arrows, Enter and backspace are read
 // as, and the input context is what turns the rest into text: it answers with
 // `insertText:` for a letter and with `setMarkedText:` while a syllable is still being
@@ -832,10 +901,32 @@ void dxc_native_set_cursor(int32_t shape) {
 // Not the input context when Command is held. A Command key is a shortcut and types
 // nothing, and an input method shown one can commit what it was composing or answer with
 // the bare letter. The same rule as `reachesInputMethod` in MacKeys.kt.
+//
+// The other order while something is being composed: the input method first, and the key
+// only if the input method gives it back. An arrow with a Korean syllable marked makes it
+// commit the syllable and hand the arrow back as a command, so the scene reads the commit
+// and then the key, and the caret moves from the end of the finished syllable. Queued the
+// other way round, the key moved the caret under an open composition and the commit that
+// followed pulled it back. A key the input method keeps (the next letter, or an arrow
+// inside a Japanese conversion) is not the scene's at all. The same rule as
+// `keyIsLeftForScene` in MacKeys.kt.
 - (void)keyDown:(NSEvent *)event {
     dxc_log_key(event, "down");
+    BOOL to_input_method = (event.modifierFlags & NSEventModifierFlagCommand) == 0;
+    if (to_input_method && dxc_marked_text.length > 0) {
+        dxc_command_during_key = NO;
+        dxc_in_key_down = YES;
+        BOOL handled = [self.inputContext handleEvent:event];
+        dxc_in_key_down = NO;
+        if (dxc_key_log()) {
+            fprintf(stderr, "compose-rust key: composing key handled=%d command=%d\n",
+                    handled ? 1 : 0, dxc_command_during_key ? 1 : 0);
+        }
+        if (!handled || dxc_command_during_key) [self dxcSend:DXC_EVENT_KEY_DOWN event:event];
+        return;
+    }
     [self dxcSend:DXC_EVENT_KEY_DOWN event:event];
-    if (event.modifierFlags & NSEventModifierFlagCommand) return;
+    if (!to_input_method) return;
     dxc_in_key_down = YES;
     [self.inputContext handleEvent:event];
     dxc_in_key_down = NO;
@@ -877,6 +968,11 @@ void dxc_native_set_cursor(int32_t shape) {
 - (void)keyUp:(NSEvent *)event {
     dxc_log_key(event, "up");
     [self dxcSend:DXC_EVENT_KEY_UP event:event];
+}
+
+- (void)flagsChanged:(NSEvent *)event {
+    [self dxcSend:DXC_EVENT_FLAGS_CHANGED event:event];
+    [super flagsChanged:event];
 }
 
 #pragma mark - Files dragged onto the window
@@ -946,7 +1042,7 @@ void dxc_native_set_cursor(int32_t shape) {
 // A reader who cannot see the window gets this and nothing else, so an empty answer is a
 // window that appears to contain nothing at all. What is in it is whatever the scene last
 // pushed.
-- (NSArray *)accessibilityChildren { return dxc_accessibility_children ?: @[]; }
+- (NSArray *)accessibilityChildren { return dxc_ax_children(self); }
 - (NSArray *)accessibilityChildrenInNavigationOrder { return self.accessibilityChildren; }
 - (NSAccessibilityRole)accessibilityRole { return NSAccessibilityGroupRole; }
 - (BOOL)isAccessibilityElement { return YES; }
@@ -1058,21 +1154,114 @@ void dxc_native_set_cursor(int32_t shape) {
         fprintf(stderr, "compose-rust key: doCommandBySelector %s during-key=%d\n",
                 NSStringFromSelector(selector).UTF8String, dxc_in_key_down ? 1 : 0);
     }
-    if (dxc_in_key_down) return;
+    if (dxc_in_key_down) {
+        dxc_command_during_key = YES;
+        return;
+    }
     [self dxcSendText:DXC_EVENT_EDIT_COMMAND string:NSStringFromSelector(selector)];
 }
 
 // Without a tracking area the view hears a moving pointer only while a button is held,
 // and hover is half of what a desktop control does.
+// The window moved to a screen of another density, or its screen changed density, with no
+// change of size in points. The layer is given the new scale and a drawable to match, and
+// the scene hears the new size in pixels through the queue, which also asks it for a frame:
+// without one the last frame stays up, scaled by the window server, until something else
+// asks for one, and a window taken from a 1x screen to a 2x one shows a soft picture.
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    if (![self.layer isKindOfClass:[CAMetalLayer class]]) return;
+    CAMetalLayer *layer = (CAMetalLayer *)self.layer;
+    CGFloat scale = self.window.backingScaleFactor > 0 ? self.window.backingScaleFactor : 1;
+    NSSize size = self.bounds.size;
+    CGSize drawable = CGSizeMake(size.width * scale, size.height * scale);
+    if (layer.contentsScale == scale && CGSizeEqualToSize(layer.drawableSize, drawable)) return;
+    layer.contentsScale = scale;
+    layer.drawableSize = drawable;
+    [self dxcPushResize];
+}
+
+// Tells the scene the window's size in pixels, which is also when it reads the title bar again.
+- (void)dxcPushResize {
+    CGSize drawable = ((CAMetalLayer *)self.layer).drawableSize;
+    struct dxc_event record;
+    memset(&record, 0, sizeof record);
+    record.kind = DXC_EVENT_RESIZE;
+    record.x = (float)drawable.width;
+    record.y = (float)drawable.height;
+    dxc_push_event(record);
+}
+
+// AppKit draws an opaque toolbar band across the top of a full screen window even when the
+// toolbar is empty and the windowed title bar is transparent. It is hidden before AppKit lays
+// the Space out, and the title bar measures as none until full screen ends: the buttons keep
+// their frames while they are off the screen, so asking AppKit would still give the bar. A
+// window that kept the system's title bar has nothing under it and is left alone.
+- (void)dxcBeginFullScreen {
+    NSWindow *window = self.window;
+    if (_fullScreen || (window.styleMask & NSWindowStyleMaskFullSizeContentView) == 0) return;
+    _fullScreen = YES;
+    _fullScreenHidToolbar = window.toolbar != nil && window.toolbar.visible;
+    if (_fullScreenHidToolbar) window.toolbar.visible = NO;
+    [self dxcPushResize];
+}
+
+// Full screen ended, or AppKit could not enter it. The window's last resize comes before this,
+// so the scene is told once more and reads the windowed bar.
+- (void)dxcEndFullScreen {
+    if (!_fullScreen) return;
+    _fullScreen = NO;
+    if (_fullScreenHidToolbar) self.window.toolbar.visible = YES;
+    _fullScreenHidToolbar = NO;
+    [self dxcRefreshTitleBar];
+    [self dxcPushResize];
+}
+
+// Reads the title bar geometry once AppKit has laid the window out. Never called inside
+// setFrameSize:, because AppKit updates window.frame before window.contentLayoutRect and a
+// read in between inflates the bar height by the change in window height.
+- (void)dxcRefreshTitleBar {
+    NSWindow *window = self.window;
+    if (window == nil || _inSetFrameSize) {
+        return;
+    }
+    [window layoutIfNeeded];
+    _cachedTitleBar[0] = (float)window.frame.size.height;
+    _cachedTitleBar[1] = (float)window.contentLayoutRect.size.height;
+    _cachedTitleBar[2] = -1;
+    _cachedTitleBar[3] = -1;
+    NSButton *close = [window standardWindowButton:NSWindowCloseButton];
+    NSButton *zoom = [window standardWindowButton:NSWindowZoomButton];
+    if (close != nil && zoom != nil) {
+        _cachedTitleBar[2] = (float)close.frame.origin.x;
+        _cachedTitleBar[3] = (float)NSMaxX(zoom.frame);
+    }
+    _cachedTitleBar[4] = window.toolbar != nil ? 1 : 0;
+    _cachedTitleBar[5] = (float)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+    _hasCachedTitleBar = YES;
+}
+
 // The window changed size. The layer is told first, because a drawable handed out at the
 // old size would be drawn into at the new one, and the scene is told through the queue so
 // that it changes its mind between frames rather than during one.
 - (void)setFrameSize:(NSSize)size {
+    BOOL wasInSetFrameSize = _inSetFrameSize;
+    _inSetFrameSize = YES;
+    CAMetalLayer *layer = [self.layer isKindOfClass:[CAMetalLayer class]]
+        ? (CAMetalLayer *)self.layer : nil;
+    BOOL prevPresentsWithTransaction = layer != nil ? layer.presentsWithTransaction : NO;
+    if (layer != nil) {
+        layer.presentsWithTransaction = YES;
+    }
+    NSSize old_size = self.frame.size;
     [super setFrameSize:size];
-    CAMetalLayer *layer = (CAMetalLayer *)self.layer;
+    dxc_vprobe_set_frame(old_size, size);
     CGFloat scale = self.window.backingScaleFactor > 0 ? self.window.backingScaleFactor : 1;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
     layer.contentsScale = scale;
     layer.drawableSize = CGSizeMake(size.width * scale, size.height * scale);
+    [CATransaction commit];
 
     struct dxc_event record;
     memset(&record, 0, sizeof record);
@@ -1087,29 +1276,35 @@ void dxc_native_set_cursor(int32_t shape) {
     // an edge is dragged, so waiting for it leaves the layer showing the last frame
     // scaled to fit. Skipped before the renderer has registered, which covers the sizes
     // the window takes while it is being made.
-    if (dxc_draw_frame != NULL && !dxc_legacy_resize()) {
+    if (dxc_draw_frame != NULL) {
         uint64_t begun = mach_absolute_time();
+        dxc_vprobe_via = "set-frame";
         dxc_draw_frame(dxc_draw_thread);
+        dxc_vprobe_via = "loop";
         int64_t spent = (int64_t)(mach_absolute_time() - begun);
         dxc_resize_stats.callback_ticks += spent;
         if (spent > dxc_resize_stats.callback_max_ticks) {
             dxc_resize_stats.callback_max_ticks = spent;
         }
     }
+    if (layer != nil && !self.inLiveResize) {
+        layer.presentsWithTransaction = prevPresentsWithTransaction;
+    }
+    _inSetFrameSize = wasInSetFrameSize;
 }
 
-// A drag of an edge is a run of frames that must reach the screen in step with the
-// window's own geometry. The layer presents inside the transaction that moves the window
-// for as long as the drag lasts, so a frame and the edge it was drawn for appear together
-// rather than the edge arriving first and the picture a frame later.
 - (void)viewWillStartLiveResize {
     [super viewWillStartLiveResize];
-    ((CAMetalLayer *)self.layer).presentsWithTransaction = !dxc_legacy_resize();
+    if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
+        ((CAMetalLayer *)self.layer).presentsWithTransaction = YES;
+    }
 }
 
 - (void)viewDidEndLiveResize {
     [super viewDidEndLiveResize];
-    ((CAMetalLayer *)self.layer).presentsWithTransaction = NO;
+    if ([self.layer isKindOfClass:[CAMetalLayer class]]) {
+        ((CAMetalLayer *)self.layer).presentsWithTransaction = NO;
+    }
     dxc_native_resize_report();
 }
 
@@ -1199,6 +1394,27 @@ void dxc_native_window_chrome(
  * Returns zero on success, one or two for unavailable Metal resources, and three if the
  * process cannot be registered as a foreground application.
  */
+#include "appkit_resize_soak.h"
+
+/**
+ * Where the resize soak is (see appkit_resize_soak.h), which the renderer polls to know
+ * when to print its heap line and when to collect. Defined here, with the other names the
+ * renderer reaches, rather than in the header.
+ */
+int32_t dxc_native_soak_state(void) { return dxc_soak_state; }
+
+int32_t dxc_native_process_footprint_mb(void) { return dxc_idle_soak_footprint_mb(); }
+
+int32_t dxc_native_process_resident_mb(void) { return dxc_idle_soak_resident_mb(); }
+
+int32_t dxc_native_metal_allocated_mb(void *device_pointer) {
+    return dxc_idle_soak_metal_allocated_mb(device_pointer);
+}
+
+void dxc_native_idle_soak_breakdown(int32_t elapsed_s, int32_t is_end) {
+    dxc_idle_soak_breakdown(elapsed_s, is_end);
+}
+
 int32_t dxc_native_window_open(
     const char *title,
     int32_t width,
@@ -1246,7 +1462,7 @@ int32_t dxc_native_window_open(
         if (dxc_options.full_size_content) {
             mask |= NSWindowStyleMaskFullSizeContentView;
         }
-        NSWindow *window = [[NSWindow alloc] initWithContentRect:frame
+        NSWindow *window = [[DxcWindow alloc] initWithContentRect:frame
                                                       styleMask:mask
                                                         backing:NSBackingStoreBuffered
                                                           defer:NO];
@@ -1260,7 +1476,10 @@ int32_t dxc_native_window_open(
             // content is drawn on, and to give the window the radius such a window has.
             // Everything in the bar is the renderer's, underneath.
             NSToolbar *toolbar = [[NSToolbar alloc] initWithIdentifier:@"compose-rust"];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
             toolbar.showsBaselineSeparator = NO;
+#pragma clang diagnostic pop
             window.toolbar = toolbar;
             if (@available(macOS 11.0, *)) {
                 window.toolbarStyle = NSWindowToolbarStyleUnified;
@@ -1270,9 +1489,11 @@ int32_t dxc_native_window_open(
             window.contentMinSize = NSMakeSize(dxc_options.min_width, dxc_options.min_height);
         }
         window.releasedWhenClosed = NO;
-        // Held for the life of the window, which owns it through the delegate reference.
+        // Held for the life of the process; stateless across windows.
         static DxcWindowDelegate *delegate;
-        delegate = [[DxcWindowDelegate alloc] init];
+        if (delegate == nil) {
+            delegate = [[DxcWindowDelegate alloc] init];
+        }
         window.delegate = delegate;
 
         DxcView *view = [[DxcView alloc] initWithFrame:frame];
@@ -1283,8 +1504,11 @@ int32_t dxc_native_window_open(
         layer.framebufferOnly = NO;
         // Where the layer and its drawable disagree about size, anchored to the corner
         // and cropped rather than scaled: a stale frame then looks like an old picture
-        // that has not caught up, not like a stretched one.
-        if (!dxc_legacy_resize()) layer.contentsGravity = kCAGravityTopLeft;
+        // that has not caught up, not like a stretched one. Presenting with the Core
+        // Animation transaction is enabled only during live resize and setFrameSize: so
+        // steady-state rendering avoids main-thread present stalls.
+        layer.contentsGravity = kCAGravityTopLeft;
+        layer.masksToBounds = YES;
         // Drawn at the density of the screen the window is on rather than in points, so
         // text is as sharp as the display can draw it.
         layer.contentsScale = window.backingScaleFactor;
@@ -1292,6 +1516,10 @@ int32_t dxc_native_window_open(
                                         height * layer.contentsScale);
         view.wantsLayer = YES;
         view.layer = layer;
+        view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize;
+        if (@available(macOS 14.0, *)) {
+            view.clipsToBounds = YES;
+        }
 
         // The application itself, named before anything is asked of it. The toolkit used
         // to do this on its way past and nothing does now.
@@ -1308,7 +1536,17 @@ int32_t dxc_native_window_open(
         // the frames are drawn from; this is the half of it that matters here.
         [NSApp finishLaunching];
 
-        window.contentView = view;
+        // The Metal view fills a plain root, the content view, which the native view slots
+        // hang from above it. Made whether or not a slot is ever attached, so attaching one
+        // changes nothing about the tree.
+        DxcSlotRoot *root = [[DxcSlotRoot alloc] initWithFrame:frame];
+        root.wantsLayer = YES;
+        view.frame = root.bounds;
+        view.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:view];
+        window.contentView = root;
+        dxc_nv_root = root;
+        dxc_nv_pointer_in_slot = NO;
         [window makeFirstResponder:view];
         [view registerForDraggedTypes:@[NSPasteboardTypeFileURL]];
         window.acceptsMouseMovedEvents = YES;
@@ -1318,38 +1556,93 @@ int32_t dxc_native_window_open(
             // hang from, so neither is asked to change. The window and the layer then
             // stop claiming to fill their rectangle, or nothing composites behind them.
             NSVisualEffectView *effect = [[NSVisualEffectView alloc] init];
-            effect.material = NSVisualEffectMaterialSidebar;
+            effect.material = NSVisualEffectMaterialUnderWindowBackground;
             effect.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-            effect.state = NSVisualEffectStateActive;
+            effect.state = NSVisualEffectStateFollowsWindowActiveState;
             effect.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             NSView *frame_view = window.contentView.superview;
             effect.frame = frame_view.bounds;
             [frame_view addSubview:effect positioned:NSWindowBelow relativeTo:window.contentView];
+            dxc_nv_backdrop = effect;
             window.opaque = NO;
             window.backgroundColor = NSColor.clearColor;
             layer.opaque = NO;
         }
         [window center];
         [window makeKeyAndOrderFront:nil];
+        [view dxcRefreshTitleBar];
         [NSApp activateIgnoringOtherApps:YES];
+        dxc_vprobe_start(window, view, layer);
 
         // Held past this scope. The window owns the view, and the renderer owns the
         // window until it closes it.
+        atomic_store(&dxc_window_closed, false);
+        atomic_store(&dxc_window_close_requested, false);
         out->window = (__bridge_retained void *)window;
         out->view = (__bridge_retained void *)view;
         out->device = (__bridge_retained void *)device;
         out->queue = (__bridge_retained void *)queue;
         out->layer = (__bridge_retained void *)layer;
+        dxc_soak_start(window, device);
     }
     });
     return status;
 }
 
+/** Closes the native window and releases the retained AppKit and Metal handles. */
+void dxc_native_window_close(
+    void *window_pointer,
+    void *view_pointer,
+    void *device_pointer,
+    void *queue_pointer,
+    void *layer_pointer
+) {
+    // A masked field focused as the window goes leaves secure input on for the whole system.
+    dxc_native_set_secure_text_input(0);
+    dxc_on_main(^{
+    @autoreleasepool {
+        // Whatever slot is still attached (a window the system closed under the caller) is
+        // detached first, in attach order: its view out of the window and kept for the caller.
+        dxc_nv_detach_all();
+        dxc_nv_root = nil;
+        dxc_nv_backdrop = nil;
+        if (window_pointer != NULL) {
+            NSWindow *window = (__bridge_transfer NSWindow *)window_pointer;
+            window.delegate = nil;
+            [window orderOut:nil];
+            [window close];
+        }
+        if (view_pointer != NULL) {
+            NSView *view = (__bridge_transfer NSView *)view_pointer;
+            (void)view;
+        }
+        if (layer_pointer != NULL) {
+            CAMetalLayer *layer = (__bridge_transfer CAMetalLayer *)layer_pointer;
+            (void)layer;
+        }
+        if (queue_pointer != NULL) {
+            id<MTLCommandQueue> queue = (__bridge_transfer id<MTLCommandQueue>)queue_pointer;
+            (void)queue;
+        }
+        if (device_pointer != NULL) {
+            id<MTLDevice> device = (__bridge_transfer id<MTLDevice>)device_pointer;
+            (void)device;
+        }
+        atomic_store(&dxc_window_closed, true);
+        atomic_store(&dxc_window_close_requested, false);
+    }
+    });
+}
+
 /**
  * What the title bar's size is worked out from, in points: the window's frame height, the
  * height of the part below the bar, where the close button starts and where the zoom button
- * ends (both -1 where the window has no buttons), whether the window has a toolbar (1 or 0)
- * and the major release of macOS it runs on. `out` holds six floats.
+ * ends (both -1 where the window has no buttons), whether the window has a toolbar (1 or 0),
+ * the major release of macOS it runs on and the plain title bar's height on that release: the
+ * bar AppKit frames for a titled window with no toolbar (FR-19.10). `out` holds seven floats.
+ *
+ * In full screen a window with its content under the bar has no bar: both heights are the
+ * frame's, there are no buttons and no toolbar, and the plain bar's height is 0.
  *
  * Raw measurements rather than an answer, because the answer is `macosWindowCaption` in
  * Kotlin, which the Kotlin/Native window also uses, so the two cannot disagree about where
@@ -1368,17 +1661,24 @@ void dxc_native_window_title_bar(void *view_pointer, float *out) {
         out[3] = -1;
         out[4] = 0;
         out[5] = (float)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+        NSRect plain = [NSWindow frameRectForContentRect:NSMakeRect(0, 0, 200, 100)
+                                               styleMask:NSWindowStyleMaskTitled];
+        out[6] = (float)(plain.size.height - 100);
         if (window == nil) {
             return;
         }
-        out[4] = window.toolbar != nil ? 1 : 0;
-        out[0] = (float)window.frame.size.height;
-        out[1] = (float)window.contentLayoutRect.size.height;
-        NSButton *close = [window standardWindowButton:NSWindowCloseButton];
-        NSButton *zoom = [window standardWindowButton:NSWindowZoomButton];
-        if (close != nil && zoom != nil) {
-            out[2] = (float)close.frame.origin.x;
-            out[3] = (float)NSMaxX(zoom.frame);
+        if (view->_fullScreen) {
+            out[0] = out[1] = (float)window.frame.size.height;
+            out[6] = 0;
+            return;
+        }
+        if (!view->_inSetFrameSize) {
+            [view dxcRefreshTitleBar];
+        }
+        if (view->_hasCachedTitleBar) {
+            memcpy(out, view->_cachedTitleBar, sizeof view->_cachedTitleBar);
+        } else {
+            out[4] = window.toolbar != nil ? 1 : 0;
         }
     }
     });
@@ -1461,6 +1761,28 @@ void dxc_native_window_size(void *layer_pointer, int32_t *width, int32_t *height
 // of the window rather than a file-level one.
 static id<CAMetalDrawable> dxc_pending_drawable;
 
+// The autorelease pool a frame is drawn in, from the drawable being taken to its being handed
+// to the screen. Public runtime calls, declared here because the header that has them is not
+// part of the SDK's public set.
+extern void *objc_autoreleasePoolPush(void);
+extern void objc_autoreleasePoolPop(void *pool);
+
+// What Skia hands the frame (its command buffers among them) comes back autoreleased, on the
+// thread that draws. A frame the window draws from inside a resize is inside the pool the
+// event pump drains, but one the renderer's loop draws is not inside any: that thread runs
+// no run loop of its own and nothing drains for it, so everything autoreleased there was
+// kept for the life of the process. A command buffer keeps 64 KB of the graphics driver's
+// memory for tracking its progress, which is what compose-rust's resize soak saw grow by
+// two regions after every drag, without end (CI runs 39049234802 and 39052658073: 128 KB a
+// drag over 60 drags, allocated under -[_MTLCommandBuffer initProgressTracking]). The
+// Kotlin/Native window draws each frame in a pool of its own for the same reason.
+//
+// A stack, because a frame can be asked for while another is open (a resize drawing from
+// inside the view while a frame is under way), and pools close in the order they opened.
+#define DXC_FRAME_POOLS 8
+static void *dxc_frame_pools[DXC_FRAME_POOLS];
+static int dxc_frame_pool_depth;
+
 /**
  * Takes the next drawable and answers the texture to paint into.
  *
@@ -1470,10 +1792,16 @@ static id<CAMetalDrawable> dxc_pending_drawable;
  */
 int32_t dxc_native_frame_begin(void *layer_pointer, void **texture_out) {
     __block int32_t status = 0;
+    // Opened on the drawing thread, before anything of the frame exists, and closed by
+    // dxc_native_frame_end on the same thread, which every frame that was given a drawable
+    // reaches. A frame that was not given one draws nothing and closes nothing.
+    void *pool = objc_autoreleasePoolPush();
     dxc_on_main(^{
     @autoreleasepool {
         CAMetalLayer *layer = (__bridge CAMetalLayer *)layer_pointer;
+        uint64_t asked = mach_absolute_time();
         id<CAMetalDrawable> drawable = [layer nextDrawable];
+        dxc_vprobe_drawable_wait_ms = dxc_ticks_to_millis((int64_t)(mach_absolute_time() - asked));
         if (drawable == nil) {
             status = 1;
             return;
@@ -1482,6 +1810,11 @@ int32_t dxc_native_frame_begin(void *layer_pointer, void **texture_out) {
         *texture_out = (__bridge void *)drawable.texture;
     }
     });
+    if (status == 0 && dxc_frame_pool_depth < DXC_FRAME_POOLS) {
+        dxc_frame_pools[dxc_frame_pool_depth++] = pool;
+    } else {
+        objc_autoreleasePoolPop(pool);
+    }
     return status;
 }
 
@@ -1498,6 +1831,8 @@ void dxc_native_frame_end(void *queue_pointer) {
                            (int32_t)drawable.texture.height);
         id<MTLCommandQueue> queue = (__bridge id<MTLCommandQueue>)queue_pointer;
         id<MTLCommandBuffer> buffer = [queue commandBuffer];
+        dxc_vprobe_mark(buffer, drawable.texture, (long)drawable.texture.height,
+                        drawable.layer.contentsScale);
         if (drawable.layer.presentsWithTransaction) {
             // Presented by the layer from inside the window's transaction, once the
             // work is scheduled: the contract of a layer that presents with one.
@@ -1510,6 +1845,9 @@ void dxc_native_frame_end(void *queue_pointer) {
         }
     }
     });
+    if (dxc_frame_pool_depth > 0) {
+        objc_autoreleasePoolPop(dxc_frame_pools[--dxc_frame_pool_depth]);
+    }
 }
 
 /**
@@ -1598,6 +1936,61 @@ void dxc_native_set_ime_spot(float x, float y) {
     dxc_ime_spot_y = y;
 }
 
+/**
+ * Ends what the input method is composing where it stands, sending nothing, and copies what
+ * was marked into out as UTF-8. Answers how many bytes that is, zero where there was nothing.
+ * The same call the X11 window answers, and unlike the calls at the end of this file it does
+ * something here; the caller has kept the text already.
+ */
+int32_t dxc_native_ime_reset(char *out, int32_t capacity) {
+    if (out != NULL && capacity > 0) out[0] = 0;
+    if (dxc_marked_text.length == 0) return 0;
+    NSString *kept = dxc_marked_text;
+    dxc_marked_text = nil;
+    // The context of the view being typed into, which is the one composing.
+    [NSTextInputContext.currentInputContext discardMarkedText];
+    if (out == NULL || capacity <= 0) return 0;
+    NSUInteger used = 0;
+    [kept getBytes:out maxLength:(NSUInteger)capacity - 1 usedLength:&used
+          encoding:NSUTF8StringEncoding options:0
+             range:NSMakeRange(0, kept.length) remainingRange:NULL];
+    out[used] = 0;
+    return (int32_t)used;
+}
+
+/**
+ * Says whether the focused field is masked (#416). On: secure event input on, what the input
+ * method was composing let go, and every scene view's input context held to ASCII-capable
+ * sources, so nothing is marked; Cut and Copy disabled (validateMenuItem:). Off undoes each.
+ * Said twice it counts once, so EnableSecureEventInput and DisableSecureEventInput stay paired.
+ */
+void dxc_native_set_secure_text_input(int32_t on) {
+    dxc_on_main(^{
+        int32_t wanted = on != 0;
+        if (wanted == dxc_secure_text_input) return;
+        dxc_secure_text_input = wanted;
+        if (wanted) {
+            EnableSecureEventInput();
+            if (dxc_marked_text.length > 0) {
+                dxc_marked_text = nil;
+                [NSTextInputContext.currentInputContext discardMarkedText];
+            }
+        } else {
+            DisableSecureEventInput();
+        }
+        NSArray<NSString *> *allowed = wanted ? @[NSAllRomanInputSourcesLocaleIdentifier] : nil;
+        for (NSWindow *window in NSApp.windows) {
+            DxcView *view = dxc_scene_view(window);
+            if (view == nil) continue;
+            [view.inputContext discardMarkedText];
+            view.inputContext.allowedInputSourceLocales = allowed;
+        }
+    });
+}
+
+/** What dxc_native_set_secure_text_input last said, 1 or 0. */
+int32_t dxc_native_secure_text_input(void) { return dxc_secure_text_input; }
+
 // What `WindowPlatform` asks of the window beyond drawing and input. Each takes the window
 // or the view the open call returned and runs on the main thread.
 
@@ -1606,6 +1999,15 @@ void dxc_native_set_title(void *window_pointer, const char *title) {
     NSWindow *window = (__bridge NSWindow *)window_pointer;
     NSString *text = [NSString stringWithUTF8String:title];
     dxc_on_main(^{ window.title = text; });
+}
+
+/** One is light (Aqua), two is dark (DarkAqua), anything else follows the system. */
+void dxc_native_set_appearance(void *window_pointer, int32_t scheme) {
+    NSWindow *window = (__bridge NSWindow *)window_pointer;
+    dxc_on_main(^{
+        window.appearance = scheme == 1 ? [NSAppearance appearanceNamed:NSAppearanceNameAqua]
+            : scheme == 2 ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : nil;
+    });
 }
 
 /** Changes the smallest size the content may be dragged to, in points. */
@@ -1634,13 +2036,23 @@ void dxc_native_set_visibility(void *window_pointer, int32_t visibility) {
     });
 }
 
+/**
+ * The double-click interval set in System Settings, in milliseconds: how long after a press
+ * another one still counts towards a double click. A class property, readable on any thread.
+ */
+int64_t dxc_native_double_click_millis(void) {
+    return (int64_t)(NSEvent.doubleClickInterval * 1000.0);
+}
+
 /** One when the system is set to dark appearance, zero when light. */
 int32_t dxc_native_system_dark(void) {
     __block int32_t dark = 0;
     dxc_on_main(^{
-        NSAppearanceName name = [NSApp.effectiveAppearance
-            bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
-        dark = [name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
+        @autoreleasepool {
+            NSAppearanceName name = [NSApp.effectiveAppearance
+                bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]];
+            dark = [name isEqualToString:NSAppearanceNameDarkAqua] ? 1 : 0;
+        }
     });
     return dark;
 }
@@ -1691,4 +2103,245 @@ int32_t dxc_native_context_menu(void *view_pointer, const char *items) {
         [menu popUpMenuPositioningItem:nil atLocation:local inView:view];
     });
     return dxc_menu_chosen;
+}
+
+// ---------------------------------------------------------------------------
+// Entry menus as the system's own (compose-rust FR-33.2)
+// ---------------------------------------------------------------------------
+//
+// The same menus the Kotlin/Native window puts up (MacosPopupMenu.kt), read from the lines
+// common's encodePopupMenu writes: one per entry, depth first, `kind depth enabled checked icon
+// label shortcut` separated by tabs; `I` an item, `S` a separator, `M` a submenu whose children
+// follow one level deeper. A shortcut is text after a right-aligned tab stop, never a key
+// equivalent. Each item carries its path ("2/0") as its represented object.
+
+@interface DxcPopupTarget : NSObject
+@property(nonatomic, copy) NSString *chosen;
+- (void)choose:(NSMenuItem *)item;
+@end
+
+@implementation DxcPopupTarget
+- (void)choose:(NSMenuItem *)item { self.chosen = item.representedObject; }
+@end
+
+static NSMenu *dxc_popup_open_menu;
+
+/** An entry's picture: [width] by [height] premultiplied RGBA pixels, as an image of its size in points. */
+static NSImage *dxc_popup_icon(const uint8_t *rgba, int32_t width, int32_t height, double scale) {
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                                    pixelsWide:width
+                                                                    pixelsHigh:height
+                                                                 bitsPerSample:8
+                                                               samplesPerPixel:4
+                                                                      hasAlpha:YES
+                                                                      isPlanar:NO
+                                                                colorSpaceName:NSDeviceRGBColorSpace
+                                                                   bytesPerRow:width * 4
+                                                                  bitsPerPixel:32];
+    if (rep == nil || rep.bitmapData == NULL) return nil;
+    memcpy(rep.bitmapData, rgba, (size_t)width * height * 4);
+    NSSize size = NSMakeSize(width / scale, height / scale);
+    rep.size = size;
+    NSImage *image = [[NSImage alloc] initWithSize:size];
+    [image addRepresentation:rep];
+    return image;
+}
+
+/**
+ * The NSMenu for [lines]. [icons] holds the pictures one after the other, [sizes] their width
+ * and height in pairs, [scale] the pixels a point. Every item calls [target].
+ */
+static NSMenu *dxc_popup_menu_build(NSString *lines, const uint8_t *icons, const int32_t *sizes, int32_t icon_count,
+                                    double scale, DxcPopupTarget *target) {
+    NSArray<NSString *> *rows = [lines componentsSeparatedByString:@"\n"];
+    NSFont *font = [NSFont menuFontOfSize:0];
+    // One right-aligned tab stop past the widest label, a gap and the widest shortcut, so every
+    // shortcut ends at the same trailing edge and none runs into its label.
+    CGFloat widest = 0, widestShortcut = 0;
+    for (NSString *row in rows) {
+        NSArray<NSString *> *f = [row componentsSeparatedByString:@"\t"];
+        if (f.count < 7 || [f[0] isEqualToString:@"S"]) continue;
+        CGFloat width = [f[5] sizeWithAttributes:@{NSFontAttributeName : font}].width;
+        if (width > widest) widest = width;
+        CGFloat shortcut = [f[6] sizeWithAttributes:@{NSFontAttributeName : font}].width;
+        if (shortcut > widestShortcut) widestShortcut = shortcut;
+    }
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.tabStops = @[ [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight
+                                                         location:widest + 32 + widestShortcut
+                                                          options:@{}] ];
+    // Where each icon starts in [icons].
+    NSMutableArray<NSNumber *> *offsets = [NSMutableArray array];
+    size_t at = 0;
+    for (int32_t index = 0; index < icon_count; index++) {
+        [offsets addObject:@(at)];
+        at += (size_t)sizes[index * 2] * sizes[index * 2 + 1] * 4;
+    }
+    NSMenu *root = [[NSMenu alloc] initWithTitle:@""];
+    root.autoenablesItems = NO;
+    NSMutableArray<NSMenu *> *menus = [NSMutableArray arrayWithObject:root];
+    NSMutableArray<NSNumber *> *counts = [NSMutableArray arrayWithObject:@0];
+    NSMutableArray<NSNumber *> *prefix = [NSMutableArray array];
+    for (NSString *row in rows) {
+        NSArray<NSString *> *f = [row componentsSeparatedByString:@"\t"];
+        if (f.count < 7) continue;
+        NSUInteger depth = (NSUInteger)f[1].integerValue;
+        if (depth + 1 > menus.count) continue;
+        while (menus.count > depth + 1) {
+            [menus removeLastObject];
+            [counts removeLastObject];
+            [prefix removeLastObject];
+        }
+        NSInteger index = counts[depth].integerValue;
+        counts[depth] = @(index + 1);
+        NSMenu *menu = menus[depth];
+        NSMutableArray<NSString *> *parts = [NSMutableArray array];
+        for (NSNumber *number in prefix) [parts addObject:number.stringValue];
+        [parts addObject:[NSString stringWithFormat:@"%ld", (long)index]];
+        NSString *path = [parts componentsJoinedByString:@"/"];
+        NSString *kind = f[0];
+        BOOL enabled = f[2].integerValue != 0;
+        NSInteger icon = f[4].integerValue;
+        NSImage *image = nil;
+        if (icon >= 0 && icon < icon_count) {
+            image = dxc_popup_icon(icons + offsets[icon].unsignedLongValue, sizes[icon * 2], sizes[icon * 2 + 1], scale);
+        }
+        if ([kind isEqualToString:@"S"]) {
+            [menu addItem:[NSMenuItem separatorItem]];
+        } else if ([kind isEqualToString:@"I"]) {
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:f[5] action:@selector(choose:) keyEquivalent:@""];
+            if (f[6].length > 0) {
+                NSString *text = [NSString stringWithFormat:@"%@\t%@", f[5], f[6]];
+                item.attributedTitle = [[NSAttributedString alloc]
+                    initWithString:text
+                        attributes:@{NSFontAttributeName : font, NSParagraphStyleAttributeName : style}];
+            }
+            item.target = target;
+            item.enabled = enabled;
+            item.state = f[3].integerValue != 0 ? NSControlStateValueOn : NSControlStateValueOff;
+            item.image = image;
+            item.representedObject = path;
+            [menu addItem:item];
+        } else if ([kind isEqualToString:@"M"]) {
+            NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:f[5] action:nil keyEquivalent:@""];
+            item.enabled = enabled;
+            item.image = image;
+            [menu addItem:item];
+            if (enabled) {
+                NSMenu *children = [[NSMenu alloc] initWithTitle:f[5]];
+                children.autoenablesItems = NO;
+                item.submenu = children;
+                [menus addObject:children];
+                [counts addObject:@0];
+                while (prefix.count > depth) [prefix removeLastObject];
+                [prefix addObject:@(index)];
+            }
+        }
+    }
+    return root;
+}
+
+/** [menu] as common's describePopupMenu writes entries, for the check that both paths agree. */
+static void dxc_popup_menu_describe(NSMenu *menu, NSUInteger depth, NSMutableString *out) {
+    NSString *indent = [@"" stringByPaddingToLength:depth * 2 withString:@" " startingAtIndex:0];
+    for (NSMenuItem *item in menu.itemArray) {
+        if (item.separatorItem) {
+            [out appendFormat:@"%@separator\n", indent];
+            continue;
+        }
+        NSString *text = item.attributedTitle != nil ? item.attributedTitle.string : item.title;
+        NSRange tab = [text rangeOfString:@"\t"];
+        NSString *label = tab.location == NSNotFound ? text : [text substringToIndex:tab.location];
+        NSString *shortcut = tab.location == NSNotFound ? @"" : [text substringFromIndex:tab.location + 1];
+        BOOL submenu = item.hasSubmenu || item.action == nil;
+        if (submenu) {
+            [out appendFormat:@"%@submenu \"%@\" enabled=%@ icon=%@\n", indent, label, item.enabled ? @"true" : @"false",
+                              item.image != nil ? @"true" : @"false"];
+            if (item.submenu != nil) dxc_popup_menu_describe(item.submenu, depth + 1, out);
+        } else {
+            [out appendFormat:@"%@item \"%@\" shortcut=\"%@\" enabled=%@ checked=%@ icon=%@\n", indent, label, shortcut,
+                              item.enabled ? @"true" : @"false",
+                              item.state == NSControlStateValueOn ? @"true" : @"false",
+                              item.image != nil ? @"true" : @"false"];
+        }
+    }
+}
+
+/**
+ * Puts an entry menu up on [view_pointer] under the anchor ([x], [y], [width], [height] in the
+ * window's pixels from the top of its content; [rtl] puts its right edge on the anchor's) and
+ * answers when it closes: the chosen path ("2/0") written to [out] with its length, 0 for a menu
+ * closed with nothing chosen, -1 where nothing could be put up.
+ */
+int32_t dxc_native_popup_menu(void *view_pointer, const char *lines, const uint8_t *icons, const int32_t *icon_sizes,
+                              int32_t icon_count, float x, float y, float width, float height, int32_t rtl, char *out,
+                              int32_t capacity) {
+    if (view_pointer == NULL || lines == NULL || out == NULL || capacity <= 0) return -1;
+    NSView *view = (__bridge NSView *)view_pointer;
+    NSString *text = [NSString stringWithUTF8String:lines];
+    __block int32_t written = -1;
+    dxc_on_main(^{
+        double scale = view.window != nil ? view.window.backingScaleFactor : 1.0;
+        DxcPopupTarget *target = [[DxcPopupTarget alloc] init];
+        NSMenu *menu = dxc_popup_menu_build(text, icons, icon_sizes, icon_count, scale, target);
+        if (menu.numberOfItems == 0) return;
+        menu.minimumWidth = width / scale;
+        if (rtl) menu.userInterfaceLayoutDirection = NSUserInterfaceLayoutDirectionRightToLeft;
+        double left = (rtl ? x + width : x) / scale;
+        double bottom = (y + height) / scale;
+        NSPoint at = NSMakePoint(left, view.isFlipped ? bottom : view.frame.size.height - bottom);
+        dxc_popup_open_menu = menu;
+        [menu popUpMenuPositioningItem:nil atLocation:at inView:view];
+        dxc_popup_open_menu = nil;
+        const char *chosen = target.chosen != nil ? target.chosen.UTF8String : "";
+        size_t length = strlen(chosen);
+        if (length >= (size_t)capacity) length = (size_t)capacity - 1;
+        memcpy(out, chosen, length);
+        out[length] = 0;
+        written = (int32_t)length;
+    });
+    return written;
+}
+
+/** Takes an open entry menu down from the application's side; dxc_native_popup_menu then answers 0. */
+void dxc_native_popup_menu_close(void) {
+    dxc_on_main(^{ [dxc_popup_open_menu cancelTracking]; });
+}
+
+/*
+ * The Windows window's own edit menu. This window has one of its own, put up on a right click
+ * through dxc_native_set_text_menu, so the Windows call does nothing here; it is answered
+ * because the renderer's one body of Kotlin names it on every desktop.
+ */
+void dxc_native_set_edit_menu(void *window_pointer, int32_t flags) {
+    (void)window_pointer;
+    (void)flags;
+}
+
+/*
+ * Calls of the X11 window (graalvm-linux) that the renderer's one native image also carries on
+ * macOS, because its code can reach them. A native image links every C function its reachable
+ * code names, and macOS binds them lazily, so a name left undefined here kills the process the
+ * first time anything near it runs. None of them is used on this desktop: the AppKit window
+ * is woken by its run loop, joins no AT-SPI bus, composes text through NSTextInputClient and
+ * counts its resize with appkit_resize.h. Each answers that it has nothing.
+ */
+void dxc_native_wake(void) {}
+
+void dxc_native_window_origin(int32_t *x, int32_t *y) {
+    *x = 0;
+    *y = 0;
+}
+
+int32_t dxc_native_window_focused(void) {
+    return atomic_load(&dxc_window_key) ? 1 : 0;
+}
+
+int64_t dxc_native_resize_serial(void) {
+    return 0;
+}
+
+void dxc_native_window_server_size(int32_t *width, int32_t *height) {
+    *width = 0;
+    *height = 0;
 }

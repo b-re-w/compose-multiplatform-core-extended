@@ -1,41 +1,34 @@
 # The window modules under extended/window: build and test them.
 #
 # `native/linux` compiles against Compose for Kotlin/Native Linux, which JetBrains does not
-# publish, so the job builds those Compose modules from this checkout, publishes them to the
-# local Maven repository, and then builds and tests the window project against them. The
+# publish, so the job publishes this fork's Compose modules to the local Maven repository
+# (.github/actions/fork-compose, cached until the Compose sources change), and then builds
+# and tests the window project against them. The
 # inherited upstream workflows do not build extended/window and are not the gate for it.
 
 name: Extended window linux
 
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - extended/window/common/**
-      - extended/window/native/linux/**
-      - extended/window/project.yaml
-      - extended/window/scripts/**
-      - .github/workflows/extended-window-linux.yml
-  push:
-    branches:
-      - extended
-    paths:
-      - extended/window/common/**
-      - extended/window/native/linux/**
-      - extended/window/project.yaml
-      - extended/window/scripts/**
-      - .github/workflows/extended-window-linux.yml
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call: {}
 
 permissions:
   contents: read
 
 env:
-  COMPOSE_VERSION: 1.11.1
-  MATERIAL3_VERSION: 1.11.0-alpha07
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
   linux:
@@ -55,17 +48,8 @@ jobs:
 
       - uses: actions/setup-java@v4
         with:
+          distribution: temurin
           java-version: '21'
-          distribution: 'corretto'
-
-      - name: Point the Compose build at the JDK
-        run: echo "ANDROIDX_JDK21=$JAVA_HOME" >> "$GITHUB_ENV"
-
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: false
-          gradle-home-cache-excludes: |
-            caches/build-cache-1
 
       - name: Cache Kotlin/Native and the Kotlin toolchain
         uses: actions/cache@v4
@@ -81,35 +65,49 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libx11-dev libxext-dev libgl1-mesa-dev \
-            libfontconfig1-dev libfreetype6-dev xvfb
+            libfontconfig1-dev libfreetype6-dev xvfb openbox xdotool x11-utils \
+            dbus at-spi2-core libatspi2.0-dev
 
-      - name: Configure Gradle for this runner
-        run: |
-          mkdir -p ~/.gradle
-          cat > ~/.gradle/gradle.properties <<EOF
-          org.gradle.caching=false
-          org.gradle.workers.max=4
-          org.gradle.jvmargs=-Xmx11g -XX:MaxMetaspaceSize=2g -XX:+UseParallelGC -Dlint.nullness.ignore-deprecated=true -Dfile.encoding=UTF-8
-          kotlin.compiler.execution.strategy=in-process
-          EOF
+      - name: This fork's Compose for Kotlin/Native Linux
+        uses: ./.github/actions/fork-compose
+        with:
+          targets: linuxX64 linuxArm64
 
-      - name: Publish Compose for Kotlin/Native Linux from this checkout
+      # The toolchain resolves every platform a module declares, even when asked to build one,
+      # and the scene declares the JVM and macOS too, whose Compose is not built here. On this
+      # runner it is the Linux module it is for, and the project is the Linux modules: the
+      # GraalVM ones depend on the scene's JVM side.
+      - name: The Linux modules, with the scene as a Linux module
+        working-directory: extended/window
         run: |
-          set -euo pipefail
-          tasks=()
-          for module in animation:animation animation:animation-core foundation:foundation \
-              foundation:foundation-layout material:material-ripple material3:material3 \
-              ui:ui ui:ui-backhandler ui:ui-geometry ui:ui-graphics ui:ui-text \
-              ui:ui-tooling-preview ui:ui-unit ui:ui-util; do
-            for publication in LinuxX64 LinuxArm64 KotlinMultiplatform; do
-              tasks+=(":compose:$module:publish${publication}PublicationToMavenLocal")
-            done
+          printf 'modules:\n  - common\n  - scene\n  - native/linux\n  - native/linux-scene\n' > project.yaml
+          cat project.yaml
+          perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ linuxX64, linuxArm64 ]/m' scene/module.yaml
+          grep -q '^  platforms: \[ linuxX64, linuxArm64 \]$' scene/module.yaml
+
+      # The native view slots' X requests and error trap are one C file, linux-shared/c, which
+      # native/linux compiles into its klib (cinterop/x11.def) and the GraalVM X11 window into
+      # its image. Built here on its own, with the warnings an error, and linked with -lX11
+      # -lXext as an application links it: the SHAPE calls are libXext's.
+      - name: The shared native view C (linux-shared/c)
+        working-directory: extended/window/linux-shared/c
+        run: |
+          mkdir -p ../../build
+          cc -std=c11 -c -O2 -fPIC -Wall -Wextra -Werror -o ../../build/x11_native_views.o x11_native_views.c
+          for name in x11_error_trap_install native_view_shape_version native_view_has_input_shape \
+            native_view_attach native_view_place native_view_set_visible native_view_focus \
+            native_view_focus_scene native_view_detach native_view_restack native_view_focus_owner; do
+            nm ../../build/x11_native_views.o | grep -q " T dxc_$name\$" || {
+              echo "x11_native_views.c defines no dxc_$name" >&2
+              exit 1
+            }
           done
-          ./gradlew --no-daemon --no-configuration-cache \
-            -Pandroidx.enabled.kmp.target.platforms=-WINDOWS,-JS,-WASM \
-            "-Pjetbrains.publication.version.COMPOSE=$COMPOSE_VERSION" \
-            "-Pjetbrains.publication.version.COMPOSE_MATERIAL3=$MATERIAL3_VERSION" \
-            "${tasks[@]}"
+          cc -std=c11 -O1 -Wall -Wextra -Werror -I. -o ../../build/x11_native_views_test \
+            test/x11_native_views_test.c x11_native_views.c -lX11 -lXext
+
+      - name: The shared native view C's error trap (under a virtual display)
+        working-directory: extended/window
+        run: xvfb-run -a -s "-screen 0 1280x800x24" ./build/x11_native_views_test
 
       - name: Build x64
         working-directory: extended/window
@@ -123,8 +121,21 @@ jobs:
       # executable cannot be linked on an x86-64 runner.
       - name: Compile arm64
         working-directory: extended/window
-        run: ./kotlin task :linux:compileLinuxArm64Debug
+        run: ./kotlin task :linux:compileLinuxArm64Debug :linux-scene:compileLinuxArm64Debug
 
-      - name: Test (x64, under a virtual display)
+      - name: The AT-SPI reader the tests read the tree back with
         working-directory: extended/window
-        run: xvfb-run -a ./kotlin test -p linuxX64
+        run: |
+          mkdir -p build
+          cc -O1 -Wall -o build/atspi-readback scripts/atspi-readback.c $(pkg-config --cflags --libs atspi-2 gobject-2.0)
+
+      # WmDragTest and ChromeTest start openbox for their own drags and stop it again
+      # (scripts/wm-drag.sh, scripts/wm-chrome.sh). The session bus is the tests' own, so
+      # AtspiReadbackTest publishes to a real at-spi2 registry and reads the tree back.
+      - name: Test (x64, under a virtual display and a session bus)
+        working-directory: extended/window
+        env:
+          WM_DRAG_SCRIPT: ${{ github.workspace }}/extended/window/scripts/wm-drag.sh
+          WM_CHROME_SCRIPT: ${{ github.workspace }}/extended/window/scripts/wm-chrome.sh
+          ATSPI_READBACK: ${{ github.workspace }}/extended/window/build/atspi-readback
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24" ./kotlin test -p linuxX64

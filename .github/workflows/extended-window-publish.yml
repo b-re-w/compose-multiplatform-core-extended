@@ -1,29 +1,36 @@
 # The window modules published to the local Maven repository, the way compose-rust consumes
 # them. Each runner publishes the modules it can build: the macOS one adds native/macos and
-# the Ubuntu one adds native/linux. native/linux compiles against Compose for Kotlin/Native
-# Linux, which JetBrains does not publish, so that runner builds those Compose modules from
-# this checkout and publishes them to the local Maven repository first.
+# the Ubuntu one adds native/linux. Both compile against this fork's Compose, which nothing
+# publishes, so each runner publishes it to the local Maven repository first
+# (.github/actions/fork-compose).
 name: Extended window publish
 
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - extended/window/**
-      - .github/workflows/extended-window-publish.yml
-  push:
-    branches:
-      - extended
-    paths:
-      - extended/window/**
-      - .github/workflows/extended-window-publish.yml
+  workflow_dispatch: {}
+  workflow_call: {}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'push' && format('publish-{0}', github.ref) || (github.workflow == 'CI' && format('called-extended-window-publish-{0}', github.run_id) || 'dev-ci') }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
   publish:
@@ -32,26 +39,28 @@ jobs:
       matrix:
         include:
           - os: macos-latest
-            modules: "common scene native/macos graalvm/graalvm-macos graalvm/graalvm-linux"
+            modules: "common scene native/macos apple-webview linux-webview android-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview"
+            compose: "desktop macosArm64"
+          # The scene is published from macOS only: it compiles against this fork's Compose
+          # for macosArm64 as well as the JVM, and only a Mac builds the former. The GraalVM
+          # modules compile their window surfaces against it, so on Linux it is in the project
+          # as a JVM module (scene_jvm_only) with its Linux targets, and what it publishes stays on this runner.
           - os: ubuntu-24.04
-            modules: "common scene graalvm/graalvm-macos graalvm/graalvm-linux"
+            modules: "common scene graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows"
+            compose: "desktop linuxX64 linuxArm64"
             compose_linux: true
+            scene_jvm_only: true
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 300
     defaults:
       run:
         working-directory: extended/window
-    env:
-      COMPOSE_VERSION: 1.11.1
-      MATERIAL3_VERSION: 1.11.0-alpha07
     steps:
       - uses: actions/checkout@v4
-        if: ${{ !matrix.compose_linux }}
         with:
-          sparse-checkout: extended/window
-
-      - uses: actions/checkout@v4
-        if: ${{ matrix.compose_linux }}
+          sparse-checkout: |
+            extended/window
+            .github/actions
 
       - uses: actions/setup-java@v4
         with:
@@ -74,40 +83,24 @@ jobs:
           sudo apt-get install -y pkg-config libx11-dev libxext-dev libgl1-mesa-dev \
             libfontconfig1-dev libfreetype6-dev
 
-      - uses: gradle/actions/setup-gradle@v4
-        if: ${{ matrix.compose_linux }}
+      - name: This fork's Compose
+        uses: ./.github/actions/fork-compose
         with:
-          gradle-home-cache-excludes: |
-            caches/build-cache-1
+          targets: ${{ matrix.compose }}
 
-      - name: Publish Compose for Kotlin/Native Linux from this checkout
-        if: ${{ matrix.compose_linux }}
-        working-directory: .
-        env:
-          ANDROIDX_JDK21: ${{ env.JAVA_HOME }}
+      - name: The scene for this runner's platforms (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p ~/.gradle
-          cat > ~/.gradle/gradle.properties <<EOF
-          org.gradle.caching=false
-          org.gradle.workers.max=4
-          org.gradle.jvmargs=-Xmx11g -XX:MaxMetaspaceSize=2g -XX:+UseParallelGC -Dlint.nullness.ignore-deprecated=true -Dfile.encoding=UTF-8
-          kotlin.compiler.execution.strategy=in-process
-          EOF
-          tasks=()
-          for module in animation:animation animation:animation-core foundation:foundation \
-              foundation:foundation-layout material:material-ripple material3:material3 \
-              ui:ui ui:ui-backhandler ui:ui-geometry ui:ui-graphics ui:ui-text \
-              ui:ui-tooling-preview ui:ui-unit ui:ui-util; do
-            for publication in LinuxX64 LinuxArm64 KotlinMultiplatform; do
-              tasks+=(":compose:$module:publish${publication}PublicationToMavenLocal")
-            done
-          done
-          ./gradlew --no-daemon --no-configuration-cache \
-            -Pandroidx.enabled.kmp.target.platforms=-WINDOWS,-JS,-WASM \
-            "-Pjetbrains.publication.version.COMPOSE=$COMPOSE_VERSION" \
-            "-Pjetbrains.publication.version.COMPOSE_MATERIAL3=$MATERIAL3_VERSION" \
-            "${tasks[@]}"
+          perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ jvm, macosArm64 ]/m' scene/module.yaml
+          grep -q '^  platforms: \[ jvm, macosArm64 \]$' scene/module.yaml
+
+      - name: The scene as a JVM and Linux module on this runner
+        if: ${{ matrix.scene_jvm_only }}
+        shell: bash
+        run: |
+          perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64, linuxArm64 ]/m' scene/module.yaml
+          grep -q '^  platforms: \[ jvm, linuxX64, linuxArm64 \]$' scene/module.yaml
 
       - name: Publish to the local repository
         shell: bash
@@ -120,7 +113,7 @@ jobs:
           ./kotlin publish mavenLocal
           cp project.yaml.all project.yaml
 
-      - name: Publish native/linux, one architecture at a time
+      - name: Publish native/linux and native/linux-scene, one architecture at a time
         if: ${{ matrix.compose_linux }}
         shell: bash
         run: ./scripts/publish-native-linux.sh
@@ -131,23 +124,25 @@ jobs:
           find ~/.m2/repository/org/thisisthepy/compose/window -name '*.pom' -o -name '*.jar' -o -name '*.klib' -o -name '*.module' | sort
           test -n "$(find ~/.m2/repository/org/thisisthepy/compose/window -name '*.pom')"
 
-      - name: What a consumer resolves for native-linux
+      - name: What a consumer resolves for native-linux and native-linux-scene
         if: ${{ matrix.compose_linux }}
         shell: bash
         run: |
           set -euo pipefail
           base=~/.m2/repository/org/thisisthepy/compose/window
-          for arch in linuxx64 linuxarm64; do
-            dir="$base/native-linux-$arch/0.1.0"
-            for file in "native-linux-$arch-0.1.0.klib" "native-linux-$arch-0.1.0.module" "native-linux-$arch-0.1.0.pom"; do
-              test -s "$dir/$file" || { echo "missing $dir/$file" >&2; exit 1; }
+          for artifact in native-linux native-linux-scene; do
+            for arch in linuxx64 linuxarm64; do
+              dir="$base/$artifact-$arch/1.13.0-rc01-ext.2"
+              for file in "$artifact-$arch-1.13.0-rc01-ext.2.klib" "$artifact-$arch-1.13.0-rc01-ext.2.module" "$artifact-$arch-1.13.0-rc01-ext.2.pom"; do
+                test -s "$dir/$file" || { echo "missing $dir/$file" >&2; exit 1; }
+              done
+              echo "ok    $artifact-$arch is published as its own coordinate"
             done
-            echo "ok    native-linux-$arch is published as its own coordinate"
+            root="$base/$artifact/1.13.0-rc01-ext.2/$artifact-1.13.0-rc01-ext.2.module"
+            test -s "$root" || { echo "missing the root module $root" >&2; exit 1; }
+            cat "$root"
+            for arch in linuxx64 linuxarm64; do
+              grep -qi "$artifact-$arch" "$root" || { echo "the root module of $artifact does not list $arch" >&2; exit 1; }
+            done
+            echo "ok    the root module of $artifact lists both architectures"
           done
-          root="$base/native-linux/0.1.0/native-linux-0.1.0.module"
-          test -s "$root" || { echo "missing the root module $root" >&2; exit 1; }
-          cat "$root"
-          for arch in linuxx64 linuxarm64; do
-            grep -qi "native-linux-$arch" "$root" || { echo "the root module does not list $arch" >&2; exit 1; }
-          done
-          echo "ok    the root module lists both architectures"

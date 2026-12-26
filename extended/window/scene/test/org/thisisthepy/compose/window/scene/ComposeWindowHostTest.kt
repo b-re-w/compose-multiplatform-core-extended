@@ -1,6 +1,7 @@
 package org.thisisthepy.compose.window.scene
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
@@ -18,13 +19,20 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalCursorBlinkEnabled
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.runtime.CompositionLocalProvider
 import org.thisisthepy.compose.window.EditMenuId
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.jetbrains.skia.Surface
+import org.thisisthepy.compose.window.AccessibleElement
+import org.thisisthepy.compose.window.CaptionAction
 import org.thisisthepy.compose.window.ContextMenuItem
+import org.thisisthepy.compose.window.WindowCaption
+import org.thisisthepy.compose.window.WindowEdge
 import org.thisisthepy.compose.window.FramePresentRecord
 import org.thisisthepy.compose.window.SystemTheme
 import org.thisisthepy.compose.window.WindowConfig
@@ -34,7 +42,7 @@ import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.WindowPlatform
 import org.thisisthepy.compose.window.WindowVisibility
 
-private class FakePlatform : WindowPlatform {
+internal class FakePlatform : WindowPlatform {
     override var name = "fake"
     val chosen = ArrayList<Int>()
     var width = 200
@@ -43,6 +51,19 @@ private class FakePlatform : WindowPlatform {
     var closedCalls = 0
     var askClose = false
     val queued = ArrayList<WindowEvent>()
+    var scale = 1f
+    var listening = false
+    var captionNow = WindowCaption.None
+    var doubleClick = 500L
+    override val doubleClickMillis: Long get() = doubleClick
+    val pushed = ArrayList<List<AccessibleElement>>()
+    val captionActions = ArrayList<CaptionAction>()
+    var moves = 0
+    val resizes = ArrayList<WindowEdge>()
+    /** Reader requests to deliver in the next pump: id, action, argument. */
+    val readerAsks = ArrayList<Triple<Int, Int, String?>>()
+    val readerAnswers = ArrayList<Boolean>()
+    val focusChanges = ArrayList<Boolean>()
     private var listener: WindowListener? = null
 
     override fun open(config: WindowConfig, listener: WindowListener): Boolean {
@@ -60,9 +81,38 @@ private class FakePlatform : WindowPlatform {
         for (id in ArrayList(chosen)) listener?.onContextMenuChosen(id)
         chosen.clear()
         if (askClose) listener?.onCloseRequested()
+        for ((id, action, argument) in ArrayList(readerAsks)) {
+            readerAnswers += listener?.onAccessibilityAction(id, action, argument) == true
+        }
+        readerAsks.clear()
+        for (focused in ArrayList(focusChanges)) listener?.onFocusChanged(focused)
+        focusChanges.clear()
     }
 
-    override fun measure() = WindowMeasurement(width, height, 1f)
+    override fun caption() = captionNow
+    override val accessibilityActive: Boolean get() = listening
+    override fun setAccessibility(elements: List<AccessibleElement>) {
+        pushed += elements
+    }
+    /** Every update the scene sent: the elements that changed or arrived, and the ids that went away. */
+    val deltas = ArrayList<Pair<List<AccessibleElement>, List<Int>>>()
+    override fun updateAccessibility(changed: List<AccessibleElement>, removed: List<Int>, all: List<AccessibleElement>) {
+        deltas += changed to removed
+        super.updateAccessibility(changed, removed, all)
+    }
+    override fun startMove(): Boolean {
+        moves++
+        return true
+    }
+    override fun startResize(edge: WindowEdge): Boolean {
+        resizes += edge
+        return true
+    }
+    override fun performCaptionAction(action: CaptionAction) {
+        captionActions += action
+    }
+
+    override fun measure() = WindowMeasurement(width, height, scale)
     override fun requestFrame() {}
     override fun present(drawnWidth: Int, drawnHeight: Int) =
         FramePresentRecord(drawnWidth, drawnHeight, width, height)
@@ -74,13 +124,30 @@ private class FakePlatform : WindowPlatform {
     override fun readClipboardText(): String? = null
     override fun writeClipboardText(text: String) {}
     override fun setImeSpot(x: Int, y: Int) {}
-    override fun showContextMenu(items: List<ContextMenuItem>) {}
+    /** How many times the scene asked the input method to let go of its composition. */
+    var endedCompositions = 0
+    override fun endComposition() {
+        endedCompositions++
+    }
+    /** Every [WindowPlatform.setMaskedTextInput] the scene made, in order. */
+    val maskedInput = ArrayList<Boolean>()
+    override fun setMaskedTextInput(masked: Boolean) {
+        maskedInput += masked
+    }
+    /** Whether this platform's menus are the system's ([WindowPlatform.systemContextMenu]). */
+    var systemMenu = false
+    override val systemContextMenu: Boolean get() = systemMenu
+    /** Every menu the scene asked the platform to put up. Answer one through [chosen]. */
+    val menusShown = ArrayList<List<ContextMenuItem>>()
+    override fun showContextMenu(items: List<ContextMenuItem>) {
+        menusShown += items
+    }
     override fun close() {
         closedCalls++
     }
 }
 
-private class FakeSurface : WindowSurface {
+internal class FakeSurface : WindowSurface {
     var painter: (() -> Boolean)? = null
     var begun = 0
     var closed = false
@@ -106,7 +173,7 @@ private class FakeSurface : WindowSurface {
 class ComposeWindowHostTest {
 
     private fun host(platform: FakePlatform, surface: FakeSurface, content: @androidx.compose.runtime.Composable () -> Unit) =
-        ComposeWindowHost(platform, WindowConfig("test", 200, 100), { surface }, content)
+        ComposeWindowHost(platform, WindowConfig("test", 200, 100), { surface }, content = content)
 
     @Test
     fun resize_every_presented_frame_is_drawn_at_the_current_window_size() {
@@ -163,15 +230,17 @@ class ComposeWindowHostTest {
         val surface = FakeSurface()
         var typed by mutableStateOf("")
         val host = host(platform, surface) {
-            BasicTextField(
-                value = typed,
-                onValueChange = { typed = it },
-                modifier = Modifier.size(180.dp, 40.dp),
-            )
+            CompositionLocalProvider(LocalCursorBlinkEnabled provides false) {
+                BasicTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    modifier = Modifier.size(180.dp, 40.dp),
+                )
+            }
         }
         assertTrue(host.open())
         host.turn(0)
-        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, 1, 0, 0, 0, ""))
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, WindowEvent.PRIMARY_HELD, 0, 0, 0, ""))
         platform.queued.add(WindowEvent(WindowEvent.POINTER_UP, 10f, 10f, 0, 0, 0, 0, ""))
         repeat(6) { host.turn(0) }
         platform.queued.add(WindowEvent(WindowEvent.TEXT_COMMIT, 0f, 0f, 0, 0, 0, 0, "가"))
@@ -213,7 +282,7 @@ class ComposeWindowHostTest {
         }
         assertTrue(host.open())
         host.turn(0)
-        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, 1, 0, 0, 0, ""))
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, WindowEvent.PRIMARY_HELD, 0, 0, 0, ""))
         platform.queued.add(WindowEvent(WindowEvent.POINTER_UP, 10f, 10f, 0, 0, 0, 0, ""))
         repeat(6) { host.turn(0) }
         heard.clear()
@@ -225,29 +294,105 @@ class ComposeWindowHostTest {
     }
 
     @Test
-    fun fr33_6_a_platform_with_no_native_menu_gets_the_scenes_menu_on_a_right_press() {
-        val platform = FakePlatform().also { it.name = "graalvm-linux-x11" }
-        val host = host(platform, FakeSurface()) { Box(Modifier.fillMaxSize()) }
+    fun idle_turns_after_text_commit_do_not_redraw_when_nothing_changed() {
+        val platform = FakePlatform()
+        val surface = FakeSurface()
+        var typed by mutableStateOf("")
+        val host = host(platform, surface) {
+            CompositionLocalProvider(LocalCursorBlinkEnabled provides false) {
+                BasicTextField(
+                    value = typed,
+                    onValueChange = { typed = it },
+                    modifier = Modifier.size(180.dp, 40.dp),
+                )
+            }
+        }
         assertTrue(host.open())
         host.turn(0)
-        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 30f, 20f, 2, 0, 0, 0, ""))
-        host.turn(0)
-        assertEquals(androidx.compose.ui.unit.IntOffset(30, 20), host.editMenuAt)
-        platform.chosen.add(EditMenuId.SELECT_ALL)
-        host.turn(0)
-        assertEquals(null, host.editMenuAt, "a choice closes the menu")
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, WindowEvent.PRIMARY_HELD, 0, 0, 0, ""))
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_UP, 10f, 10f, 0, 0, 0, 0, ""))
+        repeat(4) { host.turn(0) }
+        platform.queued.add(WindowEvent(WindowEvent.TEXT_COMMIT, 0f, 0f, 0, 0, 0, 0, "hello"))
+        repeat(4) { host.turn(0) }
+        assertEquals("hello", typed)
+        val settledFrames = host.presentLog.frames
+        repeat(60) { host.turn(0) }
+        assertEquals(settledFrames, host.presentLog.frames, "idle turns must not redraw")
         host.close()
     }
 
     @Test
-    fun fr33_6_a_platform_with_its_own_menu_does_not_get_a_second_one() {
-        val platform = FakePlatform().also { it.name = "appkit-graalvm" }
-        val host = host(platform, FakeSurface()) { Box(Modifier.fillMaxSize()) }
+    fun events_heard_outside_a_turn_reach_the_scene_once() {
+        val platform = FakePlatform()
+        val surface = FakeSurface()
+        var clicks = 0
+        val host = host(platform, surface) { Box(Modifier.size(100.dp).clickable { clicks++ }) }
         assertTrue(host.open())
         host.turn(0)
-        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 30f, 20f, 2, 0, 0, 0, ""))
+        // What a window driven by NSApplication.run does: the event arrives from the run
+        // loop, not from a turn, and the window hands it over itself.
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, WindowEvent.PRIMARY_HELD, 0, 0, 0, ""))
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_UP, 10f, 10f, 0, 0, 0, 0, ""))
+        platform.pump(0)
+        assertTrue(host.deliverHeard())
+        assertEquals(1, clicks)
+        // Nothing is left for a turn or a second delivery to hand over again.
+        assertTrue(!host.deliverHeard())
+        repeat(4) { host.turn(0) }
+        assertEquals(1, clicks)
+        host.close()
+    }
+
+    @Test
+    fun a_delivery_asked_for_inside_a_turn_leaves_the_events_to_the_turn() {
+        val platform = FakePlatform()
+        val surface = FakeSurface()
+        var clicks = 0
+        lateinit var host: ComposeWindowHost
+        val delivered = ArrayList<Boolean>()
+        val inner = object : WindowPlatform by platform {
+            override fun open(config: WindowConfig, listener: WindowListener): Boolean =
+                platform.open(config, object : WindowListener by listener {
+                    override fun onEvent(event: WindowEvent) {
+                        listener.onEvent(event)
+                        // The window's event handler, reached from the turn's own pump.
+                        delivered += host.deliverHeard()
+                    }
+                })
+        }
+        host = ComposeWindowHost(inner, WindowConfig("test", 200, 100), { surface }) {
+            Box(Modifier.size(100.dp).clickable { clicks++ })
+        }
+        assertTrue(host.open())
         host.turn(0)
-        assertEquals(null, host.editMenuAt)
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_DOWN, 10f, 10f, WindowEvent.PRIMARY_HELD, 0, 0, 0, ""))
+        platform.queued.add(WindowEvent(WindowEvent.POINTER_UP, 10f, 10f, 0, 0, 0, 0, ""))
+        repeat(4) { host.turn(0) }
+        assertEquals(listOf(false, false), delivered)
+        assertEquals(1, clicks)
+        host.close()
+    }
+
+    @Test
+    fun window_focus_changes_reach_window_info() {
+        val platform = FakePlatform()
+        val surface = FakeSurface()
+        var focused: Boolean? = null
+        val host = host(platform, surface) {
+            focused = LocalWindowInfo.current.isWindowFocused
+            Box(Modifier.fillMaxSize())
+        }
+        assertTrue(host.open())
+        host.turn(0)
+        assertEquals(true, focused)
+
+        platform.focusChanges.add(false)
+        repeat(3) { host.turn(0) }
+        assertEquals(false, focused)
+
+        platform.focusChanges.add(true)
+        repeat(3) { host.turn(0) }
+        assertEquals(true, focused)
         host.close()
     }
 }

@@ -1,278 +1,332 @@
 @file:OptIn(
     androidx.compose.ui.InternalComposeUiApi::class,
     kotlinx.cinterop.ExperimentalForeignApi::class,
+    kotlinx.cinterop.BetaInteropApi::class,
 )
 
 package org.thisisthepy.compose.window.macos
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.asComposeCanvas
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
-import androidx.compose.ui.platform.PlatformContext
-import androidx.compose.ui.platform.PlatformTextInputMethodRequest
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.platform.WindowInfo
-import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.input.key.isAltPressed
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
+import kotlinx.cinterop.CPointed
+import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.toKString
 import kotlinx.cinterop.readValue
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.toKString
 import kotlinx.cinterop.useContents
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
-import platform.CoreGraphics.CGPoint
-import platform.CoreGraphics.CGRect
-import platform.Foundation.NSPointInRect
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.enableSavedStateHandles
-import kotlinx.coroutines.Dispatchers
+import kotlinx.cinterop.addressOf
 import org.jetbrains.skia.Canvas
-import org.thisisthepy.compose.window.FrameClock
+import org.thisisthepy.compose.window.AccessibleElement
+import org.thisisthepy.compose.window.MacosAx
+import org.thisisthepy.compose.window.ResizeStats
+import org.thisisthepy.compose.window.WindowConfig
+import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.macosCornerRadius
-import androidx.compose.ui.input.pointer.PointerIcon
+import org.thisisthepy.compose.window.scene.ComposeWindowHost
+import platform.AppKit.NSAllRomanInputSourcesLocaleIdentifier
+import platform.AppKit.NSApplication
 import platform.AppKit.NSBackingStoreBuffered
-import platform.AppKit.NSWindowCloseButton
-import platform.Foundation.NSOperationQueue
-import platform.Foundation.NSNotificationCenter
-import platform.AppKit.NSMenuDidEndTrackingNotification
-import platform.AppKit.NSWindowTitleVisible
-import platform.AppKit.NSWindowToolbarStyle
-import platform.AppKit.NSToolbar
-import platform.AppKit.NSWindowZoomButton
-import platform.AppKit.NSViewLayerContentsRedrawDuringViewResize
-import platform.CoreGraphics.CGSize
-import platform.Foundation.NSProcessInfo
-import platform.QuartzCore.CALayer
-import platform.QuartzCore.CALayerDelegateProtocol
 import platform.AppKit.NSColor
-import platform.AppKit.NSCursor
-import platform.AppKit.NSMenu
-import platform.AppKit.NSViewHeightSizable
-import platform.AppKit.NSViewWidthSizable
-import platform.AppKit.NSVisualEffectBlendingMode
-import platform.AppKit.NSVisualEffectMaterialUnderWindowBackground
-import platform.AppKit.NSVisualEffectState
-import platform.AppKit.NSVisualEffectView
 import platform.AppKit.NSDragOperation
 import platform.AppKit.NSDragOperationCopy
 import platform.AppKit.NSDragOperationNone
 import platform.AppKit.NSDraggingDestinationProtocol
 import platform.AppKit.NSDraggingInfoProtocol
-import platform.AppKit.NSFilenamesPboardType
 import platform.AppKit.NSEvent
-import platform.AppKit.NSApplication
-import platform.AppKit.postEvent
-import platform.AppKit.NSEventType
 import platform.AppKit.NSEventModifierFlagControl
+import platform.AppKit.NSFilenamesPboardType
+import platform.AppKit.NSMenu
+import platform.AppKit.NSTextInputClientProtocol
+import platform.AppKit.NSToolbar
 import platform.AppKit.NSTrackingActiveAlways
 import platform.AppKit.NSTrackingActiveInKeyWindow
-import platform.AppKit.NSTrackingAssumeInside
 import platform.AppKit.NSTrackingArea
+import platform.AppKit.NSTrackingAssumeInside
 import platform.AppKit.NSTrackingInVisibleRect
 import platform.AppKit.NSTrackingMouseEnteredAndExited
 import platform.AppKit.NSTrackingMouseMoved
-import platform.AppKit.NSTextInputClientProtocol
-import platform.Foundation.NSAttributedString
-import platform.Foundation.NSMakeRange
-import platform.Foundation.NSNotFound
-import platform.Foundation.NSRange
-import platform.Foundation.NSRangePointer
-import platform.Foundation.NSStringFromSelector
-import platform.Foundation.string
-import kotlinx.cinterop.CPointed
-import kotlinx.cinterop.CPointer
 import platform.AppKit.NSView
+import platform.AppKit.NSViewHeightSizable
+import platform.AppKit.NSViewLayerContentsRedrawDuringViewResize
+import platform.AppKit.NSViewWidthSizable
+import platform.AppKit.NSVisualEffectBlendingMode
+import platform.AppKit.NSVisualEffectMaterialUnderWindowBackground
+import platform.AppKit.NSVisualEffectState
+import platform.AppKit.NSVisualEffectView
 import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowCloseButton
+import platform.AppKit.NSWindowStyleMaskBorderless
 import platform.AppKit.NSWindowStyleMaskClosable
+import platform.AppKit.NSWindowStyleMaskFullSizeContentView
 import platform.AppKit.NSWindowStyleMaskMiniaturizable
 import platform.AppKit.NSWindowStyleMaskResizable
-import platform.AppKit.NSWindowStyleMaskFullSizeContentView
 import platform.AppKit.NSWindowStyleMaskTitled
 import platform.AppKit.NSWindowTitleHidden
-import platform.AppKit.NSAccessibilityButtonRole
-import platform.AppKit.NSAccessibilityCheckBoxRole
-import platform.AppKit.NSAccessibilityElement
-import platform.AppKit.NSAccessibilityGroupRole
-import platform.AppKit.NSAccessibilityImageRole
-import platform.AppKit.NSAccessibilityStaticTextRole
-import platform.AppKit.NSAccessibilityTextFieldRole
+import platform.AppKit.NSWindowTitleVisible
+import platform.AppKit.NSWindowToolbarStyle
+import platform.AppKit.NSWindowZoomButton
+import platform.AppKit.NSWorkspace
+import platform.AppKit.layoutIfNeeded
+import platform.AppKit.postEvent
+import platform.AppKit.voiceOverEnabled
+import platform.CoreGraphics.CGPoint
+import platform.CoreGraphics.CGPointMake
+import platform.CoreGraphics.CGRect
 import platform.CoreGraphics.CGRectMake
+import platform.CoreGraphics.CGSize
+import platform.Foundation.NSAttributedString
+import platform.Foundation.NSDate
+import platform.Foundation.NSMakeRange
 import platform.Foundation.NSMakeRect
-import platform.Foundation.valueForKey
 import platform.Foundation.NSMakeSize
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.getValue
+import platform.Foundation.NSNotFound
+import platform.Foundation.NSPointInRect
+import platform.Foundation.NSProcessInfo
+import platform.Foundation.NSRange
+import platform.Foundation.NSRangePointer
+import platform.Foundation.NSRunLoop
+import platform.Foundation.NSStringFromSelector
+import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.runUntilDate
+import platform.Foundation.string
+import platform.QuartzCore.CALayer
+import platform.QuartzCore.CALayerDelegateProtocol
+import platform.darwin.DISPATCH_TIME_NOW
+import platform.darwin.dispatch_after
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
+import platform.darwin.dispatch_time
 
 /**
  * A window of this renderer's own, rather than the one Compose opens for this platform.
  *
- * Compose's is smaller than this by a little and misses one thing entirely: nothing it
- * opens tells a screen reader what is in it. Its window publishes its three title bar
- * buttons and its title, and every control the application drew is invisible. That is not
- * an oversight in one place that could be worked around from outside, because the tree a
- * reader wants arrives through the scene's platform context, and a window that builds its
- * own leaves no way in.
- *
- * So the scene is built here, with a context that listens. Everything else is what
- * Compose's own window does and is kept close to it deliberately.
+ * It hosts a Compose scene through `ComposeWindowHost`, providing the native AppKit window,
+ * event pump, Metal surface and screen reader accessibility tree.
  */
 class MacosWindow(
-    private val name: String,
-    width: Int,
-    height: Int,
+    val name: String,
+    val width: Int,
+    val height: Int,
     /** The smallest content area the window may be resized to, or null for none. */
-    private val minimumSize: Pair<Double, Double>? = null,
+    val minimumSize: Pair<Double, Double>? = null,
     /**
      * How the title bar is built: the same answer the native image's window is given, so
      * the two have the same corners and their content starts at the same height.
      */
-    private val chrome: MacosWindowChrome = MacosWindowChrome.Modern,
+    val chrome: MacosWindowChrome = MacosWindowChrome.Modern,
+    /**
+     * Where the outer frame opens: its top left corner in screen points from the top left of
+     * the primary screen, y down. Null centres the first window and cascades the ones after it.
+     */
+    val topLeft: Pair<Int, Int>? = null,
+    /** Whether the user can resize the window. */
+    val resizable: Boolean = true,
+    /** Whether the window has the system's frame and title bar. */
+    val decorated: Boolean = true,
+    /** Whether the window composites behind-window translucency rather than an opaque fill. */
+    val transparent: Boolean = false,
 ) {
     private var measured = IntSize(width, height)
-    private val components = DefaultArchitectureComponentsOwner()
-    /**
-     * Whether this window is the one being used.
-     *
-     * Read rather than assumed, because a material that keeps showing through after the
-     * window has stopped being yours is the only thing on the screen that does not sink.
-     * Asked of the window each time rather than cached: the notifications that would keep
-     * a cache honest are two more observers to take down, and this is read a handful of
-     * times per frame.
-     */
-    /**
-     * Whether this window is the one being used.
-     *
-     * Snapshot state rather than a call to `isKeyWindow`, and that is the whole of it.
-     * A plain getter is read once during composition and never again: nothing invalidates
-     * when the answer changes, so the window would flatten only if something else happened
-     * to redraw it. Written from the two overrides below, which is where AppKit says so.
-     */
-    // Named around `NSWindow.keyWindow`, which this would otherwise shadow inside the
-    // window's own subclass: an assignment there would silently mean the platform's
-    // read only property and refuse to compile, which is what it did.
     private var isTheKeyWindow by mutableStateOf(true)
 
-    private val windowInfo = object : WindowInfo {
-        override val isWindowFocused: Boolean get() = isTheKeyWindow
-        override val containerSize: IntSize get() = measured
-    }
-    private val metal = MetalSurface()
+    internal val metal = MetalSurface()
+    val metalSurface: MetalSurface get() = metal
+
+    internal var frameTime: () -> Long = { clock.frameNanos() }
 
     /**
-     * When a frame is drawn, in nanoseconds of host time: the time now, read in the view's
-     * own display, which AppKit runs on the display's refresh. A test sets a display of its
-     * own here.
+     * Called on each display tick that has a frame to draw (docs/frame-clock.md); the platform
+     * draws its host's frame from here.
      */
-    internal var frameTime: () -> Long = ::uptimeNanos
+    internal var onDisplayTick: (() -> Unit)? = null
 
-    // What every frame is drawn at, so an animation moves at the speed of the wall clock
-    // whatever the refresh rate and however late a frame.
-    private val frameClock = FrameClock { frameTime() }
+    /** The one clock this window draws on: its display's. */
+    internal val clock: DisplayClock by lazy { DisplayClock(view) { onDisplayTick?.invoke() } }
 
-    // What the window says about itself, kept in step with the scene by the listener the
-    // context carries. Pushed on change rather than asked for.
-    private val semantics = NativeSemantics { elements -> describeToReader(elements) }
+    var onEvent: ((WindowEvent) -> Unit)? = null
 
-    /** Where committed and composing text goes. */
-    private val textInput = NativeTextInput()
+    // Which modifier keys are down, for flagsChanged:, which says only that one changed.
+    private val modifierKeys = org.thisisthepy.compose.window.AppKitModifierKeys()
 
-    /** Copy, paste and the rest, as the system's own menu draws them. */
-    private val textToolbar = MacosTextToolbar { view }
+    // Whether a trackpad pan is open in the view, for scrollWheel: (#401).
+    private val scrollGesture = org.thisisthepy.compose.window.AppKitScrollGesture()
 
-    private val platformContext: PlatformContext =
-        object : PlatformContext by PlatformContext.Empty() {
-            override val windowInfo get() = this@MacosWindow.windowInfo
-            override val architectureComponentsOwner get() = components
-            override val semanticsOwnerListener get() = semantics
-            override suspend fun startInputMethod(
-                request: PlatformTextInputMethodRequest,
-            ): Nothing = textInput.run(request)
+    /**
+     * Stands in for the view's input context, for a test that has to know what the input
+     * method answers a key with. Null is the system's input method.
+     */
+    internal var inputMethod: ((NSEvent) -> Boolean)? = null
+    /** The close button was pressed. Returns true to let the window close, false to keep it. */
+    var onClose: (() -> Boolean)? = null
 
-            /**
-             * The shape the pointer takes over whatever it is on.
-             *
-             * Compose names a few shapes and leaves the rest to the platform. One it does
-             * not name becomes the arrow, which is what a pointer over something
-             * unremarkable looks like anyway.
-             */
-            override fun setPointerIcon(pointerIcon: PointerIcon) {
-                when (pointerIcon) {
-                    PointerIcon.Hand -> NSCursor.pointingHandCursor
-                    PointerIcon.Text -> NSCursor.IBeamCursor
-                    PointerIcon.Crosshair -> NSCursor.crosshairCursor
-                    else -> NSCursor.arrowCursor
-                }.set()
-            }
+    /** The window became or stopped being the key window. */
+    var onFocus: ((Boolean) -> Unit)? = null
 
-            /** What a selection offers when it is asked. */
-            override val textToolbar get() = this@MacosWindow.textToolbar
+    /** The window's backing scale changed (it moved to another display), to the new one. */
+    var onScaleChanged: ((Float) -> Unit)? = null
 
-            // Said so that a scene drawing a window with something showing through it
-            // clears to nothing rather than to a colour.
-            override val isWindowTransparent: Boolean
-                get() = !window.isOpaque()
+    private var slots: MacosNativeViews? = null
+
+    /**
+     * The native views placed in this window, beside the scene's Metal view. Made on first use;
+     * a window that never places one does no work for them.
+     */
+    val nativeViews: MacosNativeViews
+        get() = slots ?: MacosNativeViews(this, backdrop, view).also { slots = it }
+
+    // Whether the last pointer move was over a native view's visible region, where the scene
+    // does not get the pointer. The move that crosses into one is the scene's exit; the move
+    // that comes back, its enter.
+    private var pointerInNativeView = false
+
+    /** Whether the window was closed. */
+    internal val isClosed: Boolean get() = closed
+
+    /** The frame moved or changed size since the platform last reported it. Set by the delegate. */
+    internal var movedPending = false
+
+    private val windowDelegate = MacosWindowDelegate(this)
+
+    /**
+     * Put up when the secondary button is pressed, after the press has reached the scene so the
+     * field under the pointer has taken focus. The menu tracks the pointer until it is chosen
+     * from or dismissed, and takes the release with it, so the release is sent once it returns.
+     * Null puts up nothing, which is what an application that draws the menu itself wants.
+     */
+    var onContextMenu: (() -> Unit)? = null
+
+    /**
+     * True to have the platform put up the system's edit menu (Cut, Copy, Paste, Select All) on
+     * a right click. Off by default, as [MacosWindowPlatform.nativeEditMenu] is: Compose on this
+     * platform answers a text field's right click with the system's `NSMenu` itself, so the
+     * window's would be a second one.
+     */
+    var editMenuOnRightClick: Boolean = false
+
+    var resizePainter: (() -> Boolean)? = null
+    var host: ComposeWindowHost? = null
+
+    private var inTurn = false
+
+    fun pumpHost(timeoutMillis: Long = 0L) {
+        val currentHost = host ?: return
+        if (inTurn) return
+        inTurn = true
+        try {
+            currentHost.turn(timeoutMillis)
+        } finally {
+            inTurn = false
         }
-
-    private val scene = CanvasLayersComposeScene(
-        coroutineContext = Dispatchers.Main,
-        platformContext = platformContext,
-        // Marked rather than drawn. What asks for a frame here is the composition, which
-        // can do so in the middle of one, and AppKit draws a view that needs it before the
-        // next refresh anyway. Drawing from here as well would draw twice.
-        invalidate = { view.needsDisplay = true },
-    )
-
-    /**
-     * One frame, drawn where AppKit asked for it.
-     *
-     * The whole of the reason this window does not use skiko's layer: this runs inside the
-     * view's own display, so during a drag of the window's edge the drawing and the frame
-     * the window server has already moved are committed together.
-     */
-    internal fun paintFrame(canvas: Canvas, widthInPixels: Int, heightInPixels: Int) {
-        val size = IntSize(widthInPixels, heightInPixels)
-        measured = size
-        scene.size = size
-        scene.render(canvas.asComposeCanvas(), frameClock.frameNanos())
-        // After the drawing, because that is when what is in the window has been placed
-        // and can say where it is. Asked before, every control answers with an empty
-        // rectangle and a reader finds the screen stacked in one corner.
-        if (readerIsListening) semantics.pushIfChanged(afterDrawing = true)
     }
 
-    /** Asks for a frame, which is drawn where AppKit next draws the view. */
+    private var describesItself = true
+
+    fun describeFrom(elements: List<AccessibleElement>) {
+        describesItself = false
+        reader.update(elements)
+    }
+
+    var onAccessibilityAction: (id: Int, action: Int, argument: String?) -> Boolean = { id, action, argument ->
+        host?.onAccessibilityAction(id, action, argument) ?: false
+    }
+
+    internal val reader: AppKitAccessibilityTree by lazy {
+        AppKitAccessibilityTree(backdrop) { id, action, argument -> onAccessibilityAction(id, action, argument) }
+    }
+
+    val accessibilityActive: Boolean get() = readerIsListening || VoiceOverState.enabled
+
+    /** Releases the Skia Metal context and closes the underlying AppKit window. */
+    fun close() {
+        if (closed) return
+        closed = true
+        host = null
+        scrollGesture.clear()
+        clock.close()
+        metal.close()
+        window.delegate = null
+        window.close()
+    }
+
+    var onElements: ((List<AccessibleElement>) -> Unit)? = null
+
+    fun listenForReader() {
+        readerIsListening = true
+        requestFrame()
+    }
+
+    val resizeStats = ResizeStats()
+
+    /**
+     * How long the scene's frame took, in nanoseconds, once per drawn frame: from the moment the
+     * scene is handed its canvas until its drawing has been flushed and submitted to the GPU.
+     * It is the scene's own cost, the same for every frame drawn (the display clock's, a live
+     * resize's). Not counted: waiting for the next drawable, the command buffer's commit and
+     * schedule, and the present, which follow the compositor rather than the scene.
+     */
+    var onFrameRendered: ((nanos: Long) -> Unit)? = null
+
+    /**
+     * Asks for one frame on the window's next display tick (docs/frame-clock.md). Any number of
+     * calls before it are one frame. It does not mark the view for display: that would have
+     * AppKit draw a second frame on its own.
+     */
     fun requestFrame() {
-        view.needsDisplay = true
+        clock.request()
     }
 
     /**
-     * Told after each frame the scene painted has reached the window, with the size it was
-     * drawn at in pixels.
-     *
-     * For whoever opened the window to say how far its start got. A window that opened and
-     * never drew looks, from outside, exactly like one that did, and a frame that reached
-     * the window is the one thing that tells them apart. Nothing in the window depends on it.
+     * The window moved to a screen of another density, or its screen changed density, with no
+     * change of size in points. The layer takes the new scale and a drawable to match, the
+     * platform hears the scale, and a frame is drawn at it: without one the last frame stays up,
+     * scaled by the window server, until something else asks, and a window taken from a 1x
+     * screen to a 2x one shows a soft picture.
      */
+    internal fun backingChanged() {
+        val scale = window.backingScaleFactor.takeIf { it > 0.0 } ?: 1.0
+        view.bounds.useContents { metal.resize(size.width, size.height, scale) }
+        onScaleChanged?.invoke(scale.toFloat())
+        requestFrame()
+    }
+
     var onFrameDrawn: ((widthInPixels: Int, heightInPixels: Int) -> Unit)? = null
 
+    /** Decides when Skia's GPU cache is emptied once the window stops drawing; see [IdleGpuPurge]. */
+    internal var idlePurge = IdleGpuPurge()
+
+    /** A frame reached the layer, by either way of drawing one. */
+    internal fun frameDrawn() {
+        idlePurge.frameDrawn(uptimeNanos())
+    }
+
     /**
-     * The content's size in pixels, and how many of them go to a point.
-     *
-     * What the native image's window answers for the same question, so the two can report a
-     * start in the same words. Pixels rather than points because the scene is told pixels:
-     * its size and the drawable's are this.
+     * Empties Skia's GPU cache if the window has drawn nothing for [IdleGpuPurge.IDLE_PURGE_SECONDS].
+     * Asked on every pump turn, which the loop takes anyway; it draws nothing and asks for
+     * nothing, so an idle window stays idle.
      */
+    internal fun purgeIfIdle() {
+        if (closed) return
+        if (idlePurge.shouldPurge(uptimeNanos())) metal.purgeGpuResources()
+    }
+
     fun measure(): WindowMeasurement {
         val scale = window.backingScaleFactor
         return view.bounds.useContents {
@@ -280,92 +334,136 @@ class MacosWindow(
         }
     }
 
-    /** Whether anything has ever asked this window what is in it. */
     private var readerIsListening = false
 
-    /**
-     * The strip the window's own buttons sit in, for whatever draws across the top of the
-     * window to step its content clear of.
-     *
-     * Content runs to the top of the window here, which is the point of it, and a control
-     * put where the close, minimise and zoom buttons are would leave both unusable. It
-     * happened: every sample drew its heading straight through them.
-     *
-     * Measured from the window rather than written down as a number. The height is the
-     * difference between the window's frame and the part of it below the bar, and the
-     * width is where the last of the three buttons ends, with the gap in front of the
-     * first mirrored after the last. Both follow the system that way rather than drifting
-     * from it the next time Apple changes them.
-     */
     val caption = mutableStateOf(WindowCaption.None)
 
-    private fun measureCaption() {
+    private var fullScreen = false
+    private var windowedToolbarVisibility: Boolean? = null
+
+    internal fun beginFullScreen() {
+        if (!chrome.fullSizeContentView || fullScreen) return
+        fullScreen = true
+        // AppKit draws an opaque toolbar band in full screen even when our toolbar is empty
+        // and the windowed title bar is transparent. Hide it before AppKit lays out the Space.
+        window.toolbar?.let { toolbar ->
+            windowedToolbarVisibility = toolbar.visible
+            toolbar.visible = false
+        }
+        updateCaption(WindowCaption.None)
+    }
+
+    internal fun endFullScreen() {
+        if (!fullScreen) return
+        fullScreen = false
+        windowedToolbarVisibility?.let { window.toolbar?.visible = it }
+        windowedToolbarVisibility = null
+        measureCaption()
+    }
+
+    /**
+     * Reads the caption off the window as it is now, and asks for a frame when it changed.
+     *
+     * Never from inside a change of the window's frame. The strip's height is the window's
+     * height less its content layout rect's, and AppKit moves that rect when it lays the
+     * title bar out, which is after the views have been given their new size. Read in
+     * between, a window taken from 360 to 808 points in one step has a strip 448 points
+     * taller than it is, and the frame drawn for the new size is laid out under it. That
+     * frame then stays on the screen: the display that follows reads the strip right and
+     * draws again, but it presents in the same transaction, and of two frames presented in
+     * one transaction the layer shows the first.
+     */
+    internal fun measureCaption() {
+        // AppKit still returns the button objects and their frames while they are off screen.
+        if (fullScreen) return
+        // A frame set without displaying leaves the title bar where it was until the window
+        // is next laid out, and the rect with it.
+        window.layoutIfNeeded()
         val close = window.standardWindowButton(NSWindowCloseButton)
         val zoom = window.standardWindowButton(NSWindowZoomButton)
-        // Null while the window is between sizes; the last reading stands until then.
-        caption.value = macosWindowCaption(
+        val measured = macosWindowCaption(
             chrome = chrome,
             windowHeight = window.frame.useContents { size.height },
             contentLayoutHeight = window.contentLayoutRect.useContents { size.height },
             closeMinX = close?.frame?.useContents { origin.x },
             zoomMaxX = zoom?.frame?.useContents { origin.x + size.width },
             cornerRadius = systemCornerRadius(chrome),
+            plainHeight = macosPlainTitleBarHeight(),
         ) ?: return
+        updateCaption(measured)
+    }
+
+    private fun updateCaption(next: WindowCaption) {
+        if (next == caption.value) return
+        caption.value = next
+        // Content that reads the strip is laid out again by the next frame, so there has to
+        // be one: a window that is not being resized draws nothing until something asks.
+        requestFrame()
+    }
+
+    // With a full size content view the title bar is not laid out yet when the first reads
+    // happen (contentLayoutRect equals the frame, so the height is 0), and a window that
+    // never resizes would keep that 0. Measure again after the window is shown, a bounded
+    // number of times, until a non-zero height arrives.
+    private var closed = false
+
+    private fun remeasureCaption(attempt: Int) {
+        if (closed) return
+        measureCaption()
+        if (!shouldRetryCaptionMeasure(attempt, caption.value.height.value, chrome.fullSizeContentView)) return
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, CAPTION_RETRY_DELAYS_NANOS[attempt]),
+            dispatch_get_main_queue(),
+        ) {
+            remeasureCaption(attempt + 1)
+        }
     }
 
     val window = object : NSWindow(
         contentRect = NSMakeRect(0.0, 0.0, width.toDouble(), height.toDouble()),
-        styleMask = NSWindowStyleMaskTitled or NSWindowStyleMaskMiniaturizable or
-            NSWindowStyleMaskClosable or NSWindowStyleMaskResizable or
-            // The screen reaches the top of the window rather than starting under a bar
-            // of the system's. The bar is still there and still the system's, which is
-            // what keeps the three buttons and the drag and the double click to zoom;
-            // it is see-through, and what shows through is the application.
-            (if (chrome.fullSizeContentView) NSWindowStyleMaskFullSizeContentView else 0uL),
+        styleMask = macosWindowStyleMask(resizable, decorated, chrome.fullSizeContentView),
         backing = NSBackingStoreBuffered,
         defer = true,
     ) {
         override fun canBecomeKeyWindow() = true
         override fun canBecomeMainWindow() = true
 
-        // Where the flattening comes from. A material in a window that has stopped being
-        // the one you are using goes opaque, the way every material the system draws does.
         override fun becomeKeyWindow() {
             super.becomeKeyWindow()
             isTheKeyWindow = true
-            view.needsDisplay = true
+            if (chrome.fullSizeContentView && caption.value.height.value <= 0f) measureCaption()
+            requestFrame()
+            slots?.keyChanged(true)
         }
 
         override fun resignKeyWindow() {
             super.resignKeyWindow()
             isTheKeyWindow = false
-            view.needsDisplay = true
+            modifierKeys.clear()
+            requestFrame()
+            slots?.keyChanged(false)
+        }
+
+        // Every change of first responder, a click in a native view or one back in the scene,
+        // passes here; the slots say whether keyboard focus went in or out of one.
+        override fun makeFirstResponder(responder: platform.AppKit.NSResponder?): Boolean {
+            val made = super.makeFirstResponder(responder)
+            slots?.firstResponderChanged()
+            return made
         }
     }
 
-
-    /**
-     * What the window is made of, behind everything the application draws.
-     *
-     * A window on this platform has nothing behind it unless something is put there, and
-     * glass over nothing is a tinted rectangle: a white surface at seven tenths over a
-     * white page composites to white exactly, so the sidebar could only ever be told from
-     * the page by its shadow. The whole of the material is the desktop showing through it.
-     *
-     * `UnderWindowBackground` rather than a named material like `Sidebar`, because what
-     * this is behind is the whole window and the application decides which parts of it let
-     * the material through. It follows the window's active state, which is what makes
-     * everything drawn on it flatten together when the window stops being the one in use.
-     */
-    // A subclass for one reason: it is the content view, so it is the view AppKit sizes
-    // when the window's frame changes, and the title bar's height is measured again then.
-    // Made at the content's size, at the origin. The window's frame is a rectangle on the
-    // screen, and a view built from it carries the window's screen position as its own
-    // offset inside its parent.
     private val backdrop = object : NSVisualEffectView(contentBounds(width, height)) {
-        override fun setFrameSize(newSize: CValue<CGSize>) {
-            super.setFrameSize(newSize)
-            measureCaption()
+        override fun accessibilityRole(): String? = MacosAx.GROUP
+        override fun isAccessibilityElement(): Boolean = true
+        override fun accessibilityChildren(): List<*>? {
+            if (!readerIsListening) {
+                readerIsListening = true
+                requestFrame()
+            }
+            host?.describeForReaders()
+            val natives = slots?.accessibleViews().orEmpty()
+            return if (natives.isEmpty()) reader.roots else reader.roots.orEmpty() + natives
         }
     }.also {
         it.material = NSVisualEffectMaterialUnderWindowBackground
@@ -374,40 +472,41 @@ class MacosWindow(
         it.autoresizingMask = NSViewWidthSizable or NSViewHeightSizable
     }
 
-    private val view: NSView = object : NSView(contentBounds(width, height)), CALayerDelegateProtocol, NSTextInputClientProtocol,
+    internal val view: NSView = object : NSView(contentBounds(width, height)), CALayerDelegateProtocol, NSTextInputClientProtocol,
         NSDraggingDestinationProtocol {
         private var tracking: NSTrackingArea? = null
 
-        // Files let go over the window. Compose's own drag and drop is declared and never
-        // filled in on this platform, so the window takes the drop and the screen hears
-        // about it through the Host event every platform sends.
+        // A drag over a native view is that view's: the scene takes files only outside them.
         override fun draggingEntered(sender: NSDraggingInfoProtocol): NSDragOperation =
-            if (FileDrop.carriesFiles(sender.draggingPasteboard)) NSDragOperationCopy
+            if (slots?.covers(sender.draggingLocation) == true) NSDragOperationNone
+            else if (FileDrop.carriesFiles(sender.draggingPasteboard)) NSDragOperationCopy
             else NSDragOperationNone
 
         override fun draggingUpdated(sender: NSDraggingInfoProtocol): NSDragOperation =
             draggingEntered(sender)
 
         override fun performDragOperation(sender: NSDraggingInfoProtocol): Boolean {
+            if (slots?.covers(sender.draggingLocation) == true) return false
             val paths = FileDrop.paths(sender.draggingPasteboard)
             if (paths.isEmpty()) return false
             FileDrop.dropped.value = paths
             return true
         }
 
-        // What is on screen and not yet chosen. Kept so that the input method can be told how
-        // long it is, which is how it draws the underline under what it is composing.
-        private var marked: String = ""
-
         override fun insertText(string: Any, replacementRange: CValue<NSRange>) {
             marked = ""
-            // An input method can hand over a Control letter's own character, U+0001 for
-            // Control A, as text. It is never meant as text and a field draws it as a box,
-            // so it is taken out here, as the native image's window takes it out.
             val text = string.asText()
             val inserted = insertableText(text)
             KeyLog.insertText(text, inserted)
-            if (inserted.isNotEmpty()) textInput.commit(inserted)
+            if (inserted.isNotEmpty()) {
+                onEvent?.invoke(
+                    WindowEvent(
+                        kind = WindowEvent.TEXT_COMMIT,
+                        x = 0f, y = 0f, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
+                        text = inserted,
+                    ),
+                )
+            }
         }
 
         override fun setMarkedText(
@@ -416,12 +515,24 @@ class MacosWindow(
             replacementRange: CValue<NSRange>,
         ) {
             marked = string.asText()
-            textInput.compose(marked)
+            onEvent?.invoke(
+                WindowEvent(
+                    kind = WindowEvent.TEXT_COMPOSE,
+                    x = 0f, y = 0f, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
+                    text = marked,
+                ),
+            )
         }
 
         override fun unmarkText() {
             marked = ""
-            textInput.compose("")
+            onEvent?.invoke(
+                WindowEvent(
+                    kind = WindowEvent.TEXT_COMPOSE,
+                    x = 0f, y = 0f, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
+                    text = "",
+                ),
+            )
         }
 
         override fun hasMarkedText(): Boolean = marked.isNotEmpty()
@@ -430,9 +541,6 @@ class MacosWindow(
             if (marked.isEmpty()) NSMakeRange(NSNotFound.toULong(), 0u)
             else NSMakeRange(0u, marked.length.toULong())
 
-        // The field's own selection is Compose's and is not read back out: what an input
-        // method does with this is place its candidate window, and the caret rectangle below
-        // is the better answer for that.
         override fun selectedRange(): CValue<NSRange> = NSMakeRange(NSNotFound.toULong(), 0u)
 
         override fun validAttributesForMarkedText(): List<*> = emptyList<Any>()
@@ -442,120 +550,143 @@ class MacosWindow(
             actualRange: NSRangePointer?,
         ): NSAttributedString? = null
 
-        /**
-         * Where the candidate window goes.
-         *
-         * At the caret would be better and Compose does not offer it here, so this is the
-         * window's own origin: the candidates appear at a fixed place rather than following
-         * the text. Wrong-looking rather than wrong, and the alternative is no candidates.
-         */
         override fun firstRectForCharacterRange(
             range: CValue<NSRange>,
             actualRange: NSRangePointer?,
         ): CValue<CGRect> {
-            val origin = window?.frame?.useContents { CGRectMake(origin.x, origin.y, 0.0, 0.0) }
-            return origin ?: CGRectMake(0.0, 0.0, 0.0, 0.0)
+            // Where the caret is, so the candidate window opens beside what is being typed
+            // and follows the caret when a key moves it. The scene reports it in pixels from
+            // the top left; the view is flipped, so only the scale is taken out.
+            val w = window ?: return CGRectMake(0.0, 0.0, 0.0, 0.0)
+            val scale = if (w.backingScaleFactor > 0.0) w.backingScaleFactor else 1.0
+            val local = CGRectMake(imeSpot.first / scale, imeSpot.second / scale, 1.0, IME_LINE_POINTS)
+            return w.convertRectToScreen(convertRect(local, toView = null))
         }
 
         override fun characterIndexForPoint(point: CValue<CGPoint>): ULong =
             NSNotFound.toULong()
 
         override fun doCommandBySelector(selector: CPointer<out CPointed>?) {
-            // A command that came from the key being handled is Compose's already: the
-            // scene was given the key, and Compose's macOS mapping gives Control A the
-            // meaning `moveToBeginningOfLine:` has. Doing it again here would do it twice.
-            // One that came from anywhere else is turned into the key that means it.
             val name = NSStringFromSelector(selector)
             if (inKeyDown) {
                 KeyLog.line("doCommandBySelector $name during-key=1")
+                commandDuringKey = true
                 return
             }
+            if (name == null) return
             val keys = editingKeyEvents(name)
             KeyLog.command(name, keys != null)
-            keys?.forEach { scene.sendKeyEvent(it) }
+            if (keys != null) {
+                for (keyEvent in keys) {
+                    val code = MAC_KEY_CODES[keyEvent.key] ?: 0
+                    var modifiers = 0
+                    if (keyEvent.isCtrlPressed) modifiers = modifiers or (1 shl 18)
+                    if (keyEvent.isMetaPressed) modifiers = modifiers or (1 shl 20)
+                    if (keyEvent.isShiftPressed) modifiers = modifiers or (1 shl 17)
+                    if (keyEvent.isAltPressed) modifiers = modifiers or (1 shl 19)
+                    onEvent?.invoke(
+                        WindowEvent(
+                            kind = if (keyEvent.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) WindowEvent.KEY_DOWN else WindowEvent.KEY_UP,
+                            x = 0f,
+                            y = 0f,
+                            buttons = 0,
+                            modifiers = modifiers,
+                            keyCode = code,
+                            codePoint = 0,
+                            text = "",
+                        ),
+                    )
+                }
+            } else {
+                onEvent?.invoke(
+                    WindowEvent(
+                        kind = WindowEvent.EDIT_COMMAND,
+                        x = 0f,
+                        y = 0f,
+                        buttons = 0,
+                        modifiers = 0,
+                        keyCode = 0,
+                        codePoint = 0,
+                        text = name,
+                    ),
+                )
+            }
         }
 
-        // Whether a key is being handed to the input context right now.
         private var inKeyDown = false
 
-        // An input method hands back either a string or an attributed one, and only the
-        // characters are wanted either way.
+        // Whether the input method handed the key being handled back as a command, which is
+        // how it says the key was not part of what it is composing.
+        private var commandDuringKey = false
+
         private fun Any.asText(): String = when (this) {
             is NSAttributedString -> string
             else -> toString()
         }
 
-        // The view's own layer is the one that is drawn into, rather than a layer of
-        // skiko's put on top. That is what lets a frame be drawn inside the view's display
-        // and committed with whatever else the layer tree is committing.
-        // Counting down from the top left as the scene does, the way the native image's
-        // view does: the drawing, the pointer and what a reader is told then share one
-        // origin, and nothing subtracts from a height that can be the wrong height.
         override fun isFlipped() = true
 
         override fun makeBackingLayer(): CALayer = metal.layer
 
         override fun wantsUpdateLayer() = true
 
-        /**
-         * Drawn here, which AppKit calls when the view needs displaying.
-         *
-         * During a drag of the window's edge this is reached from the resize itself, so the
-         * drawing and the frame the window server has already moved reach the screen in the
-         * same commit. That is the difference between a window that is attached to the
-         * pointer and one that trails it by a refresh.
-         */
-        /**
-         * Drawn here, which is where a layer asks its delegate for its contents.
-         *
-         * A view that is backed by a layer of its own kind is asked this way rather than
-         * through the view's own drawing, and AppKit has already made the view the layer's
-         * delegate by the time anything needs displaying.
-         */
-        override fun displayLayer(layer: CALayer) = updateLayer()
+        override fun displayLayer(layer: CALayer) {
+            VerticalResizeProbe.via = "display"
+            updateLayer()
+            VerticalResizeProbe.via = "loop"
+        }
 
         override fun updateLayer() {
             val scale = window?.backingScaleFactor ?: 1.0
             bounds.useContents { metal.resize(size.width, size.height, scale) }
             ResizeMetrics.frameBegin()
-            val drew = metal.draw(::paintFrame)
+            // The same path as the display clock's frames, never a second one into this layer
+            // (docs/frame-clock.md). A frame AppKit asks for here, in a live resize or after a
+            // change of scale, is the clock's frame for this tick.
+            val drew = resizePainter?.invoke() == true
+            if (drew) {
+                clock.served()
+                frame.useContents {
+                    val w = (this.size.width * scale).toInt()
+                    val h = (this.size.height * scale).toInt()
+                    measured = IntSize(w, h)
+                    resizeStats.presentAgainst(w, h, w, h)
+                }
+            }
             bounds.useContents {
                 ResizeMetrics.frameEnd((size.width * scale).toInt(), (size.height * scale).toInt())
             }
-            // [measured] is what [paintFrame] was handed, which is the size this frame has.
-            if (drew) onFrameDrawn?.invoke(measured.width, measured.height)
+            if (drew) {
+                frameDrawn()
+                onFrameDrawn?.invoke(measured.width, measured.height)
+            }
         }
 
-        // Redrawn when it is resized rather than stretched, which is what a layer does with
-        // its old contents by default and is exactly the trailing edge this window is for.
         override fun setFrameSize(newSize: CValue<CGSize>) {
+            val oldSize = frame.useContents { this.size.width to this.size.height }
             super.setFrameSize(newSize)
-            // A window that went full screen has no buttons to avoid, and one that came
-            // back has them again, and both arrive as a change of size.
-            measureCaption()
-            // Drawn here rather than marked. Marking leaves the drawing to the display
-            // cycle, and because this layer presents with the transaction the window's own
-            // frame then waits for it: the edge still never comes away from the drawing,
-            // but it advances in jumps of a hundred pixels instead of following the hand.
-            if (window != null) updateLayer()
+            val size = newSize.useContents { this.width to this.height }
+            VerticalResizeProbe.setFrame(oldSize, size)
+            val scale = window?.backingScaleFactor ?: 1.0
+            resizeStats.step((size.first * scale).toInt(), (size.second * scale).toInt())
+            // The caption is not measured here: the window's frame is new and its content
+            // layout rect is not yet, so the strip would come out taller or shorter by the
+            // change in height. This frame is drawn with the last reading, which a change of
+            // size does not alter, and the platform reads it again on its next turn.
+            if (window != null) {
+                VerticalResizeProbe.via = "set-frame"
+                updateLayer()
+                VerticalResizeProbe.via = "loop"
+            }
         }
+
         override fun acceptsFirstResponder() = true
 
-        // The click is ours wherever it lands inside us.
         override fun hitTest(aPoint: CValue<CGPoint>): NSView? =
             if (NSPointInRect(convertPoint(aPoint, fromView = superview), bounds)) this
             else null
 
-        // Asked only when something is reading the screen, which is what this is for.
-        // Describing the tree costs about a third of a frame, and until now it was paid on
-        // every frame by everyone, whether or not anyone was listening. A drag of the
-        // window's edge is where that showed: every control moves on every frame, so the
-        // comparison that usually makes it free always failed.
-        override fun accessibilityChildren(): List<*>? {
-            readerIsListening = true
-            semantics.pushIfChanged(afterDrawing = true)
-            return super.accessibilityChildren()
-        }
+        override fun isAccessibilityElement(): Boolean = false
 
         override fun acceptsFirstMouse(event: NSEvent?) = true
         override fun viewWillMoveToWindow(newWindow: NSWindow?) = updateTrackingAreas()
@@ -574,196 +705,393 @@ class MacosWindow(
             addTrackingArea(area)
         }
 
-        override fun mouseDown(event: NSEvent) {
-            // Whatever was being composed is finished where it was. The caret is about to
-            // move and the input method would otherwise go on building a syllable at a
-            // place the reader has left, which shows up as the letters coming apart.
-            if (hasMarkedText()) inputContext?.discardMarkedText()
-            // Control held with the primary button is a right click on this platform.
-            val control = event.modifierFlags and NSEventModifierFlagControl != 0uL
-            send(
-                event,
-                PointerEventType.Press,
-                if (control) PointerButton.Secondary else PointerButton.Primary,
-                systemButton = HeldButtons.PRIMARY,
+        // Whether the primary button's press went to the scene as a secondary one (control was
+        // held), so that its release is marked the same, whatever is held by then.
+        private var controlClick = false
+
+        // Whether the scene has been told where the pointer is. It is told by every move,
+        // press, release or enter, and a scroll goes to the last of those places.
+        private var pointerPlaced = false
+
+        private fun postPointer(event: NSEvent, kind: Int, eventButton: Int = 0) =
+            postPointerAt(event, kind, event.offsetInView, eventButton)
+
+        private fun postPointerAt(event: NSEvent, kind: Int, position: Offset, eventButton: Int = 0) {
+            if (kind != WindowEvent.POINTER_EXIT) pointerPlaced = true
+            val buttons = WindowEvent.pointerButtons(NSEvent.pressedMouseButtons.toInt(), eventButton)
+            onEvent?.invoke(
+                WindowEvent(
+                    kind = kind,
+                    x = position.x,
+                    y = position.y,
+                    buttons = buttons,
+                    modifiers = event.modifierFlags.toInt(),
+                    keyCode = 0,
+                    codePoint = 0,
+                    text = "",
+                    timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+                ),
             )
         }
 
-        override fun mouseUp(event: NSEvent) =
-            send(event, PointerEventType.Release, systemButton = HeldButtons.PRIMARY)
+        override fun mouseDown(event: NSEvent) {
+            if (hasMarkedText()) inputContext?.discardMarkedText()
+            val control = event.modifierFlags and NSEventModifierFlagControl != 0uL
+            // Control with the primary button is the secondary button on this platform.
+            if (control && onContextMenu != null) return rightMouseDown(event)
+            controlClick = control
+            postPointer(event, WindowEvent.POINTER_DOWN, if (control) WindowEvent.SECONDARY_BUTTON else 0)
+        }
 
-        // To the scene only. The menu is Compose's to ask for, through the text context
-        // menu provider, and the system draws it; a menu put up here as well was the
-        // second of the two that came up together.
-        override fun rightMouseDown(event: NSEvent) = send(
-            event,
-            PointerEventType.Press,
-            PointerButton.Secondary,
-            systemButton = HeldButtons.SECONDARY,
-        )
+        override fun mouseUp(event: NSEvent) {
+            val was = controlClick
+            controlClick = false
+            postPointer(event, WindowEvent.POINTER_UP, if (was) WindowEvent.SECONDARY_BUTTON else 0)
+        }
 
-        override fun rightMouseUp(event: NSEvent) =
-            send(event, PointerEventType.Release, systemButton = HeldButtons.SECONDARY)
+        override fun rightMouseDown(event: NSEvent) {
+            postPointer(event, WindowEvent.POINTER_DOWN, WindowEvent.SECONDARY_BUTTON)
+            val menu = onContextMenu ?: return
+            menu()
+            // The menu's tracking swallowed the release; without this the scene would go on
+            // believing a button is held down.
+            postPointer(event, WindowEvent.POINTER_UP, WindowEvent.SECONDARY_BUTTON)
+        }
 
-        override fun mouseMoved(event: NSEvent) = send(event, PointerEventType.Move)
+        override fun rightMouseUp(event: NSEvent) {
+            if (onContextMenu != null) return
+            postPointer(event, WindowEvent.POINTER_UP, WindowEvent.SECONDARY_BUTTON)
+        }
 
-        override fun mouseDragged(event: NSEvent) = send(event, PointerEventType.Move)
+        override fun otherMouseDown(event: NSEvent) =
+            postPointer(event, WindowEvent.POINTER_DOWN, eventButtonOfMacButton(event.buttonNumber.toInt()))
 
-        override fun scrollWheel(event: NSEvent) = send(event, PointerEventType.Scroll)
+        override fun otherMouseUp(event: NSEvent) =
+            postPointer(event, WindowEvent.POINTER_UP, eventButtonOfMacButton(event.buttonNumber.toInt()))
 
-        // None from the view. AppKit asks for one on a right click and on Control held with
-        // the pointer, and the menu is Compose's to ask for: answering here as well put a
-        // second menu up beside the one Compose asked for.
+        // The scene's tracking area covers the whole window, native views included, so a move
+        // over one reaches here too. It is not the scene's: the first such move tells the scene
+        // the pointer left, and the first move back tells it the pointer came in again.
+        override fun mouseMoved(event: NSEvent) {
+            if (slots?.covers(event.locationInWindow) == true) {
+                if (!pointerInNativeView) {
+                    pointerInNativeView = true
+                    postPointer(event, WindowEvent.POINTER_EXIT)
+                }
+                return
+            }
+            if (pointerInNativeView) {
+                pointerInNativeView = false
+                postPointer(event, WindowEvent.POINTER_ENTER)
+            }
+            postPointer(event, WindowEvent.POINTER_MOVE)
+        }
+
+        // Inside a native view the cursor is the view's to set.
+        override fun cursorUpdate(event: NSEvent) {
+            if (pointerInNativeView || slots?.covers(event.locationInWindow) == true) return
+            super.cursorUpdate(event)
+        }
+
+        override fun mouseDragged(event: NSEvent) =
+            postPointer(event, WindowEvent.POINTER_MOVE)
+
+        override fun rightMouseDragged(event: NSEvent) =
+            postPointer(event, WindowEvent.POINTER_MOVE)
+
+        override fun otherMouseDragged(event: NSEvent) =
+            postPointer(event, WindowEvent.POINTER_MOVE)
+
+        // The scroll's record carries the wheel's travel and no place, so the scene scrolls
+        // what is under the last place it was told. A scroll before any (the window opened
+        // under a pointer that has not moved since) first tells it where the pointer is now.
+        //
+        // A wheel's travel is in lines, a positive y asking for what is below and a positive x
+        // for what is to the right (the convention WindowEvent.SCROLL documents). AppKit's
+        // scrollingDelta points the other way. A trackpad gesture, which has a phase, is a pan
+        // in pixels with the same sign (WindowEvent.PAN_MOVE, docs/trackpad-pan.md).
+        override fun scrollWheel(event: NSEvent) {
+            val shown = this.window
+            if (!pointerPlaced && shown != null) {
+                val now = scenePoint(this, shown.mouseLocationOutsideOfEventStream, shown.backingScaleFactor)
+                postPointerAt(event, WindowEvent.POINTER_MOVE, now)
+            }
+            // A wheel is SCROLL in lines, a trackpad gesture a pan in pixels with a lift, and its
+            // momentum nothing: decided in common (appKitScroll), as the GraalVM window does.
+            val records = scrollGesture.heard(
+                phase = event.phase.toInt(),
+                momentumPhase = event.momentumPhase.toInt(),
+                precise = event.hasPreciseScrollingDeltas,
+                deltaX = event.scrollingDeltaX,
+                deltaY = event.scrollingDeltaY,
+                scale = shown?.backingScaleFactor ?: 1.0,
+                buttons = NSEvent.pressedMouseButtons.toInt(),
+                modifiers = event.modifierFlags.toInt(),
+                timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+            )
+            for (record in records) onEvent?.invoke(record)
+        }
+
         override fun menuForEvent(event: NSEvent): NSMenu? = null
 
         override fun keyDown(event: NSEvent) {
-            // Both, and in this order. The scene reads the key as a key: arrows, Enter,
-            // backspace and whatever shortcut the screen has bound. The input method
-            // reads the same key as text, and hands back a letter or a syllable being
-            // built through the methods above.
-            //
-            // Handed to the input context rather than interpreted. Interpreting also
-            // turns keys into editing commands for a text system this window does not
-            // have, and the keys have already gone to the scene, which has its own.
-            //
-            // Not the input context when Command is held: a Command key is a shortcut and
-            // types nothing, and an input method shown one can commit what it was
-            // composing or answer with the bare letter.
             KeyLog.platform(event.keyCode.toInt(), event.modifierFlags.toLong(), event.characters, down = true)
-            val key = event.compose(KeyEventType.KeyDown)
-            KeyLog.compose(key, scene.sendKeyEvent(key))
-            if (!reachesInputMethod(event.modifierFlags.toLong())) return
+            val toInputMethod = reachesInputMethod(event.modifierFlags.toLong())
+            val key = WindowEvent(
+                kind = WindowEvent.KEY_DOWN,
+                x = 0f,
+                y = 0f,
+                buttons = 0,
+                modifiers = event.modifierFlags.toInt(),
+                keyCode = event.keyCode.toInt(),
+                codePoint = keyCodePoint(event.charactersIgnoringModifiers, toInputMethod),
+                text = "",
+            )
+            if (toInputMethod && marked.isNotEmpty()) {
+                // Something is being composed, so the key is the input method's first. An
+                // arrow with a Korean syllable marked makes it commit the syllable and hand
+                // the arrow back as a command; the scene then reads the commit before the
+                // key, and the caret moves from the end of the finished syllable. Read the
+                // other way round, the key moved the caret under an open composition and the
+                // commit that followed pulled it back. A key the input method keeps (the next
+                // letter, or an arrow inside a Japanese conversion) is not the scene's at all.
+                commandDuringKey = false
+                var handled = false
+                inKeyDown = true
+                try {
+                    handled = handleByInputMethod(event)
+                } finally {
+                    inKeyDown = false
+                }
+                KeyLog.line("composing key handled=$handled command=$commandDuringKey")
+                if (keyIsLeftForScene(handled, commandDuringKey)) onEvent?.invoke(key)
+                return
+            }
+            onEvent?.invoke(key)
+            if (!toInputMethod) return
             inKeyDown = true
             try {
-                inputContext?.handleEvent(event)
+                handleByInputMethod(event)
             } finally {
                 inKeyDown = false
             }
         }
 
-        override fun keyUp(event: NSEvent) {
-            KeyLog.platform(event.keyCode.toInt(), event.modifierFlags.toLong(), event.characters, down = false)
-            val key = event.compose(KeyEventType.KeyUp)
-            val consumed = scene.sendKeyEvent(key)
-            KeyLog.compose(key, consumed)
-            if (!consumed) super.keyUp(event)
+        // A modifier key pressed or let go alone, which AppKit sends as neither keyDown: nor
+        // keyUp: (fork #337): an unfocused code editor hears Option go down and up.
+        override fun flagsChanged(event: NSEvent) {
+            val raw = WindowEvent(
+                kind = WindowEvent.FLAGS_CHANGED,
+                x = 0f,
+                y = 0f,
+                buttons = 0,
+                modifiers = event.modifierFlags.toInt(),
+                keyCode = event.keyCode.toInt(),
+                codePoint = 0,
+                text = "",
+            )
+            modifierKeys.heard(raw)?.let { onEvent?.invoke(it) }
+            super.flagsChanged(event)
         }
 
-        // The editing shortcuts, claimed before anything that holds key equivalents sees
-        // them, as the native image's view claims them from its Edit menu. Every other
-        // Command key is left alone.
+        private fun handleByInputMethod(event: NSEvent): Boolean =
+            inputMethod?.invoke(event) ?: (inputContext?.handleEvent(event) == true)
+
+        override fun keyUp(event: NSEvent) {
+            KeyLog.platform(event.keyCode.toInt(), event.modifierFlags.toLong(), event.characters, down = false)
+            val codePoint = keyCodePoint(
+                event.charactersIgnoringModifiers,
+                reachesInputMethod(event.modifierFlags.toLong()),
+            )
+            onEvent?.invoke(
+                WindowEvent(
+                    kind = WindowEvent.KEY_UP,
+                    x = 0f,
+                    y = 0f,
+                    buttons = 0,
+                    modifiers = event.modifierFlags.toInt(),
+                    keyCode = event.keyCode.toInt(),
+                    codePoint = codePoint,
+                    text = "",
+                ),
+            )
+        }
+
         override fun performKeyEquivalent(event: NSEvent): Boolean {
             if (window?.firstResponder != this) return super.performKeyEquivalent(event)
             if (!isEditingShortcut(event.keyCode.toInt(), event.modifierFlags.toLong())) {
                 return super.performKeyEquivalent(event)
             }
             keyDown(event)
-            // AppKit sends no key up for a key held with Command, so it is written here.
-            val up = event.compose(KeyEventType.KeyUp)
-            KeyLog.compose(up, scene.sendKeyEvent(up))
+            keyUp(event)
             return true
         }
     }
 
-    fun setContent(content: @Composable () -> Unit) {
-        // Carried but not drawn. A window with no title is listed as nothing in the
-        // switcher and in Mission Control, so it is set; it is hidden because the
-        // application draws its own heading where the bar would have written it.
+    // What the input method is composing, as it last said. Held here and not in the field,
+    // which is on the scene's side.
+    private var marked: String = ""
+
+    /** Where the focused field's caret is, in pixels from the content's top left. */
+    var imeSpot: Pair<Int, Int> = 0 to 0
+
+    /**
+     * Makes the input method let go of what it is composing, sending nothing. The field has
+     * kept the text; see [org.thisisthepy.compose.window.WindowPlatform.endComposition].
+     */
+    fun endComposition() {
+        if (marked.isEmpty()) return
+        marked = ""
+        view.inputContext?.discardMarkedText()
+    }
+
+    /** What [setMaskedTextInput] last said. */
+    var maskedTextInput: Boolean = false
+        private set
+
+    /**
+     * Whether the focused field is masked, a password (#416). On: secure event input on, so no
+     * other process reads the keys, and the input method let go of and held to ASCII-capable
+     * sources, so nothing is composed. Off undoes both. Said twice it counts once, which keeps
+     * Enable and DisableSecureEventInput paired.
+     */
+    fun setMaskedTextInput(masked: Boolean) {
+        if (masked == maskedTextInput) return
+        maskedTextInput = masked
+        if (masked) {
+            org.thisisthepy.compose.window.macos.secureinput.EnableSecureEventInput()
+            endComposition()
+        } else {
+            org.thisisthepy.compose.window.macos.secureinput.DisableSecureEventInput()
+        }
+        view.inputContext?.allowedInputSourceLocales =
+            if (masked) listOf(NSAllRomanInputSourcesLocaleIdentifier) else null
+    }
+
+    private var windowInitialized = false
+
+    fun initWindow() {
+        if (windowInitialized) return
+        windowInitialized = true
         window.setTitle(name)
         applyChrome(window, chrome)
-        // The material is the content view and the application draws inside it. The window
-        // itself stops being opaque and stops painting a colour, because either one is a
-        // sheet of paint laid over the thing this was all for.
         installContent(window, backdrop, view)
-        window.opaque = false
-        window.backgroundColor = NSColor.clearColor
+        if (transparent) {
+            backdrop.state = NSVisualEffectState.NSVisualEffectStateFollowsWindowActiveState
+            window.opaque = false
+            window.backgroundColor = NSColor.clearColor
+            metal.layer.opaque = false
+        } else {
+            backdrop.state = NSVisualEffectState.NSVisualEffectStateInactive
+            window.opaque = true
+            metal.layer.opaque = true
+        }
 
-        // Said before the view is asked for its layer, because the answer is ours and a
-        // view that was not told to have one never asks.
         view.wantsLayer = true
         view.layerContentsRedrawPolicy = NSViewLayerContentsRedrawDuringViewResize
 
         minimumSize?.let { (minWidth, minHeight) ->
             window.contentMinSize = NSMakeSize(minWidth, minHeight)
         }
-        window.center()
+        // The delegate is weak on the AppKit side; windowDelegate holds it for the window's life.
+        window.delegate = windowDelegate
+        // The window is released by whoever created it, never by AppKit on close, so one window
+        // closing cannot free memory another reference still uses.
+        window.releasedWhenClosed = false
+        placeWindow()
         window.makeKeyAndOrderFront(null)
         window.makeFirstResponder(view)
-        // Once more on the next turn of the loop. The first time a window is shown the
-        // system lays its title bar out after this call returns, and that lay out puts the
-        // buttons back in the corner; measured, the only two times they were moved both came
-        // before it, so the window came up in the plain mode's position whatever it asked.
-        platform.darwin.dispatch_async(platform.darwin.dispatch_get_main_queue()) {
-            measureCaption()
+        dispatch_async(dispatch_get_main_queue()) {
+            remeasureCaption(0)
         }
-        // Said so that the window is offered drags at all: a view that has registered for
-        // nothing is never asked.
         view.registerForDraggedTypes(listOf(NSFilenamesPboardType))
-
-        // After the window is on screen, and in this order: the density is the screen's
-        // and is not known until the window is on one, and a scene given content before
-        // it has a size composes into nothing and draws a blank window.
-        // A menu the system showed has closed, and its loop took the release of the button
-        // that closed it. The scene is told now rather than on the next event, so the next
-        // click is a click and not a second button pressed on a held one.
-        NSNotificationCenter.defaultCenter.addObserverForName(
-            name = NSMenuDidEndTrackingNotification,
-            `object` = null,
-            queue = NSOperationQueue.mainQueue,
-        ) { _ -> releaseStale(pointerNow()) }
-        scene.density = Density(window.backingScaleFactor.toFloat())
-        scene.setContent(content)
-
-        // Said, rather than assumed. Compose composes for something that is alive, and a
-        // scene nobody has resumed stays where it started, which is a window that opens
-        // and never draws.
         measureCaption()
-        components.enableSavedStateHandles()
-        components.lifecycle.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-        if (ResizeMetrics.enabled) {
-            platform.darwin.dispatch_after(
-                platform.darwin.dispatch_time(platform.darwin.DISPATCH_TIME_NOW, 3_000_000_000L),
-                platform.darwin.dispatch_get_main_queue(),
-            ) { runMetrics() }
+    }
+
+    private fun placeWindow() {
+        MacosCascade.alive++
+        val at = topLeft
+        if (at != null) {
+            window.setFrameTopLeftPoint(topLeftToAppKit(at.first.toDouble(), at.second.toDouble()))
+            return
+        }
+        window.center()
+        val next = MacosCascade.next
+        MacosCascade.next = if (next == null) {
+            window.frame.useContents { CGPointMake(origin.x, origin.y + size.height) }
+        } else {
+            window.cascadeTopLeftFromPoint(next)
         }
     }
 
-    /**
-     * DXC_METRICS=1: the scripted drag and its measurements; see [ResizeMetrics].
-     *
-     * The scripted drag sets 100 sizes inside one turn of the run loop, which no hand's drag
-     * does, so its readings are reported and not bounded; [dragAnEdge] is the drag that is.
-     */
+    internal fun windowClosed() {
+        closed = true
+        MacosCascade.closed()
+    }
+
+    fun setContent(content: @Composable () -> Unit) {
+        initWindow()
+        val platform = MacosWindowPlatform()
+        platform.nativeEditMenu = editMenuOnRightClick
+        platform.attachWindow(this)
+        val config = WindowConfig(name, width, height)
+        val createdHost = ComposeWindowHost(
+            platform = platform,
+            config = config,
+            surfaceFor = ::macosWindowSurface,
+            padContentForCaption = false,
+            content = content,
+        )
+        this.host = createdHost
+        // The first frame is drawn as the window opens, outside a tick as updateLayer's frames
+        // are (docs/frame-clock.md, "The first frame"): waiting for the link's first tick left a
+        // new window blank until it fired. It serves what opening asked for, so that is cleared
+        // first; a scene that animates asks for its next tick from drawFrame itself, and a
+        // window that could not draw yet (no drawable) waits for a tick as before.
+        if (createdHost.open()) {
+            clock.served()
+            if (!createdHost.drawFrame()) requestFrame()
+        }
+
+        if (ResizeMetrics.enabled) {
+            dispatch_after(
+                dispatch_time(DISPATCH_TIME_NOW, 3_000_000_000L),
+                dispatch_get_main_queue(),
+            ) { runMetrics() }
+        }
+        if (ResizeSoak.enabled) ResizeSoak.start(window, metal)
+        if (VerticalResizeProbe.enabled) {
+            metal.overlay = { canvas, w, h ->
+                VerticalResizeProbe.mark(canvas, w, h, window.backingScaleFactor, metal.drawableWaitMillis)
+            }
+            VerticalResizeProbe.start(window, view, metal.layer)
+        }
+    }
+
     private fun runMetrics() {
-        val phase = { name: String ->
-                val (footprint, resident) = processMemory()
-                printError(
-                    "compose-rust: metrics phase $name ${ResizeMetrics.summary()} " +
-                        "skia_cache_limit_mb=${metal.cacheLimitBytes / 1048576} " +
-                        "metal_allocated_mb=${metal.allocatedBytes / 1048576} " +
-                        "footprint_mb=${footprint / 1048576} resident_mb=${resident / 1048576}",
+        val phase = { phaseName: String ->
+            val (footprint, resident) = processMemory()
+            printError(
+                "compose-rust: metrics phase $phaseName ${ResizeMetrics.summary()} " +
+                    "skia_cache_limit_mb=${metal.cacheLimitBytes / 1048576} " +
+                    "metal_allocated_mb=${metal.allocatedBytes / 1048576} " +
+                    "footprint_mb=${footprint / 1048576} resident_mb=${resident / 1048576}",
+            )
+            if (platform.posix.getenv("DXC_METRICS_BREAKDOWN")?.toKString() == "1") {
+                val pid = platform.posix.getpid()
+                platform.posix.fflush(null)
+                platform.posix.system(
+                    "echo 'compose-rust: breakdown $phaseName' 1>&2; /usr/bin/footprint $pid 1>&2",
                 )
-                // Where the footprint is, by kind, when one number is not enough to say.
-                if (platform.posix.getenv("DXC_METRICS_BREAKDOWN")?.toKString() == "1") {
-                    val pid = platform.posix.getpid()
-                    platform.posix.fflush(null)
-                    platform.posix.system(
-                        "echo 'compose-rust: breakdown $name' 1>&2; /usr/bin/footprint $pid 1>&2",
-                    )
-                }
+            }
         }
         ResizeMetrics.run(
             phase = phase,
             resize = { from, to, steps ->
-                // Each size in a pool of its own, as each event of a real drag is: AppKit
-                // hands back what a resize made (the material view's backing at the new
-                // size among it) autoreleased, and one pool around all 100 kept every one.
-                // What the frame itself holds is the surface's to give back, and the pool
-                // does not reach it.
                 for (step in 1..steps) kotlinx.cinterop.autoreleasepool {
                     val t = step.toDouble() / steps
                     window.setContentSize(
-                        platform.Foundation.NSMakeSize(
+                        NSMakeSize(
                             from.first + (to.first - from.first) * t,
                             from.second + (to.second - from.second) * t,
                         ),
@@ -773,33 +1101,15 @@ class MacosWindow(
                 }
             },
         )
-        // Again two seconds later, with the run loop having turned. Surfaces the window
-        // server shared with this process for sizes it has left are given back only once
-        // the frames that showed them are off the screen, so a reading taken in the same
-        // turn as the last resize counts memory that is already on its way out.
-        platform.darwin.dispatch_after(
-            platform.darwin.dispatch_time(platform.darwin.DISPATCH_TIME_NOW, 2_000_000_000L),
-            platform.darwin.dispatch_get_main_queue(),
+        dispatch_after(
+            dispatch_time(DISPATCH_TIME_NOW, 2_000_000_000L),
+            dispatch_get_main_queue(),
         ) {
             phase("settled")
             dragAnEdge(phase)
         }
     }
 
-    /**
-     * The same measurement taken through the path a hand takes: a drag of the right edge
-     * made of mouse events, which AppKit turns into a live resize of its own.
-     *
-     * The events are posted one at a time from a timer in the common modes, so they arrive
-     * at 60 a second inside the tracking loop AppKit runs for a live resize, as a hand's
-     * would. 300 of them, long enough to show whether what a drag holds levels off, and the
-     * reading is taken at the last position with the button still held, which is the most
-     * a drag holds.
-     *
-     * Three times during the drag it stops, with the button held, draws a pattern over the
-     * frame and compares the window as the window server shows it with the pattern drawn:
-     * see [checkOnScreen].
-     */
     private fun dragAnEdge(phase: (String) -> Unit) {
         val events = 300
         val distance = 450.0
@@ -811,22 +1121,29 @@ class MacosWindow(
         val x0 = startWidth - 2
         var sent = 0
         var paused = 0
-        fun post(type: NSEventType, x: Double) {
+
+        fun post(type: platform.AppKit.NSEventType, x: Double, pressure: Float) {
             val event = NSEvent.mouseEventWithType(
                 type = type,
-                location = platform.Foundation.NSMakePoint(x, y),
+                location = platform.CoreGraphics.CGPointMake(x, y),
                 modifierFlags = 0u,
                 timestamp = NSProcessInfo.processInfo.systemUptime,
                 windowNumber = window.windowNumber,
                 context = null,
-                eventNumber = 0,
+                eventNumber = sent.toLong(),
                 clickCount = 1,
-                pressure = 1f,
+                pressure = pressure,
             ) ?: return
             NSApplication.sharedApplication().postEvent(event, atStart = false)
         }
-        post(platform.AppKit.NSEventTypeLeftMouseDown, x0)
-        val timer = platform.Foundation.NSTimer.timerWithTimeInterval(1.0 / 60, repeats = true) { timer ->
+
+        post(platform.AppKit.NSEventTypeLeftMouseDown, x0, 1f)
+        // In the common modes, so the events arrive inside the tracking loop AppKit runs for
+        // a live resize, as a hand's would.
+        val timer = platform.Foundation.NSTimer.timerWithTimeInterval(
+            interval = 1.0 / 60.0,
+            repeats = true,
+        ) { timer: platform.Foundation.NSTimer? ->
             when {
                 paused > 0 -> {
                     paused--
@@ -837,10 +1154,10 @@ class MacosWindow(
                 }
                 sent < events -> {
                     sent++
-                    post(platform.AppKit.NSEventTypeLeftMouseDragged, x0 + distance * sent / events)
+                    post(platform.AppKit.NSEventTypeLeftMouseDragged, x0 + distance * sent / events, 1f)
                     if (sent in checkAt) {
-                        // Drawn now, with the pattern over it, and looked at once the
-                        // window server has had a few refreshes to show it.
+                        // Drawn now with the pattern over it, and looked at once the window
+                        // server has had a few refreshes to show it.
                         metal.overlay = ::drawCheckPattern
                         view.needsDisplay = true
                         view.displayIfNeeded()
@@ -849,14 +1166,14 @@ class MacosWindow(
                     }
                 }
                 else -> {
-                    val widened = window.frame.useContents { size.width } - startWidth
-                    printError("compose-rust: metrics event-drag widened_by=${widened.toInt()} events=$events")
-                    phase("event-drag")
-                    post(platform.AppKit.NSEventTypeLeftMouseUp, x0 + distance)
                     timer?.invalidate()
-                    platform.darwin.dispatch_after(
-                        platform.darwin.dispatch_time(platform.darwin.DISPATCH_TIME_NOW, 2_000_000_000L),
-                        platform.darwin.dispatch_get_main_queue(),
+                    val widened = DragMetrics.widenedBy(startWidth, window.frame.useContents { size.width })
+                    printError(DragMetrics.eventDragLine(widened, events))
+                    phase("event-drag")
+                    post(platform.AppKit.NSEventTypeLeftMouseUp, x0 + distance, 0f)
+                    dispatch_after(
+                        dispatch_time(DISPATCH_TIME_NOW, 2_000_000_000L),
+                        dispatch_get_main_queue(),
                     ) {
                         phase("event-settled")
                         printError("compose-rust: metrics done")
@@ -867,47 +1184,30 @@ class MacosWindow(
         platform.Foundation.NSRunLoop.currentRunLoop.addTimer(timer, forMode = platform.Foundation.NSRunLoopCommonModes)
     }
 
-    /**
-     * A pattern of black and white blocks four pixels square, each block's colour a
-     * function of where it is, drawn over the whole frame at the frame's size.
-     *
-     * Where it lands on the screen says where the frame landed: moved by one pixel, or
-     * scaled by any amount, the blocks no longer meet the ones expected.
-     */
+    /** Black and white blocks four pixels square over the whole frame, each block's colour a function of where it is. */
     private fun drawCheckPattern(canvas: Canvas, width: Int, height: Int) {
         val black = org.jetbrains.skia.Paint().apply { color = 0xFF000000.toInt() }
         val white = org.jetbrains.skia.Paint().apply { color = 0xFFFFFFFF.toInt() }
         canvas.drawRect(org.jetbrains.skia.Rect.makeWH(width.toFloat(), height.toFloat()), black)
         for (by in 0 until (height + 3) / 4) {
             for (bx in 0 until (width + 3) / 4) {
-                if (checkBlockIsWhite(bx, by)) {
-                    canvas.drawRect(
-                        org.jetbrains.skia.Rect.makeXYWH(bx * 4f, by * 4f, 4f, 4f),
-                        white,
-                    )
+                if (DragMetrics.blockIsWhite(bx, by)) {
+                    canvas.drawRect(org.jetbrains.skia.Rect.makeXYWH(bx * 4f, by * 4f, 4f, 4f), white)
                 }
             }
         }
     }
 
-    private fun checkBlockIsWhite(bx: Int, by: Int): Boolean =
-        (((bx * 73856093) xor (by * 19349663)) ushr 4) and 1 == 1
-
     /**
-     * Takes the window's own image through the public CGWindowListCreateImage, which
-     * captures a process's own windows without any permission, and compares it pixel for
-     * pixel with the pattern the last frame was drawn with.
-     *
-     * Compared inside the view, clear of the title bar and of the rounded corners, at the
-     * place the view sits in the window. Prints the fraction that matched, and the
-     * fraction that would have matched had the frame sat at the other end of a larger
-     * drawable, which is the mistake a wrong anchor makes.
+     * Takes the window's own image through CGWindowListCreateImage, which captures a
+     * process's own windows without permission, and compares it pixel for pixel with the
+     * pattern the last frame was drawn with, inside the view and clear of the title bar and
+     * the rounded corners.
      */
-    @OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
     private fun checkOnScreen(atEvent: Int) {
         val scale = window.backingScaleFactor
         // kCGWindowListOptionIncludingWindow; kCGWindowImageBoundsIgnoreFraming and
-        // kCGWindowImageBestResolution, so one pixel of the image is one backing pixel.
+        // kCGWindowImageBestResolution, so one image pixel is one backing pixel.
         @Suppress("DEPRECATION")
         val image = platform.CoreGraphics.CGWindowListCreateImage(
             platform.CoreGraphics.CGRectNull.readValue(),
@@ -946,7 +1246,7 @@ class MacosWindow(
         val windowWidth = window.frame.useContents { size.width }
         val windowHeight = window.frame.useContents { size.height }
         val imageScale = imageWidth / windowWidth
-        // Where the view is, in the window, counted from the window's top left in pixels.
+        // Where the view is in the window, counted from the window's top left in pixels.
         val viewRect = view.convertRect(view.bounds, toView = null)
         val viewLeft = viewRect.useContents { origin.x } * scale
         val viewTop = viewRect.useContents { (windowHeight - (origin.y + size.height)) } * scale
@@ -958,14 +1258,12 @@ class MacosWindow(
         val toX = (viewWidth - margin).toInt()
         val fromY = maxOf(margin / 4, (barBottom - viewTop).toInt() + margin / 4)
         val toY = (viewHeight - margin).toInt()
-        val drawnHeight = metal.heightInPixels
-        val slack = MetalSurface.roundUp(drawnHeight) - drawnHeight
 
-        fun matchWithShift(shiftY: Int): Double {
-            var same = 0L
-            var total = 0L
+        var same = 0L
+        var total = 0L
+        if (kotlin.math.abs(imageScale - scale) < 0.01) {
             for (py in fromY until toY) {
-                val iy = (viewTop + py + shiftY).toInt()
+                val iy = (viewTop + py).toInt()
                 if (iy < 0 || iy >= imageHeight) continue
                 for (px in fromX until toX) {
                     val ix = (viewLeft + px).toInt()
@@ -973,30 +1271,23 @@ class MacosWindow(
                     val at = (iy * imageWidth + ix) * 4
                     val luminance = (pixels[at].toInt() and 0xFF) + (pixels[at + 1].toInt() and 0xFF) +
                         (pixels[at + 2].toInt() and 0xFF)
-                    val seenWhite = luminance > 3 * 128
-                    if (seenWhite == checkBlockIsWhite(px / 4, py / 4)) same++
+                    if ((luminance > 3 * 128) == DragMetrics.blockIsWhite(px / 4, py / 4)) same++
                     total++
                 }
             }
-            return if (total == 0L) 0.0 else same.toDouble() / total
         }
-
-        val match = if (kotlin.math.abs(imageScale - scale) < 0.01) matchWithShift(0) else 0.0
-        val fmt = { v: Double -> (kotlin.math.round(v * 10000) / 10000).toString() }
         printError(
-            "compose-rust: metrics capture at=$atEvent window=${metal.widthInPixels}x$drawnHeight " +
-                "image_scale=${fmt(imageScale)} backing_scale=${fmt(scale)} match=${fmt(match)} " +
-                "if_anchored_low=${fmt(if (slack > 0) matchWithShift(slack) else 0.0)} " +
-                "if_anchored_high=${fmt(if (slack > 0) matchWithShift(-slack) else 0.0)}",
+            DragMetrics.captureLine(
+                atEvent, metal.widthInPixels, metal.heightInPixels, imageScale, scale,
+                DragMetrics.matchFraction(same, total),
+            ),
         )
     }
 
-    /** Physical footprint and resident size of this process, in bytes. */
-    private fun processMemory(): Pair<Long, Long> = kotlinx.cinterop.memScoped {
+    private fun processMemory(): Pair<Long, Long> = memScoped {
         val info = alloc<platform.darwin.task_vm_info_data_t>()
         val count = alloc<platform.darwin.mach_msg_type_number_tVar>()
         count.value = (kotlinx.cinterop.sizeOf<platform.darwin.task_vm_info_data_t>() / 4).toUInt()
-        // TASK_VM_INFO
         platform.darwin.task_info(
             platform.darwin.mach_task_self_,
             22u,
@@ -1006,131 +1297,57 @@ class MacosWindow(
         info.phys_footprint.toLong() to info.resident_size.toLong()
     }
 
-    /**
-     * Hands the reader what the scene last said, as elements it can ask about.
-     *
-     * Replaced whole rather than edited. The tree arrives whole, a reader asks for it on
-     * its own thread at moments nobody chose, and one list swapped for another is a thing
-     * that has either happened or not.
-     *
-     * The frames are the scene's, which count down from the top left of the window; the
-     * reader's count up from the bottom left of the screen, so each one is turned twice.
-     */
-    private fun describeToReader(elements: List<AccessibleElement>) {
-        val scale = window.backingScaleFactor
-        val built = elements.map { element ->
-            val made = NSAccessibilityElement.accessibilityElementWithRole(
-                role = element.role.readerRole,
-                frame = CGRectMake(0.0, 0.0, 0.0, 0.0),
-                label = element.label,
-                parent = view,
-            )
-            val inView = CGRectMake(
-                x = element.x.toDouble() / scale,
-                y = element.y.toDouble() / scale,
-                width = element.width.toDouble() / scale,
-                height = element.height.toDouble() / scale,
-            )
-            // The view counts down from its top left like the scene does, so the rectangle
-            // is already in its coordinates and only the conversion to the screen remains.
-            (made as NSAccessibilityElement).setAccessibilityFrame(
-                view.window?.convertRectToScreen(view.convertRect(inView, toView = null))
-                    ?: inView,
-            )
-            made
-        }
-        view.setAccessibilityChildren(built)
-    }
-
-    /** What the scene has been told is held, checked against the system before each event. */
-    private val held = HeldButtons<PointerButton>()
-
-    /**
-     * Sends [kind] to the scene, after a release for any button the scene still believes is
-     * down that the system says is not.
-     *
-     * [systemButton] is the system's number for the button a press or a release is about.
-     * A release is sent as the button the press was sent as, which for a click with Control
-     * held is the secondary one.
-     */
-    private fun send(
-        event: NSEvent,
-        kind: PointerEventType,
-        button: PointerButton? = null,
-        systemButton: Int? = null,
-    ) {
-        val position = event.offsetInView
-        var sentAs = button
-        if (kind == PointerEventType.Release && systemButton != null) {
-            sentAs = held.released(systemButton) ?: button
-            // A release the scene was never told the press of, or already had released:
-            // the menu's loop took the press, or the release was already made up below.
-            if (sentAs == null) {
-                releaseStale(position)
-                return
+    fun inject(event: WindowEvent) {
+        when (event.kind) {
+            WindowEvent.POINTER_DOWN, WindowEvent.POINTER_UP -> {
+                val scale = window.backingScaleFactor
+                val height = view.bounds.useContents { size.height }
+                val posted = NSEvent.mouseEventWithType(
+                    type = if (event.kind == WindowEvent.POINTER_DOWN) {
+                        platform.AppKit.NSEventTypeLeftMouseDown
+                    } else {
+                        platform.AppKit.NSEventTypeLeftMouseUp
+                    },
+                    location = platform.Foundation.NSMakePoint(event.x / scale, height - event.y / scale),
+                    modifierFlags = 0u,
+                    timestamp = NSProcessInfo.processInfo.systemUptime,
+                    windowNumber = window.windowNumber,
+                    context = null,
+                    eventNumber = 0L,
+                    clickCount = 1,
+                    pressure = if (event.kind == WindowEvent.POINTER_DOWN) 1f else 0f,
+                ) ?: return
+                NSApplication.sharedApplication().postEvent(posted, atStart = false)
             }
+            WindowEvent.TEXT_COMMIT -> {
+                if (event.text.isNotEmpty()) onEvent?.invoke(event)
+            }
+            else -> onEvent?.invoke(event)
         }
-        releaseStale(position)
-        if (kind == PointerEventType.Press && systemButton != null && sentAs != null) {
-            held.pressed(systemButton, sentAs)
-        }
-        scene.sendPointerEvent(
-            eventType = kind,
-            position = position,
-            scrollDelta = Offset(event.deltaX.toFloat(), event.deltaY.toFloat()),
-            nativeEvent = event,
-            button = sentAs,
-        )
+        requestFrame()
     }
 
-    /**
-     * Tells the scene that every button it believes is down and the system says is up has
-     * come up, at [position].
-     *
-     * A menu the system shows takes the release of the button that closed it, so without
-     * this the scene goes on believing a button is held and no later click completes.
-     */
-    private fun releaseStale(position: Offset) {
-        for (button in held.stale(NSEvent.pressedMouseButtons.toLong())) {
-            scene.sendPointerEvent(
-                eventType = PointerEventType.Release,
-                position = position,
-                button = button,
+    fun scriptedResize(toWidth: Double, toHeight: Double, steps: Int, pauseSeconds: Double) {
+        if (steps <= 0) return
+        resizeStats.reset()
+        val from = view.frame.useContents { size.width to size.height }
+        for (step in 1..steps) {
+            val t = step.toDouble() / steps
+            window.setContentSize(
+                NSMakeSize(from.first + (toWidth - from.first) * t, from.second + (toHeight - from.second) * t),
             )
+            platform.QuartzCore.CATransaction.flush()
+            NSRunLoop.currentRunLoop.runUntilDate(NSDate.dateWithTimeIntervalSinceNow(pauseSeconds))
         }
     }
 
-    /** Where the pointer is now, in the scene's pixels, for an event that has no event. */
-    private fun pointerNow(): Offset {
-        val inWindow = window.convertPointFromScreen(NSEvent.mouseLocation)
-        return scenePoint(view, inWindow, window.backingScaleFactor)
+    private fun printError(message: String) {
+        platform.posix.fputs("$message\n", platform.posix.stderr)
     }
 
     private val NSEvent.offsetInView: Offset
         get() = scenePoint(view, locationInWindow, view.window?.backingScaleFactor ?: 1.0)
-
-    // Built from parts rather than converted: what converts a platform key event is
-    // internal to Compose, and the parts are the same ones the native image path builds
-    // from because it has no platform event to convert either.
-    //
-    // The code point is nothing, deliberately. This platform reads a key as typed text when
-    // it carries a printable character, and the input method is already putting that text
-    // in through `insertText`: sending it here as well types every letter twice and pushes
-    // a syllable along as it is being built.
-    private fun NSEvent.compose(type: KeyEventType): KeyEvent =
-        macKeyEvent(keyCode.toInt(), modifierFlags.toLong(), type, codePoint = 0)
 }
-
-/** What a reader calls the kind of control this is. */
-private val Int.readerRole: String
-    get() = when (this) {
-        ElementRole.BUTTON -> NSAccessibilityButtonRole
-        ElementRole.TEXT -> NSAccessibilityStaticTextRole
-        ElementRole.FIELD -> NSAccessibilityTextFieldRole
-        ElementRole.CHECKBOX -> NSAccessibilityCheckBoxRole
-        ElementRole.IMAGE -> NSAccessibilityImageRole
-        else -> NSAccessibilityGroupRole
-    } ?: NSAccessibilityGroupRole ?: "AXGroup"
 
 /** Holds the closure a menu item runs, because a menu item calls a selector on a target. */
 class MenuShortcut(private val run: () -> Unit) : platform.darwin.NSObject() {
@@ -1138,18 +1355,27 @@ class MenuShortcut(private val run: () -> Unit) : platform.darwin.NSObject() {
     fun perform() = run()
 }
 
+/** Builds the AppKit window style mask for [resizable], [decorated] and [fullSizeContentView]. */
+internal fun macosWindowStyleMask(
+    resizable: Boolean,
+    decorated: Boolean,
+    fullSizeContentView: Boolean,
+): ULong {
+    val base = if (decorated) {
+        NSWindowStyleMaskTitled or NSWindowStyleMaskMiniaturizable or NSWindowStyleMaskClosable or
+            (if (fullSizeContentView) NSWindowStyleMaskFullSizeContentView else 0uL)
+    } else {
+        NSWindowStyleMaskBorderless
+    }
+    return if (resizable) base or NSWindowStyleMaskResizable else base
+}
+
 /** A rectangle the size of the window's content, at the origin of its parent. */
 internal fun contentBounds(width: Int, height: Int): CValue<CGRect> =
-    NSMakeRect(0.0, 0.0, width.toDouble(), height.toDouble())
+    platform.Foundation.NSMakeRect(0.0, 0.0, width.toDouble(), height.toDouble())
 
 /**
  * Makes [backdrop] the window's content view and puts [view] over the whole of it.
- *
- * The view takes the backdrop's bounds rather than any size worked out beforehand: the
- * backdrop is sized by the window when it becomes the content view, and the view has to
- * cover exactly that, from its top left corner, or the drawing is shifted off the window
- * and the pointer lands somewhere other than where things are drawn. The native image
- * path gets the same thing by making its view the content view itself.
  */
 internal fun installContent(window: NSWindow, backdrop: NSView, view: NSView) {
     window.contentView = backdrop
@@ -1160,10 +1386,6 @@ internal fun installContent(window: NSWindow, backdrop: NSView, view: NSView) {
 
 /**
  * Where a point in the window's coordinates falls in the scene, in pixels.
- *
- * Converted by AppKit from the window to [view], which accounts for wherever the view sits
- * and for its being flipped (the scene view is), then scaled to the screen's density: the layer draws at that
- * density and the scene is told that size, so its coordinates are pixels.
  */
 internal fun scenePoint(view: NSView, locationInWindow: CValue<CGPoint>, scale: Double): Offset =
     view.convertPoint(locationInWindow, fromView = null).useContents {
@@ -1173,11 +1395,6 @@ internal fun scenePoint(view: NSView, locationInWindow: CValue<CGPoint>, scale: 
 /**
  * The radius the system draws on [window]'s corners under [chrome], from the table in the
  * common window module, or null for a release that table does not cover.
- *
- * AppKit reports no window corner radius through a public API, and a private key is
- * rejected by Mac App Store review and can break in any update, so the radius is looked up
- * by title bar style and release rather than read from the window. The GraalVM window
- * looks it up in the same table.
  */
 internal fun systemCornerRadius(chrome: MacosWindowChrome): Double? =
     macosCornerRadius(
@@ -1186,15 +1403,12 @@ internal fun systemCornerRadius(chrome: MacosWindowChrome): Double? =
     )
 
 /**
- * Builds [window]'s title bar the way [chrome] says, as the GraalVM window does when it
- * opens. The style mask is set where the window is made.
+ * Builds [window]'s title bar the way [chrome] says, as the GraalVM window does when it opens.
  */
 internal fun applyChrome(window: NSWindow, chrome: MacosWindowChrome) {
     window.titlebarAppearsTransparent = chrome.titlebarAppearsTransparent
     window.titleVisibility = if (chrome.titleHidden) NSWindowTitleHidden else NSWindowTitleVisible
     if (chrome.unifiedToolbar) {
-        // Empty: it sets the bar's height, which centres the three buttons on the line the
-        // bar's own content is drawn on, and gives the window the radius such a window has.
         val toolbar = NSToolbar(identifier = "org.thisisthepy.compose.window")
         toolbar.showsBaselineSeparator = false
         window.toolbar = toolbar
@@ -1209,3 +1423,48 @@ internal fun applyChrome(window: NSWindow, chrome: MacosWindowChrome) {
  * Rust's `Instant` reads on macOS.
  */
 internal fun uptimeNanos(): Long = (NSProcessInfo.processInfo.systemUptime * 1_000_000_000.0).toLong()
+
+/** The height the input method is told a line has, in points: enough to clear the caret. */
+private const val IME_LINE_POINTS = 20.0
+
+/**
+ * The [WindowEvent] button flag of the button AppKit numbers [buttonNumber] in an `otherMouse`
+ * event: 2 is the middle button, 3 and 4 the back and forward ones. The left and right buttons
+ * have their own event types and are not numbered here, so any other number has no flag.
+ */
+internal fun eventButtonOfMacButton(buttonNumber: Int): Int = when (buttonNumber) {
+    2 -> WindowEvent.MIDDLE_BUTTON
+    3 -> WindowEvent.BACK_BUTTON
+    4 -> WindowEvent.FORWARD_BUTTON
+    else -> 0
+}
+
+private val CAPTION_RETRY_DELAYS_NANOS = longArrayOf(50_000_000L, 150_000_000L, 300_000_000L)
+
+/**
+ * Whether the caption is measured again after [attempt] (0 is the first measure after the
+ * window is shown). Only a full size chrome that still reads a zero height retries, and at most
+ * once per entry of [CAPTION_RETRY_DELAYS_NANOS].
+ */
+internal fun shouldRetryCaptionMeasure(attempt: Int, height: Float, fullSize: Boolean): Boolean =
+    fullSize && height <= 0f && attempt < CAPTION_RETRY_DELAYS_NANOS.size
+
+/**
+ * Caches `NSWorkspace.sharedWorkspace.voiceOverEnabled` so per-turn accessibility checks do
+ * not copy the CFPreferences dictionary on every frame, refreshing when macOS posts an
+ * accessibility display options change notification.
+ */
+private object VoiceOverState {
+    var enabled: Boolean = NSWorkspace.sharedWorkspace.voiceOverEnabled
+        private set
+
+    init {
+        NSWorkspace.sharedWorkspace.notificationCenter.addObserverForName(
+            name = platform.AppKit.NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification,
+            `object` = null,
+            queue = platform.Foundation.NSOperationQueue.mainQueue,
+        ) { _ ->
+            enabled = NSWorkspace.sharedWorkspace.voiceOverEnabled
+        }
+    }
+}

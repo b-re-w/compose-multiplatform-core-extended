@@ -1,0 +1,850 @@
+# Builds and tests extended/window/windows-shared: the one C Win32 window that both the
+# GraalVM native image and Kotlin/Native applications link, and the Kotlin/Native layer over it.
+#
+# The C is compiled with MSVC (cl), because every Windows application that links it is an
+# MSVC executable and cl is the compiler that has to accept this file.
+#
+# mingwX64 below is only the name of Kotlin/Native's Windows target. The job compiles the
+# klib and runs its tests, which touch no window and link none of the C. It is not a way to
+# produce an application: the final link of any Windows executable is MSVC's alone, and that
+# path belongs to the Compose Gradle plugin, not to a MinGW link here. Nothing in this
+# workflow links the window's object with MinGW or ships a MinGW-linked binary.
+name: Extended window windows-shared
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  msvc:
+    name: windows-shared C (MSVC compile and test, ${{ matrix.os }})
+    # Both generations of the compositor: Server 2022 is the Windows 10 one, Server 2025 the
+    # Windows 11 one, and the resize faults differ between them (issues 223 and 245).
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    # The probe steps run on the window's one route, DirectComposition (the GDI route is gone,
+    # compose-rust #1175), which roughly halves the runs below. 90: the judged drags (four
+    # modes three runs, seven modes two runs) add their probe runs, the 200 % run
+    # on windows-2025 22 more, and the lag probe script 8. 110: the states runs of the
+    # composition route (16 and 3 at 30 ms).
+    timeout-minutes: 110
+    defaults:
+      run:
+        shell: cmd
+        working-directory: extended/window/windows-shared
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window/windows-shared
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: The header declares every function the C exports, and nothing else
+        shell: bash
+        run: |
+          set -euo pipefail
+          exported() {
+            grep -hoE '^(int32_t|int64_t|void) (dxc_native|dxc_notify|dxc_media_controls)_[a-z0-9_]+\(' c/win32_window.c c/win32_file_dialog.c c/win32_notifications.c c/win32_media_controls.c |
+              sed -E 's/^[a-z0-9_]+ //; s/\($//' | sort -u
+          }
+          declared() {
+            grep -oE '\b(dxc_native|dxc_notify|dxc_media_controls)_[a-z0-9_]+\(' cinterop/include/win32_window.h |
+              sed -E 's/\($//' | sort -u
+          }
+          diff <(exported) <(declared) || {
+            echo "cinterop/include/win32_window.h and the C files disagree (< only in C, > only in the header)" >&2
+            exit 1
+          }
+
+      # The arithmetic of the plain-commit split gate (c/test/split-gate.sh), checked before any
+      # probe step uses it.
+      - name: The split gate's arithmetic
+        shell: bash
+        run: bash c/test/split-gate-test.sh
+
+      # The handoff gate's limits by Windows build (c/test/handoff-gate.sh), checked before the
+      # handoff step uses them.
+      - name: The handoff gate's limits
+        shell: bash
+        run: bash c/test/handoff-gate-test.sh
+
+      # One drawing path (fix/dcomp-one-path): no environment variable chooses how the window
+      # draws, commits or waits. The deleted switches may not be named in the window's sources
+      # or the workflows, and every variable the window reads is a known instrument
+      # (c/test/one-path-check.sh).
+      - name: One drawing path, no switch chooses it
+        shell: bash
+        run: bash c/test/one-path-check.sh
+
+      - name: The resize path keeps its proof lines and its one swapchain, on DirectComposition
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -q 'resize-proof step %dx%d presents=%d child_visible=%d blit=%d validated=%d' c/win32_window.c
+          grep -q 'compose-rust: metrics memory %s working_set_mb=' c/win32_window.c
+          grep -q 'IDXGIOutputDuplication_AcquireNextFrame' c/win32_window.c
+          # The GDI route's swapchain on a child window is gone (compose-rust #1175).
+          count=$(grep -c 'CreateSwapChainForHwnd(' c/win32_window.c || true)
+          test "$count" = 0 || { echo "expected no CreateSwapChainForHwnd call (the GDI route is gone), found $count" >&2; exit 1; }
+          count=$(grep -c 'CreateSwapChainForComposition(' c/win32_window.c)
+          test "$count" = 1 || { echo "expected one CreateSwapChainForComposition call, found $count" >&2; exit 1; }
+
+      - name: Compile the window, its composition and DirectManipulation units, the file dialogs, the toasts and the media controls
+        run: |
+          mkdir out
+          cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_window.obj c\win32_window.c || exit /b 1
+          cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Foout\win32_dcomp.obj c\win32_dcomp.cpp || exit /b 1
+          cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Foout\win32_direct_manipulation.obj c\win32_direct_manipulation.cpp || exit /b 1
+          cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_file_dialog.obj c\win32_file_dialog.c || exit /b 1
+          cl /nologo /c /O2 /std:c11 /W3 /Foout\win32_notifications.obj c\win32_notifications.c || exit /b 1
+          cl /nologo /c /O2 /std:c11 /W3 /Ic /Foout\win32_media_controls.obj c\win32_media_controls.c || exit /b 1
+
+      - name: Package the static library
+        run: lib /nologo /OUT:out\dxc_win32_window.lib out\win32_window.obj out\win32_dcomp.obj out\win32_direct_manipulation.obj out\win32_file_dialog.obj out\win32_notifications.obj out\win32_media_controls.obj
+
+      # The renderer's one native image carries the X11 window's calls on every desktop and
+      # links every C function its reachable code names, so the Windows library defines them
+      # too. On Windows a missing one is a DLL that does not link.
+      - name: The X11 window's calls the image carries resolve here too
+        shell: bash
+        run: |
+          set -euo pipefail
+          symbols="$(MSYS_NO_PATHCONV=1 dumpbin /nologo /symbols out/dxc_win32_window.lib | tr -d '\r')"
+          for name in wake window_origin window_focused ime_reset resize_serial window_server_size debug_resize frame_time_nanos window_title_bar window_chrome accessibility_active take_accessibility_argument accessibility_snapshot ax_api_probe window_begin_drag window_configure_app_caption; do
+            grep -qE "External +\| dxc_native_$name\$" <<<"$symbols" || {
+              echo "win32_window.c defines no dxc_native_$name" >&2
+              exit 1
+            }
+          done
+
+      - name: Link and run the check against the library
+        run: |
+          rem The UI Automation reader is C++: the SDK's client header defines its ids at file
+          rem scope, which C would define a second time beside win32_window.c.
+          cl /nologo /c /O2 /std:c++17 /W3 /EHsc /Ic /Foout\win32_uia_client.obj c\test\win32_uia_client.cpp || exit /b 1
+          cl /nologo /std:c11 /Ic /Icinterop\include /Foout\ c\test\win32_shared_test.c out\win32_uia_client.obj /Feout\win32_shared_test.exe /link out\dxc_win32_window.lib d3d12.lib dxgi.lib dxguid.lib dcomp.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib uuid.lib || exit /b 1
+          out\win32_shared_test.exe
+
+      # #419: the combobox, its list box and its options, read from a real window by a UI
+      # Automation client the way Narrator reads them, with the ElementSelected event on the
+      # option the combobox moves to (combobox-accessibility.md, "The Windows gate").
+      - name: Combobox UI Automation gate (#419)
+        run: |
+          cl /nologo /c /O2 /std:c++17 /W3 /EHsc /Ic /Foout\win32_uia_combobox_client.obj c\test\win32_uia_combobox_client.cpp || exit /b 1
+          cl /nologo /std:c11 /Ic /Icinterop\include /Foout\ c\test\win32_uia_combobox_gate.c out\win32_uia_combobox_client.obj /Feout\win32_uia_combobox_gate.exe /link out\dxc_win32_window.lib d3d12.lib dxgi.lib dxguid.lib dcomp.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib uuid.lib || exit /b 1
+          out\win32_uia_combobox_gate.exe
+
+      # FR-33.2 (compose-rust) criterion 9: the entry menu is a Win32 popup menu. A window puts
+      # one up with dxc_native_popup_menu, a timer saves the screen around it and ends it. The
+      # picture is uploaded for a person to look at; the step checks only that the menu came up
+      # and ended with nothing chosen.
+      - name: Entry menu capture (FR-33.2)
+        run: |
+          cl /nologo /std:c11 /Ic /Icinterop\include /Foout\ c\test\win32_popup_menu_shot.c /Feout\win32_popup_menu_shot.exe /link out\dxc_win32_window.lib d3d12.lib dxgi.lib dxguid.lib dcomp.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib || exit /b 1
+          out\win32_popup_menu_shot.exe out\popup-menu.bmp || exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-shared-msvc-${{ matrix.os }}
+          path: |
+            extended/window/windows-shared/out/dxc_win32_window.lib
+            extended/window/windows-shared/cinterop/include/win32_window.h
+
+      # The window on this runner's desktop, with a stand-in renderer, read back frame by frame
+      # through DXGI desktop duplication (c/test/win32_resize_probe.c). FR-19.8 criterion 4,
+      # compose-rust#684: no composed frame shows the window at one size with a picture drawn
+      # for another.
+      #
+      # The window has one route, DirectComposition (compose-rust #1175; the GDI route and its
+      # DXC_DCOMP switch are gone), and the log names keep "dcomp" for it. Each log carries the
+      # window's "compose-rust: dcomp: route" line and two "compose-rust: metrics memory" lines
+      # (probe-idle, probe-end) that end in route=dcomp.
+      - name: Build the resize probe
+        id: build_probe
+        run: |
+          cl /nologo /std:c11 /W3 /Ic /Icinterop\include /Foout\ c\test\win32_resize_probe.c /Feout\win32_resize_probe.exe /link out\dxc_win32_window.lib d3d12.lib d3d11.lib dxgi.lib dxguid.lib dcomp.lib dwmapi.lib user32.lib gdi32.lib uiautomationcore.lib oleaut32.lib imm32.lib runtimeobject.lib ole32.lib shell32.lib advapi32.lib || exit /b 1
+
+      # How far the edge lags the pointer in a right-edge drag, with a frame that costs
+      # nothing and with one that costs 30 ms (about what Skia's raster backend takes on this
+      # runner). Measured, not a gate.
+      - name: Resize probe, right-edge drag
+        shell: bash
+        run: |
+          for route in dcomp; do
+            PROBE_SAVE="out\\frames-$route-drag" ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag.log || true
+            PROBE_DRAW_MS=30 ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag-30ms.log || true
+          done
+          echo "right-edge drag: composed and faulty frames of the drag, pointer lag"
+          for log in out/probe-dcomp-drag.log out/probe-dcomp-drag-30ms.log; do
+            name=$(basename "$log" .log)
+            grep -h 'compose-rust: dcomp: route' "$log" | head -1 | sed "s/^/  $name /" || true
+            grep -h 'probe: phase drag composed' "$log" | sed "s/^/  $name /" || true
+            grep -h 'probe: drag lag' "$log" | sed "s/^/  $name /" || echo "  $name: no lag line"
+            grep -h 'dcomp: drag timing' "$log" | sed "s/^/  $name /" || true
+            grep -h 'dcomp: drag upload parts' "$log" | sed "s/^/  $name /" || true
+          done
+
+      # DirectComposition is the window's only route (compose-rust #1175): with DXC_DCOMP
+      # unset, 0 or 1 the window opens on it, and no source of the window reads DXC_DCOMP.
+      - name: The window opens on DirectComposition, whatever DXC_DCOMP says
+        shell: bash
+        run: |
+          set -euo pipefail
+          for asked in unset 0 1; do
+            if [ "$asked" = unset ]; then
+              env -u DXC_DCOMP ./out/win32_resize_probe.exe drag > out/probe-route-$asked.log 2>&1 || true
+            else
+              DXC_DCOMP=$asked ./out/win32_resize_probe.exe drag > out/probe-route-$asked.log 2>&1 || true
+            fi
+            grep -h 'compose-rust: dcomp: route' out/probe-route-$asked.log || true
+            grep -q 'compose-rust: dcomp: route dcomp' out/probe-route-$asked.log || { echo "with DXC_DCOMP $asked the window did not open on DirectComposition" >&2; exit 1; }
+            ! grep -q 'route gdi' out/probe-route-$asked.log || { echo "with DXC_DCOMP $asked the window took a GDI route" >&2; exit 1; }
+          done
+          if grep -nE 'getenv\("DXC_DCOMP"\)' c/*.c c/*.cpp c/*.h; then
+            echo "the window still reads DXC_DCOMP" >&2
+            exit 1
+          fi
+
+      # Issue 245: a step of a drag drawn in WM_SIZE leaves the window with its new rectangle
+      # and the picture of the step before for the length of the draw, and a composition in
+      # that time shows a smaller window with the old picture cut by it (the strip along the
+      # right edge missing). Each way of drawing a step, eight drags out and back, with a frame
+      # that takes 5 ms as the renderer's does: in WM_SIZE as before (after), ahead in
+      # WM_NCCALCSIZE as the window does by default, waiting for a composition on every build
+      # since compose-rust#926 (ahead), ahead and never waiting (nowait, the Windows 11 default
+      # before), ahead and always waiting (wait). The pace lines say how many
+      # steps a second the window took a size in, before (nowait) and after (ahead) the wait.
+      # The table is the measurement; the gate is only that drawing ahead is not worse than
+      # drawing after.
+      - name: Resize probe, right-edge drag, steps drawn ahead of the size (issue 245)
+        shell: bash
+        run: |
+          count() { # <route> <way>: composed and faulty frames of the drag phase over its logs
+            local composed=0 faulty=0 log line c f
+            for log in out/probe-$1-drag245-$2-?.log; do
+              line=$(grep 'probe: phase drag composed' "$log" | head -1 || true)
+              c=$(sed -nE 's/.*composed ([0-9]+) frames, ([0-9]+) faulty.*/\1/p' <<<"$line")
+              f=$(sed -nE 's/.*composed ([0-9]+) frames, ([0-9]+) faulty.*/\2/p' <<<"$line")
+              composed=$((composed + ${c:-0}))
+              faulty=$((faulty + ${f:-0}))
+            done
+            echo "$composed $faulty"
+          }
+          for route in dcomp; do
+            for run in 1 2 3 4 5 6 7 8; do
+              PROBE_AUDIT="out\\audit-drag245-$run" PROBE_DRAW_MS=5 PROBE_SAVE="out\\frames-$route-drag245-ahead-$run" ./out/win32_resize_probe.exe drag 2>&1 | tee out/probe-$route-drag245-ahead-$run.log || true
+            done
+          done
+          for log in out/probe-*-drag245-*-?.log; do
+            grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; exit 1; }
+          done
+          echo "issue 245, right-edge drag, 8 drags, 5 ms frames, the one path (steps drawn ahead): composed frames in the drag, faulty frames, lag lines"
+          for route in dcomp; do
+            grep -h 'compose-rust: dcomp: route' out/probe-$route-drag245-ahead-1.log | head -1 || true
+            for way in ahead; do
+              read -r composed faulty <<<"$(count $route $way)"
+              echo "drag245 $route $way: composed=$composed faulty=$faulty"
+              grep -h 'probe: drag lag' out/probe-$route-drag245-$way-?.log | sed "s/^/  $route $way /" || true
+              grep -h 'resize-mode: drag steps drawn' out/probe-$route-drag245-$way-1.log || true
+              grep -h 'resize-proof drag steps drawn ahead' out/probe-$route-drag245-$way-1.log || true
+              grep -h 'compose-rust: drag pace' out/probe-$route-drag245-$way-?.log |
+                sed -nE 's/.*= ([0-9.]+) steps\/s.*/\1/p' |
+                awk -v name="$route $way" '{s += $1; n++; if (min == "" || $1 < min) min = $1; if ($1 > max) max = $1}
+                  END {if (n) printf "  drag pace %s: %.1f steps/s mean over %d drags (min %.1f, max %.1f)\n", name, s / n, n, min, max}' || true
+              grep -h 'dcomp: drag steps shown before the window shrank' out/probe-$route-drag245-$way-1.log || true
+              grep -h 'dcomp: drag timing' out/probe-$route-drag245-$way-?.log | sed "s/^/  $route $way /" || true
+              grep -h 'dcomp: drag upload parts' out/probe-$route-drag245-$way-?.log | sed "s/^/  $route $way /" || true
+            done
+          done
+          status=0
+          for route in dcomp; do
+            read -r ahead_composed ahead_faulty <<<"$(count $route ahead)"
+            test "$ahead_composed" -gt 0 || { echo "$route: the drags drawn ahead composed no frame" >&2; status=1; }
+            grep -q 'resize-proof drag steps drawn ahead=[1-9]' out/probe-$route-drag245-ahead-1.log || { echo "$route: no step of the drag was drawn ahead" >&2; status=1; }
+            # The way that drew a step in WM_SIZE and the ways with and
+            # without the wait are deleted (one path); what is left is gated on
+            # its own at 2 %, like the other DirectComposition gates (leader, #399). Measured on
+            # the default path before this gate: windows-2025 0-1 of ~540-709 composed; windows-2022
+            # 85 of 645 (46318408658), 85 of 639 (46310166567), 73 of 608 (46267253444), about 13 %,
+            # so this gate fails on windows-2022 until that is fixed or ruled on.
+            if [ $((ahead_faulty * 50)) -gt "$ahead_composed" ]; then
+              echo "$route: $ahead_faulty faulty frames of $ahead_composed composed, more than 2 %" >&2
+              status=1
+            fi
+          done
+          # No gate on the composition route's count here: this step's strip judge finds the
+          # window's edge by where the backdrop stops, so it counts a larger picture cut by a
+          # smaller rectangle but reads a smaller picture with see-through beside it as a smaller
+          # window (Fable's drag review, 2026-11-22). The border judges below see both, on the
+          # right and bottom edges too (drag-right, drag-bottom, drag-bottomright).
+          exit $status
+
+      # The gate is the composition route's, which brings the size and the picture to the screen
+      # in one commit. It fails above 2 % of its size changes (5 of 247): runs 44659612997 to
+      # 44666182474 showed 0 to 1 on windows-2022 and 1 to 4 on windows-2025, all of them
+      # maximise frames on the 2025 compositor, so a gate of zero would fail by chance there,
+      # while a regression to one fault on every restore or snap (69 %) cannot pass. The same
+      # route is gated on the bounds judge too (bounds_gate, at the end of this step), the gate
+      # the removed GDI route had.
+      - name: Resize probe, maximise, restore and snap
+        shell: bash
+        run: |
+          for route in dcomp; do
+            for run in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do
+              # The first run keeps every composed frame of its maximises (#319's evidence).
+              save_phase=$([ "$run" = 1 ] && echo maximise || echo none)
+              PROBE_VERBOSE=1 PROBE_SAVE="out\\frames-$route-states-$run" PROBE_SAVE_PHASE=$save_phase ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-$run.log || true
+            done
+            for run in 1 2 3; do
+              PROBE_VERBOSE=1 PROBE_DRAW_MS=30 PROBE_SAVE="out\\frames-$route-states-30ms-$run" ./out/win32_resize_probe.exe states 2>&1 | tee out/probe-$route-states-30ms-$run.log || true
+            done
+          done
+          status=0
+          summary=""
+          # Below build 22000 the frames the handoff gate judges (at most 1 a run) are left out
+          # here and in the bounds gate, so a frame is judged once (README, "What remains below
+          # build 22000"); from build 22000 none are.
+          . c/test/handoff-gate.sh
+          for route in dcomp; do
+            runs=0; changes=0; faulty=0; judged=0
+            for log in out/probe-$route-states-?.log out/probe-$route-states-??.log out/probe-$route-states-30ms-?.log; do
+              grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; exit 1; }
+              runs=$((runs + 1))
+              changes=$((changes + $(grep -c 'resize-mode: frames gpu -> cpu' "$log" || true)))
+              faulty=$((faulty + $(grep -c 'probe: FAULT' "$log" || true)))
+              judged=$((judged + $(handoff_judged_faults "$log")))
+            done
+            faulty=$((faulty - judged))
+            by_phase=$(grep -h 'probe: phase .* composed' out/probe-$route-states-?.log out/probe-$route-states-??.log out/probe-$route-states-30ms-?.log |
+              sed -nE 's/.*phase ([a-z-]+) composed ([0-9]+) frames, ([0-9]+) faulty.*/\1 \3/p' |
+              awk '{f[$1] += $2} END {for (p in f) printf "%s=%d ", p, f[p]}' || true)
+            limit=$(( (changes * 2 + 99) / 100 ))
+            line="resize probe states $route (the gate): $runs runs, $changes size changes, $faulty faulty frames, $judged more judged by the handoff gate (limit: 2 % of the size changes, $limit); faulty by phase: $by_phase"
+            summary="$summary$line"$'\n'
+            if [ "$changes" -lt 200 ]; then
+              echo "$route: expected at least 200 size changes, counted $changes" >&2
+              status=1
+            elif [ "$faulty" -gt "$limit" ]; then
+              echo "$route: $faulty faulty frames, more than 2 % of the size changes ($limit)" >&2
+              status=1
+            fi
+          done
+          printf '%s' "$summary"
+          # The bounds judge (win32_resize_probe.c): frames that are neither the state before nor
+          # the state after their change, which the strips pass. A gate (bounds_gate below).
+          bounds() { # <logs...>: the bounds judge summed over the logs
+            grep -h 'probe: bounds judge:' "$@" | sed -nE 's/.*judge: ([0-9]+) of ([0-9]+) frames[^;]*;(.*)/\1 \2 \3/p' |
+              awk '{o += $1; j += $2; for (i = 3; i <= NF; i++) { split($i, kv, "="); f[kv[1]] += kv[2] } }
+                   END {printf "%d of %d frames neither before nor after;", o, j; for (p in f) printf " %s=%d", p, f[p]; print ""}'
+          }
+          # The gate on the bounds judge, in two parts, per kind of change (a change is
+          # a "probe: phase <name> at" line):
+          # - maximise and restore: at most 5 % of those changes. Fork-train-8 (45476012676)
+          #   showed 0 of 114 on windows-2022 and 1 of 114 on windows-2025, and #302's runs none.
+          #   A route that shows one wrong frame on every maximise, as drawing after the size
+          #   with a 30 ms frame or the parked return do (3 in 3 in their comparison logs), has
+          #   57 or more and cannot pass.
+          # - left-half and back (snaps): at most 75 % of those changes. These were issue 223's
+          #   residual on the GDI route and varied from run to run: 4 of 114 on windows-2022, 38 and
+          #   60 of 114 on windows-2025. The limit only catches a wrong frame on every snap.
+          # It also needs 500 judged frames, so the route cannot pass by judging nothing.
+          bounds_gate() { # <route> <logs...>: prints the line, returns 1 if the gate fails
+            local route=$1; shift
+            local judged mr_bad snap_bad mr_changes snap_changes mr_limit snap_limit failed=0
+            read -r judged mr_bad snap_bad <<<"$(grep -h 'probe: bounds judge:' "$@" |
+              sed -nE 's/.*judge: [0-9]+ of ([0-9]+) frames[^;]*;(.*)/\1 \2/p' |
+              awk '{j += $1; for (i = 2; i <= NF; i++) { split($i, kv, "=")
+                     if (kv[1] == "maximise" || kv[1] == "restore") mr += kv[2]
+                     else if (kv[1] == "left-half" || kv[1] == "back") sn += kv[2] } }
+                   END {print j + 0, mr + 0, sn + 0}')"
+            local log
+            for log in "$@"; do
+              mr_bad=$((mr_bad - $(handoff_judged_in "$log" 'maximise|restore')))
+              snap_bad=$((snap_bad - $(handoff_judged_in "$log" 'left-half|back')))
+            done
+            mr_changes=$(cat "$@" | grep -cE 'probe: phase (maximise|restore) at' || true)
+            snap_changes=$(cat "$@" | grep -cE 'probe: phase (left-half|back) at' || true)
+            mr_limit=$(( (mr_changes * 5 + 99) / 100 ))
+            snap_limit=$(( snap_changes * 3 / 4 ))
+            echo "resize probe states $route bounds (the gate): $judged frames judged; maximise and restore: $mr_bad wrong frames in $mr_changes changes (limit $mr_limit); left-half and back: $snap_bad in $snap_changes (limit $snap_limit)"
+            if [ "$judged" -lt 500 ]; then
+              echo "$route: the bounds judge judged $judged frames, expected at least 500" >&2; failed=1
+            fi
+            if [ "$mr_bad" -gt "$mr_limit" ]; then
+              echo "$route: $mr_bad frames on maximise and restore are neither the state before nor after, more than 5 % of $mr_changes changes ($mr_limit)" >&2; failed=1
+            fi
+            if [ "$snap_bad" -gt "$snap_limit" ]; then
+              echo "$route: $snap_bad frames on left-half and back are neither the state before nor after, more than 75 % of $snap_changes changes ($snap_limit)" >&2; failed=1
+            fi
+            return $failed
+          }
+          for route in dcomp; do
+            bounds_gate $route out/probe-$route-states-?.log out/probe-$route-states-??.log out/probe-$route-states-30ms-?.log || status=1
+            echo "resize probe states $route bounds: $(bounds out/probe-$route-states-?.log out/probe-$route-states-??.log out/probe-$route-states-30ms-?.log)"
+            grep -h 'probe: BOUNDS' out/probe-$route-states-*.log | sed -nE 's/.*phase ([a-z-]+): picture (.*), before.*/\1 \2/p' | sort | uniq -c | sort -rn | head -8 | sed 's/^/  /' || true
+          done
+          for route in dcomp; do
+            grep -h 'compose-rust: metrics memory probe-idle' out/probe-$route-states-1.log | sed "s/^/  $route /" || true
+          done
+          exit $status
+
+      # #319: a maximise, measured by the bounds judge.
+      # What a CPU resize frame costs to draw (README, "One path, no switches"): the frames
+      # drawn ahead of a size change in the states runs, the 30 ms runs left out. Measured,
+      # not a gate; one refresh is about 16.7 ms.
+      - name: Resize frame draw time on the CPU (measured)
+        shell: bash
+        run: bash c/test/resize-draw-time.test.sh && bash c/test/resize-draw-time.sh out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log
+
+      - name: Nothing in the composition reaches past the frame; a maximise shows at most 5 % wrong frames
+        if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -uo pipefail
+          status=0
+          # The adapter is chosen without a variable: these runners have no GPU, so WARP.
+          grep -q 'compose-rust: d3d12: adapter: warp (no hardware adapter)' out/probe-dcomp-states-1.log || {
+            echo "the window did not choose WARP on its own on a runner with no GPU:" >&2
+            grep -h 'compose-rust: d3d12: adapter' out/probe-dcomp-states-1.log >&2 || true
+            status=1
+          }
+          # The window names its one path once it opens (fix/dcomp-one-path).
+          grep -q 'compose-rust: dcomp: one path: ' out/probe-dcomp-states-1.log || {
+            echo "the window did not log its one path" >&2; status=1
+          }
+          # #319: on windows-2025, in the composition after a maximise's WM_SIZE, DWM composed the
+          # window at its restored rectangle without cutting away its invisible resize borders, and
+          # the one-colour backing behind the frame (32768 px from the client area's top left)
+          # filled them: the picture read x 8-638 y 1-478 against 8-631/1-471 before, 7 px past the
+          # client area on the right and bottom only, with the old picture's strips (run
+          # 47338589144: 33 of 57 maximises; the next composition was right). Nothing in the
+          # window's composition may reach past its frame, so the window has no backing and no
+          # switch for one, and a maximise then shows at most 5 % frames that are neither before
+          # nor after by the bounds judge, on its own (not summed with restore), over the states
+          # runs, on both runners. The first states run keeps its maximise frames as BMP files.
+          if grep -h 'compose-rust: dcomp: backing under the frame' out/probe-dcomp-states-1.log; then
+            echo "the window still puts a backing behind its frame" >&2; status=1
+          fi
+          logs=(out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
+          wrong=$(grep -h 'probe: bounds judge:' "${logs[@]}" | sed -nE 's/.*judge: [0-9]+ of [0-9]+ frames[^;]*;(.*)/\1/p' |
+            awk '{for (i = 1; i <= NF; i++) { split($i, kv, "="); if (kv[1] == "maximise") w += kv[2] } } END {print w + 0}')
+          changes=$(cat "${logs[@]}" | grep -c 'probe: phase maximise at' || true)
+          limit=$(( (changes * 5 + 99) / 100 ))
+          echo "maximise (#319): $wrong frames neither before nor after in $changes maximises (limit $limit)"
+          if [ "$changes" -lt 20 ]; then
+            echo "maximise: expected at least 20 maximises, counted $changes" >&2; status=1
+          elif [ "$wrong" -gt "$limit" ]; then
+            echo "maximise: $wrong wrong frames, more than 5 % of $changes ($limit)" >&2; status=1
+          fi
+          exit $status
+
+      # The handoff gate (#319): every size change is painted into the window's redirection
+      # surface and the frames at rest go to the composition visual. The switch each way must
+      # show no wrong frame: the frames DWM presented during each handoff (and the first after
+      # a handoff back to the visual) are judged by the bounds judge, over the states runs above.
+      # Below build 22000 (Server 2022, Windows 10) a states run, a 30 ms one included, may show
+      # 1 wrong frame at 1 wrong handoff, the measured residual the owner accepted on 2026-12-11
+      # (README, "What remains below build 22000"); from build 22000 none. The build is
+      # the one the window logged for itself on the runner (c/test/handoff-gate.sh).
+      - name: The handoff between the visual and the redirection surface shows no wrong frame, below build 22000 at most one a states run (#319)
+        if: ${{ !cancelled() && steps.build_probe.outcome == 'success' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          . c/test/handoff-gate.sh
+          logs=$(ls out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log out/probe-dcomp-states-30ms-?.log)
+          read -r handoffs frames wrong <<<"$(grep -h 'probe: handoff judge:' $logs |
+            sed -nE 's/.*judge: ([0-9]+) handoffs .*, ([0-9]+) frames at them, ([0-9]+) wrong.*/\1 \2 \3/p' |
+            awk '{h += $1; f += $2; w += $3} END {print h + 0, f + 0, w + 0}')"
+          changes=$(cat $logs | grep -cE 'probe: phase (maximise|restore|left-half|back) at' || true)
+          echo "handoff gate: $handoffs handoffs in $changes size changes, $frames frames at them, $wrong wrong"
+          grep -h 'probe: HANDOFF' $logs | head -20 || true
+          status=0
+          if [ "$handoffs" -lt "$changes" ]; then
+            echo "expected a handoff for every size change ($changes), counted $handoffs" >&2; status=1
+          fi
+          if [ "$frames" -lt 1 ]; then
+            echo "no frame was presented at a handoff, so the gate judged nothing" >&2; status=1
+          fi
+          for log in out/probe-dcomp-states-?.log out/probe-dcomp-states-??.log; do
+            handoff_gate_run states "$log" || status=1
+          done
+          for log in out/probe-dcomp-states-30ms-?.log; do
+            handoff_gate_run 30ms "$log" || status=1
+          done
+          exit $status
+
+      # Issue 223, the two faults the owner saw on a real GPU on the DirectComposition route and
+      # the probe above cannot see (it drags the right edge only, slowly, and reads a see-through
+      # margin as a smaller window): the picture sliding when the left or top edge moves the
+      # window's origin, and the desktop showing through inside the border on a fast grow. The
+      # judged modes drag the left edge, the top edge and the top-left corner in and out, and grow
+      # the window fast by four edges and corners, at a real hand's pace; since Fable's drag
+      # review (2026-11-22) they also drag the right edge, the bottom edge and every corner in
+      # and out over many steps, the bottom-right corner growing one side while it shrinks the
+      # other, and the right edge and the bottom-right corner slowly; the window's border is
+      # drawn in pure blue (DWMWA_BORDER_COLOR, build 22000 and later, so windows-2025 only) and
+      # every composed frame is judged against it: the far markers in their place (anchor), no
+      # backdrop inside the border and the picture the size inside it (see-through).
+      #
+      # Gates: every run finishes with a verdict; on windows-2025 the judges are available; on
+      # the DirectComposition route (dcomp), they judged frames in every mode, found at most 2 % faulty
+      # over all modes, and in every mode every drag ended with the dragged sides within 2 px of
+      # where the pointer let go ("probe: follow ... settled worst N px"), so a route cannot pass
+      # by not following. How much of the pointer's path the sides covered is printed, not
+      # gated: waiting for a composition before every step (fix/926, the pace cost the owner
+      # accepted) merges fast moves, and fork-train-4 (45064211320) had the removed GDI route
+      # covering 43 to 100 % with 1 faulty frame of 809 judged. These were the GDI route's gates;
+      # with GDI gone they are DirectComposition's (compose-rust #1175). Every drag step is
+      # painted into the window's redirection surface (#319).
+      #
+      # WARP (these runners) waits for a composition in BeginDraw, about 20 ms a step, so a step
+      # here takes as long as a composition and the see-through fault is rarer than on a real
+      # GPU; c/test/run-lag-probe.ps1 runs the same modes on a real machine.
+      - name: Resize probe, left, top and corner drags and fast grows judged against the window's border (issue 223)
+        if: always() && steps.build_probe.outcome == 'success'
+        shell: bash
+        run: |
+          modes="drag-left drag-top drag-topleft drag-fast drag-right drag-bottom drag-bottomright drag-topright drag-bottomleft drag-mixed drag-slow"
+          # One path (fix/dcomp-one-path): the ways once printed beside it (no backing,
+          # and the order before) are deleted.
+          routes="dcomp"
+          for route in $routes; do
+            for mode in $modes; do
+              runs="1 2 3"
+              case $mode in drag-left|drag-top|drag-topleft|drag-fast) ;; *) runs="1 2" ;; esac
+              for run in $runs; do
+                DXC_REPORT_LATENCY=1 PROBE_SAVE="out\\frames-judge-$route-$mode-$run" ./out/win32_resize_probe.exe $mode > out/judge-$route-$mode-$run.log 2>&1 || true
+              done
+            done
+          done
+          status=0
+          for log in out/judge-*.log; do
+            grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; status=1; }
+          done
+          field() { # <regex with one group> <line>
+            sed -nE "s/$1/\1/p" <<<"$2"
+          }
+          echo "judged drags (dcomp 3 runs of the first four modes, 2 of the others): mode, route, composed frames in the drag, judged, faulty anchor, faulty see-through (of them: frame of another size, size unreadable), worst shift px, widest see-through px"
+          printf '%-13s %-18s %9s %7s %13s %18s %10s %10s %12s\n' mode route composed judged anchor see-through other-size unreadable worst-shift
+          gate_judged=0 gate_faulty=0
+          rm -f out/judge-totals.txt
+          for mode in $modes; do
+            for route in $routes; do
+              composed=0 judged=0 anchor=0 see=0 other=0 unreadable=0 worst=0 widest=0 available=yes
+              for log in out/judge-$route-$mode-?.log; do
+                line=$(grep -h "probe: phase $mode composed" "$log" | head -1 || true)
+                composed=$((composed + $(field '.*composed ([0-9]+) frames.*' "$line" | grep . || echo 0)))
+                if grep -q "probe: anchor $mode not available" "$log"; then
+                  available=no
+                  continue
+                fi
+                line=$(grep -h "probe: anchor $mode judged" "$log" | head -1 || true)
+                judged=$((judged + $(field '.* judged ([0-9]+) faulty.*' "$line" | grep . || echo 0)))
+                anchor=$((anchor + $(field '.* faulty ([0-9]+) max shift.*' "$line" | grep . || echo 0)))
+                s=$(field '.* max shift ([0-9]+) px.*' "$line" | grep . || echo 0)
+                if [ "$s" -gt "$worst" ]; then worst=$s; fi
+                line=$(grep -h "probe: see-through $mode judged" "$log" | head -1 || true)
+                see=$((see + $(field '.* faulty ([0-9]+) max.*' "$line" | grep . || echo 0)))
+                other=$((other + $(field '.*frame of another size ([0-9]+).*' "$line" | grep . || echo 0)))
+                unreadable=$((unreadable + $(field '.*size code unreadable ([0-9]+).*' "$line" | grep . || echo 0)))
+                w=$(field '.* max ([0-9]+) px at the.*' "$line" | grep . || echo 0)
+                if [ "$w" -gt "$widest" ]; then widest=$w; fi
+              done
+              if [ "$available" = no ]; then
+                printf '%-13s %-18s %9s %7s %13s %18s %10s %10s %12s\n' "$mode" "$route" "$composed" n/a n/a n/a n/a n/a n/a
+                echo "judged $mode $route: not available on this build"
+              else
+                printf '%-13s %-18s %9s %7s %13s %18s %10s %10s %12s\n' "$mode" "$route" "$composed" "$judged" "$anchor" "$see" "$other" "$unreadable" "$worst (see-through $widest)"
+                echo "judged $mode $route: composed=$composed judged=$judged anchor_faulty=$anchor see_through_faulty=$see other_size=$other unreadable=$unreadable worst_shift_px=$worst widest_see_through_px=$widest"
+              fi
+              if [ "$available" != no ]; then
+                echo "$route $judged $((anchor > see ? anchor : see))" >> out/judge-totals.txt
+              fi
+              # How far the dragged sides followed the pointer, over the mode's runs (printed for
+              # every way; gated on dcomp below). Each run's own line follows.
+              side=0 pointer=0 settled=-1
+              for log in out/judge-$route-$mode-?.log; do
+                line=$(grep -h "probe: follow $mode sides" "$log" | head -1 || true)
+                side=$((side + $(field '.* sides ([0-9]+) px of pointer.*' "$line" | grep . || echo 0)))
+                pointer=$((pointer + $(field '.* of pointer ([0-9]+) px.*' "$line" | grep . || echo 0)))
+                s=$(field '.* settled worst ([0-9]+) px.*' "$line" | grep . || echo -1)
+                if [ "$s" -gt "$settled" ]; then settled=$s; fi
+              done
+              followed=$([ "$pointer" -gt 0 ] && echo $((side * 100 / pointer)) || echo 0)
+              echo "follow $mode $route: sides $side px of pointer $pointer px = $followed %, settled worst $settled px"
+              grep -h "probe: follow $mode sides" out/judge-$route-$mode-?.log | sed "s/^/  $route /" || true
+              grep -h 'compose-rust: drag pace' out/judge-$route-$mode-?.log |
+                sed -nE 's/.*= ([0-9.]+) steps\/s.*/\1/p' |
+                awk -v name="$mode $route" '{s += $1; n++} END {if (n) printf "  drag pace %s: %.1f steps/s mean over %d drags\n", name, s / n, n}' || true
+              if [ "$route" = dcomp ]; then
+                if [ "$pointer" -eq 0 ]; then
+                  echo "dcomp $mode: no follow line (the probe did not drag)" >&2
+                  status=1
+                elif [ "$settled" -lt 0 ]; then
+                  echo "dcomp $mode: no settled line (the probe did not read where the drag ended)" >&2
+                  status=1
+                elif [ "$settled" -gt 2 ]; then
+                  echo "dcomp $mode: a drag ended with the dragged sides $settled px from where the pointer let go, over 2 px" >&2
+                  status=1
+                fi
+              fi
+              if [ "$route" = dcomp ]; then
+                if [ "$available" = no ]; then
+                  if [ "${{ matrix.os }}" = windows-2025 ]; then
+                    echo "dcomp $mode: the judges are not available on windows-2025, where DWMWA_BORDER_COLOR exists" >&2
+                    status=1
+                  fi
+                elif [ "$judged" -eq 0 ]; then
+                  echo "dcomp $mode: the judges judged no frame (no border found, or no calibration at rest)" >&2
+                  status=1
+                else
+                  # A frame can be counted by both judges; the larger count is the mode's faulty frames.
+                  gate_judged=$((gate_judged + judged))
+                  gate_faulty=$((gate_faulty + (anchor > see ? anchor : see)))
+                fi
+              fi
+            done
+          done
+          # The gate: at most 2 % of the judged frames over all modes, the limit the removed GDI
+          # route had. Not zero: run 44920692034 (the first with these judges, WARP) showed the
+          # GDI route with the window grown and the copy not yet in it once in 163 judged frames.
+          if [ "$gate_judged" -gt 0 ]; then
+            echo "judged dcomp (the gate): $gate_faulty faulty of $gate_judged judged frames, limit 2 %"
+            test "$((gate_faulty * 50))" -le "$gate_judged" || { echo "dcomp: $gate_faulty faulty of $gate_judged judged frames in the judged drags, above 2 %" >&2; status=1; }
+          fi
+          echo "The dcomp rows are gated (2 % of their judged frames over all modes, where the judges are available, and every drag ending within 2 px of where the pointer let go)."
+          echo "judged drags, every mode together: route, faulty frames of judged frames"
+          for route in $routes; do
+            awk -v r="$route" '$1 == r { j += $2; f += $3 } END { if (j > 0) printf "judged total %s: %d faulty of %d judged (%.1f %%)\n", r, f, j, 100 * f / j }' out/judge-totals.txt 2>/dev/null || true
+          done
+          for route in $routes; do
+            echo "first judged faults, $route (run 1 of each mode):"
+            for mode in $modes; do
+              grep -h 'probe: calibrated at rest\|probe: calibration:\|edge: pressed at\|sides moved over\|pace moves' out/judge-$route-$mode-1.log | head -6 | sed "s/^/  $mode /" || true
+              grep -h 'probe: ANCHOR\|probe: SEE-THROUGH\|probe: OTHER-SIZE' out/judge-$route-$mode-1.log | head -4 | sed "s/^/  $mode /" || true
+            done
+          done
+          exit $status
+
+      # Splits of origin-moving drag steps (README, "A size change"): a step that moves the
+      # window's origin whose picture is shown at the other origin for a composition, the picture
+      # sliding by the step. Every drag step is painted into the redirection surface in WM_SIZE,
+      # which DWM moves and resizes with the window, on every Windows. Gated at 2 % (split_gate,
+      # c/test/split-gate.sh), the bound this step had for the plain commits before #319.
+      #
+      # The splits are counted by the border judges, which need DWMWA_BORDER_COLOR (build 22000).
+      # windows-2022 (Server 2022, build 20348) has no border colour, so a split cannot be seen
+      # there; this step says so and checks that the judges really report "not available".
+      - name: Resize probe, splits of origin-moving drag steps
+        if: always() && steps.build_probe.outcome == 'success'
+        shell: bash
+        run: |
+          set -uo pipefail
+          . c/test/split-gate.sh
+          modes="drag-left drag-top drag-topleft"
+          for mode in $modes; do
+            for run in 1 2 3; do
+              DXC_REPORT_LATENCY=1 ./out/win32_resize_probe.exe $mode > out/split-plain-$mode-$run.log 2>&1 || true
+            done
+          done
+          status=0
+          for log in out/split-plain-*.log; do
+            grep -q 'probe: verdict' "$log" || { echo "$log has no verdict: the probe did not finish" >&2; status=1; }
+          done
+          if grep -q 'probe: anchor .* not available' out/split-plain-*.log; then
+            if [ "${{ matrix.os }}" = windows-2025 ]; then
+              echo "the border judges are not available on windows-2025, where DWMWA_BORDER_COLOR exists" >&2
+              exit 1
+            fi
+            echo "splits on ${{ matrix.os }}: not measurable (no DWMWA_BORDER_COLOR before build 22000); the limit is gated on windows-2025"
+            exit $status
+          fi
+          # Origin-moving steps: the window's own step lines for the left, top and top-left edges.
+          steps=$(origin_steps out/split-plain-*.log)
+          # Splits: the frames the anchor judge found shifted.
+          splits=$(grep -h 'probe: anchor .* judged' out/split-plain-*.log |
+            sed -nE 's/.* judged [0-9]+ faulty ([0-9]+) .*/\1/p' | awk '{s += $1} END {print s + 0}')
+          split_gate "$splits" "$steps" 20 || status=1
+          grep -h 'probe: anchor .* judged' out/split-plain-*.log | sed 's/^/  /' || true
+          exit $status
+
+      # Idle memory of the window, from the probe's rest point before any resize,
+      # over every probe log of this job.
+      - name: Window memory at rest
+        if: always()
+        shell: bash
+        run: |
+          for route in dcomp; do
+            lines=$(grep -h 'compose-rust: metrics memory probe-idle' out/probe-$route-*.log 2>/dev/null || true)
+            n=$(grep -c . <<<"$lines" || true)
+            ws=$(sed -nE 's/.*working_set_mb=([0-9.]+).*/\1/p' <<<"$lines" | sort -n | awk '{a[NR]=$1} END {if (NR) print a[int((NR+1)/2)]}')
+            pv=$(sed -nE 's/.*private_mb=([0-9.]+).*/\1/p' <<<"$lines" | sort -n | awk '{a[NR]=$1} END {if (NR) print a[int((NR+1)/2)]}')
+            routes=$(sed -nE 's/.* route=([a-z]+).*/\1/p' <<<"$lines" | sort | uniq -c | tr -s ' ' | tr '\n' ',')
+            echo "window memory at rest $route: $n runs, median working_set_mb=${ws:-none} private_mb=${pv:-none}, route lines: ${routes:-none}"
+          done
+
+      # The owner's lag probe (c/test/run-lag-probe.ps1), once in its short form, so the script
+      # people run on a real GPU builds and finishes here too.
+      - name: The lag probe script runs
+        shell: pwsh
+        run: |
+          ./c/test/run-lag-probe.ps1 -Fast
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The lag probe prebuilt, for people without a compiler: the probe (MSVC, static CRT, so
+      # it needs only the DLLs Windows ships), the script and run-lag-probe.cmd beside it.
+      # Unzip and double-click the .cmd; lag-probe-summary.txt lands in the same folder. One
+      # build is enough, so only the windows-2022 job uploads it.
+      - name: Package the prebuilt lag probe
+        if: matrix.os == 'windows-2022'
+        run: |
+          mkdir out\lag-probe-windows-x64 || exit /b 1
+          copy out\win32_resize_probe.exe out\lag-probe-windows-x64\ || exit /b 1
+          copy c\test\run-lag-probe.ps1 out\lag-probe-windows-x64\ || exit /b 1
+          copy c\test\run-lag-probe.cmd out\lag-probe-windows-x64\ || exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        if: matrix.os == 'windows-2022'
+        with:
+          name: lag-probe-windows-x64
+          if-no-files-found: error
+          path: extended/window/windows-shared/out/lag-probe-windows-x64/
+
+      # The judged drags again at 200 %, on windows-2025 only (the border judges need build
+      # 22000), one run a mode, printed, not gated: the first numbers at 2x on
+      # this fork (Fable's drag review, 2026-11-22). set-display-scale.c is compose-rust's
+      # (.github/scripts), which its resize probe uses the same way: the runner's 1024x768
+      # offers only 100 %, so it picks the largest mode that offers 200 %. Last of the probe
+      # steps, as the display stays at 200 % for the rest of the job.
+      - name: Resize probe, judged drags at 200 % (comparison)
+        if: always() && matrix.os == 'windows-2025' && steps.build_probe.outcome == 'success'
+        shell: bash
+        run: |
+          (cd out && MSYS_NO_PATHCONV=1 cl /nologo /O2 /W3 ..\\c\\test\\set-display-scale.c) || { echo "set-display-scale did not build" >&2; exit 1; }
+          set +e
+          ./out/set-display-scale.exe 200 --fit > out/set-display-scale.log 2>&1
+          scaled=$?
+          set -e
+          cat out/set-display-scale.log
+          if [ "$scaled" != 0 ] || ! grep -q "effective dpi 192" out/set-display-scale.log; then
+            echo "the display did not go to 200 %; no judged drags at 2x" >&2
+            exit 1
+          fi
+          modes="drag-left drag-top drag-topleft drag-fast drag-right drag-bottom drag-bottomright drag-topright drag-bottomleft drag-mixed drag-slow"
+          for route in dcomp; do
+            for mode in $modes; do
+              DXC_REPORT_LATENCY=1 PROBE_SAVE="out\\frames-judge2x-$route-$mode" ./out/win32_resize_probe.exe $mode > out/judge2x-$route-$mode.log 2>&1 || true
+            done
+          done
+          echo "judged drags at 200 %, one run each: mode, route, judged frames, faulty anchor, faulty see-through, followed"
+          for mode in $modes; do
+            for route in dcomp; do
+              log=out/judge2x-$route-$mode.log
+              grep -q 'probe: verdict' "$log" || { echo "judged2x $mode $route: no verdict, the probe did not finish"; continue; }
+              grep -h 'probe: dpi\|probe: mode' "$log" | head -1 | sed "s/^/  /" || true
+              anchor=$(grep -h "probe: anchor $mode judged" "$log" | sed -nE 's/.* judged ([0-9]+) faulty ([0-9]+) max shift ([0-9]+) px.*/judged=\1 anchor_faulty=\2 worst_shift_px=\3/p')
+              see=$(grep -h "probe: see-through $mode judged" "$log" | sed -nE 's/.* faulty ([0-9]+) max ([0-9]+) px.*/see_through_faulty=\1 widest_px=\2/p')
+              follow=$(grep -h "probe: follow $mode sides" "$log" | sed -nE 's/.*= ([0-9]+) %; settled worst ([0-9-]+) px; lag (.*)/followed=\1% settled=\2px lag \3/p')
+              echo "judged2x $mode $route: ${anchor:-not judged} ${see} ${follow}"
+            done
+          done
+
+      # The drag245 audit (PROBE_AUDIT, instrumentation of the probe only): per run, the first
+      # 40 frames the strip judge flags and up to 8 it passes, each as a BMP, and audit.txt with
+      # the window, client and DWM frame rects at capture, the size drawn and the judge's readings.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shared-drag245-audit-${{ matrix.os }}
+          if-no-files-found: warn
+          path: extended/window/windows-shared/out/audit-drag245-*/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-shared-resize-probe-${{ matrix.os }}
+          if-no-files-found: ignore
+          path: |
+            extended/window/windows-shared/out/probe-*.log
+            extended/window/windows-shared/out/judge-*.log
+            extended/window/windows-shared/out/judge2x-*.log
+            extended/window/windows-shared/out/set-display-scale.log
+            extended/window/windows-shared/out/frames-*/
+            extended/window/windows-shared/out/lag-probe/
+            extended/window/windows-shared/out/popup-menu.bmp
+
+  kotlin:
+    name: windows-shared Kotlin/Native (mingwX64 klib build and test)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: extended/window
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: The Kotlin names no toolkit and no Compose, and uses no reflection
+        run: |
+          if grep -rEn 'java\.awt|javax\.swing|androidx\.compose|kotlin\.reflect' windows-shared/src windows-shared/test; then
+            echo "windows-shared must name no toolkit and no Compose, and use no reflection" >&2
+            exit 1
+          fi
+
+      - name: The klib calls the C through cinterop, not by symbol name
+        run: |
+          if grep -rn '@SymbolName' windows-shared/src; then
+            echo "call the window through the cinterop bindings of cinterop/win32_window.def" >&2
+            exit 1
+          fi
+
+      # From PowerShell: the toolchain's wrapper on Windows is kotlin.bat, and run from Git
+      # Bash it would unpack with Git's tar, which reads C:\ as a remote host.
+      - name: Build
+        shell: pwsh
+        run: |
+          .\kotlin.bat build -m windows-shared
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that every window klib has a globally unique name
+        run: ./scripts/check-klib-names.sh --built .
+
+      - name: Test
+        shell: pwsh
+        run: |
+          .\kotlin.bat test -m windows-shared
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # The way a consumer takes it: org.thisisthepy.compose.window:windows-shared from the
+      # local Maven repository, beside common. Only the two modules this runner builds.
+      - name: Publish to the local repository
+        shell: pwsh
+        run: |
+          Copy-Item project.yaml project.yaml.all
+          Set-Content project.yaml "modules:`n  - common`n  - windows-shared`n"
+          .\kotlin.bat publish mavenLocal
+          $status = $LASTEXITCODE
+          Copy-Item project.yaml.all project.yaml -Force
+          if ($status -ne 0) { exit $status }
+          Get-ChildItem -Recurse "$HOME\.m2\repository\org\thisisthepy\compose\window" -Filter *.klib |
+            ForEach-Object { $_.FullName }

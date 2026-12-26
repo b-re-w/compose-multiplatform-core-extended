@@ -1,0 +1,127 @@
+# Builds and tests extended/window/windows-webview: the OS webview host on Windows, WebView2
+# (extended/window/docs/webview-host.md §6.2).
+#
+# The C++ is compiled with MSVC and linked with WebView2LoaderStatic.lib, as every application
+# that shows web content links it. The probe (c/test/win32_webview_probe.c) runs it against the
+# WebView2 runtime the runner images carry, on both generations of Windows.
+#
+# mingwX64 below is only the name of Kotlin/Native's Windows target: the klib's tests run its
+# Kotlin against a backend of their own and link none of the C, as windows-shared's do.
+name: Extended window windows-webview
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests.
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  msvc:
+    name: windows-webview C++ (MSVC compile and WebView2 probe, ${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: cmd
+        working-directory: extended/window/windows-webview
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window/windows-webview
+
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: The header declares every function the C++ exports, and nothing else
+        shell: bash
+        run: |
+          set -euo pipefail
+          exported="$(grep -hoE '^(int32_t|int64_t|void|dxc_webview \*)[ *]*dxc_webview_[a-z_]+\(' c/win32_webview.cpp |
+            sed -E 's/^.*(dxc_webview_[a-z_]+)\($/\1/' | sort -u)"
+          declared="$(grep -hoE 'dxc_webview_[a-z_]+\(' cinterop/include/dxc_webview.h | tr -d '(' | sort -u)"
+          if [[ "$exported" != "$declared" ]]; then
+            diff <(echo "$exported") <(echo "$declared") || true
+            echo "c/win32_webview.cpp and cinterop/include/dxc_webview.h disagree" >&2
+            exit 1
+          fi
+          echo "$(echo "$exported" | wc -l) functions"
+
+      - name: Fetch the WebView2 SDK
+        shell: bash
+        run: ./fetch-webview2-sdk.sh sdk
+
+      - name: Compile the host and package the static library
+        run: |
+          if not exist out mkdir out
+          cl /nologo /c /O2 /std:c++17 /GR- /EHs-c- /W3 /Isdk\include /Foout\win32_webview.obj c\win32_webview.cpp || exit /b 1
+          lib /nologo /OUT:out\dxc_win32_webview.lib out\win32_webview.obj || exit /b 1
+
+      - name: The probe, against the runtime
+        run: |
+          cl /nologo /std:c11 /W3 /Icinterop\include /Foout\ c\test\win32_webview_probe.c /Feout\win32_webview_probe.exe /link out\dxc_win32_webview.lib sdk\x64\WebView2LoaderStatic.lib user32.lib gdi32.lib ole32.lib oleaut32.lib shlwapi.lib advapi32.lib || exit /b 1
+          out\win32_webview_probe.exe || exit /b 1
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-webview-msvc-${{ matrix.os }}
+          path: |
+            extended/window/windows-webview/out/dxc_win32_webview.lib
+            extended/window/windows-webview/cinterop/include/dxc_webview.h
+
+  kotlin:
+    name: windows-webview Kotlin/Native (mingwX64 klib build and test)
+    runs-on: windows-2022
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: extended/window
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: The Kotlin names no toolkit and no Compose, and uses no reflection
+        run: |
+          if grep -rEn 'java\.awt|javax\.swing|androidx\.compose|kotlin\.reflect' windows-webview/src windows-webview/test; then
+            echo "windows-webview must name no toolkit and no Compose, and use no reflection" >&2
+            exit 1
+          fi
+
+      - name: The klib calls the C++ through cinterop, not by symbol name
+        run: |
+          if grep -rn '@SymbolName' windows-webview/src; then
+            echo "call the host through the cinterop bindings of cinterop/win32_webview.def" >&2
+            exit 1
+          fi
+
+      # From PowerShell: the toolchain's wrapper on Windows is kotlin.bat (see windows-shared).
+      - name: Build
+        shell: pwsh
+        run: |
+          .\kotlin.bat build -m windows-webview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check that every window klib has a globally unique name
+        run: ./scripts/check-klib-names.sh --built .
+
+      - name: Test
+        shell: pwsh
+        run: |
+          .\kotlin.bat test -m windows-webview
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

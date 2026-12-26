@@ -26,6 +26,15 @@ class WindowParityTest {
     }
 
     @Test
+    fun fr19_3_an_icon_buffer_is_four_bytes_a_pixel_with_no_padding() {
+        assertTrue(isIconBuffer(size = 16 * 16 * 4, width = 16, height = 16))
+        assertFalse(isIconBuffer(size = 16 * 16 * 3, width = 16, height = 16), "no alpha channel")
+        assertFalse(isIconBuffer(size = 16 * 16 * 4 + 1, width = 16, height = 16), "padded rows")
+        assertFalse(isIconBuffer(size = 0, width = 0, height = 0), "no picture")
+        assertFalse(isIconBuffer(size = 4, width = -1, height = -1))
+    }
+
+    @Test
     fun fr19_3_the_dock_icon_waits_for_the_asset_and_is_put_on_once() {
         var arrived: String? = null
         val applied = ArrayList<String>()
@@ -108,5 +117,41 @@ class WindowParityTest {
         assertNull(FakePasteboard("").pasteText(), "an empty string is not a paste")
         assertFalse(FakePasteboard().hasText())
         assertFalse(FakePasteboard(null).apply { copyText(null) }.hasText(), "null clears")
+    }
+
+    /**
+     * #401: the four trackpad gestures of docs/trackpad-pan.md ("Parity"), as AppKit reports them
+     * at scale 1. win32_shared_test.c runs the same four through win32_pan.h, as DirectManipulation
+     * reports them, and expects these same records, so a pan reads the same on macOS and Windows.
+     */
+    @Test
+    fun the_four_trackpad_gestures_give_the_records_windows_gives() {
+        val start = WindowEvent.PAN_START to Pair(0f, 0f)
+        val end = WindowEvent.PAN_END to Pair(0f, 0f)
+        val move = WindowEvent.PAN_MOVE to Pair(0f, 40f)
+        fun gesture(vararg events: Triple<Int, Int, Double>): List<Pair<Int, Pair<Float, Float>>> {
+            var panning = false
+            val records = ArrayList<Pair<Int, Pair<Float, Float>>>()
+            for ((phase, momentum, dy) in events) {
+                val result = appKitScroll(panning, phase, momentum, true, 0.0, dy, 1.0)
+                panning = result.panning
+                result.steps.forEach { records += it.kind to Pair(it.x, it.y) }
+            }
+            return records
+        }
+        val began = Triple(AppKitPhase.BEGAN, AppKitPhase.NONE, 0.0)
+        val moved = Triple(AppKitPhase.CHANGED, AppKitPhase.NONE, -40.0)
+        val rested = Triple(AppKitPhase.STATIONARY, AppKitPhase.NONE, 0.0)
+        val lifted = Triple(AppKitPhase.ENDED, AppKitPhase.NONE, 0.0)
+        val momentum = listOf(AppKitPhase.BEGAN, AppKitPhase.CHANGED, AppKitPhase.ENDED)
+            .map { Triple(AppKitPhase.NONE, it, -25.0) }
+        // 1. Down, move 3 x 40, lift.
+        assertEquals(listOf(start, move, move, move, end), gesture(began, moved, moved, moved, lifted))
+        // 2. Down, rest, lift with no move.
+        assertEquals(listOf(start, end), gesture(began, rested, lifted))
+        // 3. Down, move, lift, momentum.
+        assertEquals(listOf(start, move, end), gesture(began, moved, lifted, *momentum.toTypedArray()))
+        // 4. Two gestures in a row.
+        assertEquals(listOf(start, move, end, start, move, end), gesture(began, moved, lifted, began, moved, lifted))
     }
 }

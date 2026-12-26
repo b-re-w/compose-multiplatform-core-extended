@@ -8,30 +8,51 @@
 # hand them over as a WindowSurface.
 product:
   type: lib
-  platforms: [ jvm, macosArm64 ]
+  platforms: [ jvm, macosArm64, linuxX64, linuxArm64 ]
+
+# Compose's compiler plugin through the template rather than `compose: enabled`, which would add
+# JetBrains' runtime and components-resources and with them JetBrains' Compose next to the fork's.
+apply:
+  - ../compose.module-template.yaml
 
 dependencies:
   - ../common
-  - $compose.runtime
-  - $compose.foundation
-  - $compose.ui
+  - org.thisisthepy.compose.runtime:runtime:1.13.0-rc01-ext.2
+  # This fork's Compose, not JetBrains': a consumer that links this module also links the
+  # fork's foundation and UI, and two copies of the same classes under different groups are
+  # not something a resolver can merge. Published to the local Maven repository first by
+  # extended/compose/publish-local.sh. The runtime is the fork's too, a stub with no classes
+  # that points at androidx.compose.runtime.
+  - org.thisisthepy.compose.foundation:foundation:1.13.0-rc01-ext.2
+  - org.thisisthepy.compose.ui:ui:1.13.0-rc01-ext.2
+  # Escape as the back gesture, which closes a popup or a menu (SceneBackInput). The UI uses the
+  # library at run time only, so naming its types takes it here; the version is the UI's own.
+  - androidx.navigationevent:navigationevent:1.0.1
 
 test-dependencies:
   - $kotlin.test
 
-# The JVM tests make a real scene, which loads skia's native library. The library ships in
-# the desktop runtime for the machine running the tests; the module itself never uses it.
+# The JVM tests make a real scene, which loads skia's native library. It ships in skiko's
+# runtime jar for each system, and skiko loads the one for the machine running the tests; the
+# module itself never uses it. Named directly rather than through compose.desktop.currentOs,
+# which is JetBrains' desktop module and would bring JetBrains' Compose UI next to the fork's.
 test-dependencies@jvm:
-  - $compose.desktop.currentOs
+  - org.jetbrains.skiko:skiko-awt-runtime-macos-arm64:0.156.1
+  - org.jetbrains.skiko:skiko-awt-runtime-macos-x64:0.156.1
+  - org.jetbrains.skiko:skiko-awt-runtime-linux-x64:0.156.1
+  - org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.156.1
 
 settings:
-  compose:
-    enabled: true
+  jvm:
+    jdk:
+      version: 21
+    # Class files for Java 11 (major 55), as the fork's Compose; the JDK above only compiles.
+    release: 11
   publishing:
     enabled: true
     group: org.thisisthepy.compose.window
     artifactId: scene
-    version: 0.1.0
+    version: 1.13.0-rc01-ext.2
   kotlin:
     # The klib takes its Maven coordinates as its unique_name, like the other window modules.
     freeCompilerArgs:
@@ -43,6 +64,39 @@ test-settings:
     freeCompilerArgs:
       - -module-name
       - org.thisisthepy.compose.window:scene-test
+
+# Link GL, fontconfig and freetype for Linux tests
+test-settings@linuxX64:
+  kotlin:
+    freeCompilerArgs:
+      - -module-name
+      - org.thisisthepy.compose.window:scene-test
+      - -linker-option
+      - -L/usr/lib/x86_64-linux-gnu
+      - -linker-option
+      - -L/usr/lib64
+      - -linker-option
+      - -lGL
+      - -linker-option
+      - -lfontconfig
+      - -linker-option
+      - -lfreetype
+
+test-settings@linuxArm64:
+  kotlin:
+    freeCompilerArgs:
+      - -module-name
+      - org.thisisthepy.compose.window:scene-test
+      - -linker-option
+      - -L/usr/lib/aarch64-linux-gnu
+      - -linker-option
+      - -lGL
+      - -linker-option
+      - -lEGL
+      - -linker-option
+      - -lfontconfig
+      - -linker-option
+      - -lfreetype
 
 repositories:
   - id: mavenLocal

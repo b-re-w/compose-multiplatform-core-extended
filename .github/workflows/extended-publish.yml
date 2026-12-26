@@ -1,0 +1,710 @@
+# Publishes this fork from a release tag to Maven Central through the Sonatype Central Portal.
+#
+# Two modes, one set of jobs:
+# - dry run (the CI workflow, or a manual run with no tag): builds the same, and checks both
+#   the dev bundle and the Central bundle, signed with a key made in the job and thrown away
+#   after. Nothing is uploaded; the Central bundle is kept as a workflow artifact.
+# - release (a tag v<version>, or a manual run naming one): the Central bundle, signed with
+#   the release key, uploaded to the Central Portal. The tag must sit on a merge commit on
+#   extended's first-parent line and name the version gradle.properties gives: merging into
+#   extended is the release, and that merge is the owner's.
+#
+# The build is the fork's own: publish-local.sh for Compose (through .github/actions/fork-compose,
+# whose cache this shares with the window workflows), Amper for the window modules and the design
+# systems, build-skiko-awt.sh for skiko-awt. The bundle tool only reads the local repositories
+# they write.
+#
+# The design systems (extended/design-systems, org.thisisthepy.compose.designsystem) are built
+# against this fork's Compose at the version being published, which no public repository has yet
+# during a release. Their job therefore runs after the builds, on macOS (every one of their
+# targets compiles there), with the three Compose repositories the builds left merged into its
+# local Maven repository, so each of their targets resolves the fork's Compose from them.
+#
+# Every target upstream Compose Multiplatform publishes is built, on the host that can:
+# macOS builds the Apple targets (macOS, iOS, tvOS, watchOS), the desktop JVM and mingwX64 (with
+# skiko for it) and writes the roots, which list every target; Linux builds linuxX64 and
+# linuxArm64; a third job builds JavaScript and Wasm. extended/publish/check_targets.py then
+# holds the bundle to the catalogue in buildSrc (JetBrainsPublication.kt) and to
+# extended/COORDINATES.md, and fails the run when a coordinate, or a target not left out (below),
+# is missing.
+#
+# What a release carries is less than what is built (Sonatype counts every file and byte a
+# namespace uploads each month, and a version on Central is never replaced): the targets in
+# CENTRAL_SKIP_TARGETS below are built, because the libraries' shared metadata names them, and
+# left out of the bundle (central_bundle.py stage --skip-target), so the roots offer only the
+# targets someone consumes; and each file gets the .md5 and .sha1 Central requires, not .sha256
+# and .sha512. A dispatch with all_targets set publishes every target. Only a release tag or a
+# dispatch starts this workflow (extended/publish/check_publish_triggers.py, run by the plan
+# job, fails it otherwise), and a dispatch without a tag uploads nothing.
+#
+# Secrets a release reads (dry runs read none):
+#   MAVEN_GPG_PRIVATE_KEY   the signing key, ASCII armoured (gpg --armor --export-secret-keys)
+#   MAVEN_GPG_PASSPHRASE    its passphrase
+#   CENTRAL_TOKEN_USERNAME  the Central Portal user token's username half
+#   CENTRAL_TOKEN_PASSWORD  the Central Portal user token's password half
+# The Central upload runs in the environment maven-central, where required reviewers can be set.
+name: Extended publish
+
+on:
+  push:
+    tags:
+    - v*-ext.*
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish (v1.11.1-ext.N). Empty runs the dry run
+          on the chosen branch.
+        required: false
+        default: ''
+      publishing_type:
+        description: USER_MANAGED waits in the Central Portal for someone to press
+          Publish; AUTOMATIC publishes once validated.
+        type: choice
+        options:
+        - USER_MANAGED
+        - AUTOMATIC
+        default: USER_MANAGED
+      all_targets:
+        description: Publish every target the build makes, CENTRAL_SKIP_TARGETS included.
+        type: boolean
+        default: false
+  workflow_call:
+    inputs:
+      tag:
+        description: Release tag to publish (v1.11.1-ext.N). Empty runs the dry run
+          on the chosen branch.
+        required: false
+        default: ''
+        type: string
+      publishing_type:
+        description: USER_MANAGED waits in the Central Portal for someone to press
+          Publish; AUTOMATIC publishes once validated.
+        type: string
+        default: USER_MANAGED
+      all_targets:
+        description: Publish every target the build makes, CENTRAL_SKIP_TARGETS included.
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.event_name == 'push' && format('publish-{0}', github.ref) || (github.workflow == 'CI' && format('called-extended-publish-{0}', github.run_id) || 'dev-ci') }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
+  # Targets built and left out of the bundle (fork owner, 2026-11-21). With js they were 3,810
+  # of the 17,844 files 1.11.1-ext.5 uploaded. The fork is a drop-in for upstream Compose
+  # Multiplatform (#325), so no target upstream publishes the UI stack for is left out:
+  # extended/publish/check_skip_targets.py fails the plan job on one. all_targets publishes them.
+  CENTRAL_SKIP_TARGETS: >-
+    tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64
+  # Every coordinate the bundle must carry. The check also follows every dependency and
+  # variant the bundle names, so this list is the roots, not the closure.
+  REQUIRED: >-
+    org.thisisthepy.compose.runtime:runtime
+    org.thisisthepy.compose.ui:ui
+    org.thisisthepy.compose.foundation:foundation
+    org.thisisthepy.compose.material3:material3
+    org.thisisthepy.compose.material:material
+    org.thisisthepy.compose.material:material-icons-core
+    org.thisisthepy.compose.desktop:desktop
+    org.thisisthepy.compose.ui:ui-test-junit4
+    org.thisisthepy.compose.window:common
+    org.thisisthepy.compose.window:scene
+    org.thisisthepy.compose.window:native-macos
+    org.thisisthepy.compose.window:apple-webview
+    org.thisisthepy.compose.window:linux-webview
+    org.thisisthepy.compose.window:android-webview
+    org.thisisthepy.compose.window:native-linux
+    org.thisisthepy.compose.window:graalvm-macos
+    org.thisisthepy.compose.window:graalvm-linux
+    org.thisisthepy.compose.window:graalvm-windows
+    org.thisisthepy.compose.window:graalvm-webview
+    org.thisisthepy.compose.skiko:skiko-awt
+    org.thisisthepy.compose.designsystem:designsystem
+    org.thisisthepy.compose.designsystem:designsystem-liquid-glass
+    org.thisisthepy.compose.designsystem:designsystem-material3
+    org.thisisthepy.compose.designsystem:designsystem-cupertino
+    org.thisisthepy.compose.designsystem:designsystem-fluent
+    org.thisisthepy.compose.designsystem:designsystem-gnome
+    org.thisisthepy.compose.designsystem:designsystem-breeze
+    org.thisisthepy.compose.designsystem:designsystem-deepin
+
+jobs:
+  plan:
+    name: Decide the mode
+    runs-on: ubuntu-24.04
+    outputs:
+      central: ${{ steps.plan.outputs.central }}
+      dev: ${{ steps.plan.outputs.dev }}
+      release: ${{ steps.plan.outputs.release }}
+      ref: ${{ steps.plan.outputs.ref }}
+      version: ${{ steps.plan.outputs.version }}
+      suffix: ${{ steps.plan.outputs.suffix }}
+      skip: ${{ steps.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          # check_targets_test.py reads the design systems' project.yaml and module.yaml files;
+          # central-bundle.test.sh runs extended/skiko/repoint-desktop-skiko.py.
+          sparse-checkout: |
+            .github/workflows
+            extended/publish
+            extended/skiko
+            extended/COORDINATES.md
+            extended/design-systems
+            buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build
+            gradle.properties
+          sparse-checkout-cone-mode: false
+
+      - name: Test the trigger check
+        run: python3 -I extended/publish/tests/check_publish_triggers_test.py
+
+      - name: No branch push, pull request or schedule starts a publish
+        run: python3 -I extended/publish/check_publish_triggers.py .github/workflows
+
+      - name: Test the bundle tool
+        run: extended/publish/tests/central-bundle.test.sh
+
+      - name: Test the target check
+        run: python3 -I extended/publish/tests/check_targets_test.py
+
+      - name: Test the skipped-targets check
+        run: python3 -I extended/publish/tests/check_skip_targets_test.py
+
+      - name: A release leaves out no target of the Compose UI stack
+        run: python3 -I extended/publish/check_skip_targets.py .github/workflows/extended-publish.yml
+
+      - name: Work out the mode, the ref and the version
+        id: plan
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          ALL_TARGETS: ${{ inputs.all_targets && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          read_version() { sed -n 's/^jetbrains\.publication\.version\.COMPOSE=//p'; }
+          if [[ "$ALL_TARGETS" == true ]]; then
+            echo "every target is published"
+            echo "skip=" >> "$GITHUB_OUTPUT"
+          else
+            echo "left out: $CENTRAL_SKIP_TARGETS"
+            echo "skip=$CENTRAL_SKIP_TARGETS" >> "$GITHUB_OUTPUT"
+          fi
+          tag=""
+          if [[ "$EVENT" == push && "$GITHUB_REF" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+          elif [[ "$EVENT" == push ]]; then
+            echo "::error::a push to $GITHUB_REF started this workflow; only a release tag or a dispatch publishes"
+            exit 1
+          elif [[ "$EVENT" == workflow_dispatch && -n "$INPUT_TAG" ]]; then
+            tag="$INPUT_TAG"
+          fi
+          suffix="-dev.$(git rev-parse --short=10 "$GITHUB_SHA")"
+          if [[ -z "$tag" ]]; then
+            version="$(read_version < gradle.properties)"
+            echo "dry run of $GITHUB_SHA at $version, and as <version>$suffix"
+            { echo "central=true"; echo "dev=true"; echo "release=false"; echo "ref=$GITHUB_SHA"
+              echo "version=$version"; echo "suffix=$suffix"; } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git fetch --quiet --force origin "refs/tags/$tag:refs/tags/$tag" extended
+          commit="$(git rev-parse "refs/tags/$tag^{commit}")"
+          parents="$(git rev-list --parents -n 1 "$commit" | wc -w)"
+          if [[ "$parents" -ne 3 ]]; then
+            echo "::error::$tag is on $commit, which is not a merge commit; a release is the merge into extended"
+            exit 1
+          fi
+          # No -q: grep -q exits on the first match, rev-list then dies of SIGPIPE (141)
+          # and pipefail fails the check whenever the tag is on extended's head.
+          if ! git rev-list --first-parent origin/extended | grep -x "$commit" >/dev/null; then
+            echo "::error::$tag is on $commit, which is not on extended's first-parent line"
+            exit 1
+          fi
+          version="$(git show "$commit:gradle.properties" | read_version)"
+          if [[ "$tag" != "v$version" ]]; then
+            echo "::error::$tag does not name the version gradle.properties gives at $commit ($version)"
+            exit 1
+          fi
+          echo "release $tag: $commit at $version"
+          { echo "central=true"; echo "dev=false"; echo "release=true"; echo "ref=$commit"
+            echo "version=$version"; echo "suffix="; } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build the publications (${{ matrix.name }})
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The macOS build is staged first, so where both publish a module its copy wins:
+          # its Compose and window roots list every target, the Linux ones only Linux.
+          # mingwX64 is last in the list: publish-local.sh publishes it after skiko for it is
+          # built (.github/actions/fork-compose), and its run writes the roots again, with the
+          # Windows target in them.
+          # macOS compiles and publishes only, so on the x86_64 image with the Xcode setup-xcode
+          # selects (26.3): Kotlin/Native builds every Apple target and mingwX64 from there, and
+          # the arm64 runners are short (this cell ran only on the tenth attempt of the ext.1
+          # release, 47101633613; extended/compose/tests/macos_runners_test.py).
+          - os: macos-15-intel
+            name: macos
+            modules: "common scene native/macos apple-webview linux-webview android-webview graalvm/graalvm-macos graalvm/graalvm-linux graalvm/graalvm-windows graalvm/graalvm-webview"
+            compose: "desktop macosArm64 iosArm64 iosSimulatorArm64 tvosArm64 tvosSimulatorArm64 watchosArm64 watchosArm32 watchosSimulatorArm64 mingwX64"
+            all-roots: true
+            timeout: 360
+          - os: ubuntu-24.04
+            name: linux
+            modules: "common scene"
+            compose: "desktop linuxX64 linuxArm64"
+            linux: true
+            timeout: 300
+          # JavaScript and Wasm build on any host; the roots that list them are macOS's.
+          - os: ubuntu-24.04
+            name: web
+            modules: ""
+            compose: "js wasmJs"
+            disk: true
+            timeout: 300
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: ${{ matrix.timeout }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          sparse-checkout: |
+            extended/window
+            extended/publish
+            .github/actions
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The image's default Xcode lacks the iOS 26 SDK the UIKit code uses.
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        uses: ./.github/actions/setup-xcode
+
+      - name: Free disk space
+        if: ${{ matrix.linux || matrix.disk }}
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost \
+            /opt/hostedtoolcache/CodeQL /usr/share/swift /usr/local/share/powershell \
+            /usr/local/lib/node_modules /usr/local/julia* /opt/microsoft /opt/google
+          df -h /
+
+      - name: Install the X11, GL, fontconfig and FreeType development libraries
+        if: ${{ matrix.linux }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libx11-dev libxext-dev libgl1-mesa-dev \
+            libfontconfig1-dev libfreetype6-dev
+
+      - name: This fork's Compose
+        uses: ./.github/actions/fork-compose
+        with:
+          targets: ${{ matrix.compose }}
+          all-roots: ${{ matrix.all-roots || false }}
+          all-modules: true
+
+      - name: The scene for this runner's platforms (macOS)
+        if: runner.os == 'macOS'
+        working-directory: extended/window
+        shell: bash
+        run: |
+          perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ jvm, macosArm64 ]/m' scene/module.yaml
+          grep -q '^  platforms: \[ jvm, macosArm64 \]$' scene/module.yaml
+
+      - name: The scene as a JVM and Linux module on this runner
+        if: ${{ matrix.linux }}
+        working-directory: extended/window
+        shell: bash
+        run: |
+          perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ jvm, linuxX64, linuxArm64 ]/m' scene/module.yaml
+          grep -q '^  platforms: \[ jvm, linuxX64, linuxArm64 \]$' scene/module.yaml
+
+      - name: Publish the window modules
+        if: ${{ matrix.modules }}
+        working-directory: extended/window
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp project.yaml project.yaml.all
+          printf 'modules:\n' > project.yaml
+          for m in ${{ matrix.modules }}; do printf '  - %s\n' "$m" >> project.yaml; done
+          ./kotlin publish mavenLocal
+          cp project.yaml.all project.yaml
+
+      - name: Publish native/linux
+        if: ${{ matrix.linux }}
+        working-directory: extended/window
+        run: ./scripts/publish-native-linux.sh
+
+      - name: Keep what this runner published
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/repo/org"
+          cp -R ~/.m2/repository/org/thisisthepy "$RUNNER_TEMP/repo/org/"
+          find "$RUNNER_TEMP/repo" -name '*.pom' | sed "s|$RUNNER_TEMP/repo/||" | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repo-${{ matrix.name }}
+          path: ${{ runner.temp }}/repo
+          retention-days: 7
+
+  design-systems:
+    name: Build the design systems
+    needs: [ plan, build ]
+    # Compiles and publishes to the local repository only: on the x86_64 image, which has the
+    # Xcode setup-xcode selects (26.3). Kotlin/Native builds every Apple target from there, and the
+    # arm64 runners are short (the ext.1 release waited eleven attempts for one here, 47101633613;
+    # extended/compose/tests/macos_runners_test.py).
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          sparse-checkout: |
+            extended/design-systems
+            .github/actions/setup-xcode
+
+      # The image's default Xcode lacks the iOS 26 SDK the UIKit code uses.
+      - name: Select Xcode
+        uses: ./.github/actions/setup-xcode
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: The version line
+        run: extended/design-systems/scripts/check-version.sh
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: repo-*
+          path: ${{ runner.temp }}/repos
+
+      # The macOS copy last, so where two runners wrote the same file its roots (which list
+      # every target) win, as they do in the bundle.
+      - name: The fork's Compose in the local Maven repository
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.m2/repository
+          for runner in linux web macos; do
+            [[ -d "$RUNNER_TEMP/repos/repo-$runner/org" ]] || { echo "::error::no repo-$runner"; exit 1; }
+            cp -R "$RUNNER_TEMP/repos/repo-$runner/org" ~/.m2/repository/
+          done
+          ls ~/.m2/repository/org/thisisthepy/compose
+
+      - name: Publish the design systems
+        working-directory: extended/design-systems
+        run: ./kotlin publish mavenLocal
+
+      - name: Keep what it published
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/repo/org/thisisthepy/compose"
+          cp -R ~/.m2/repository/org/thisisthepy/compose/designsystem "$RUNNER_TEMP/repo/org/thisisthepy/compose/"
+          find "$RUNNER_TEMP/repo" -name '*.pom' | sed "s|$RUNNER_TEMP/repo/||" | sort
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repo-design-systems
+          path: ${{ runner.temp }}/repo
+          retention-days: 7
+
+  skiko-awt:
+    name: Build skiko-awt
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          sparse-checkout: extended/skiko
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Build and publish skiko-awt
+        run: ./extended/skiko/build-skiko-awt.sh "$RUNNER_TEMP/skiko-awt"
+
+      - name: Keep what it published
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/repo/org"
+          if [[ -d ~/.m2/repository/org/thisisthepy ]]; then
+            cp -R ~/.m2/repository/org/thisisthepy "$RUNNER_TEMP/repo/org/"
+          else
+            echo "::warning::build-skiko-awt.sh published nothing under org.thisisthepy; Central refuses org.jetbrains.skiko"
+          fi
+          touch "$RUNNER_TEMP/repo/.keep"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repo-skiko-awt
+          path: ${{ runner.temp }}/repo
+          include-hidden-files: true
+          retention-days: 7
+
+  bundle:
+    name: Check the bundles
+    needs: [ plan, build, design-systems, skiko-awt ]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      DEV: ${{ needs.plan.outputs.dev }}
+      CENTRAL: ${{ needs.plan.outputs.central }}
+      RELEASE: ${{ needs.plan.outputs.release }}
+      VERSION: ${{ needs.plan.outputs.version }}
+      SUFFIX: ${{ needs.plan.outputs.suffix }}
+      SKIP: ${{ needs.plan.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          # Cone mode: extended/COORDINATES.md comes with the files beside extended/publish.
+          sparse-checkout: |
+            extended/publish
+            extended/design-systems
+            extended/skiko
+            buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: repo-*
+          path: ${{ runner.temp }}/repos
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.4.0'
+          cache-read-only: true
+
+      # The consumer resolves one window module per platform, and through them the fork's
+      # Compose, from the bundle alone, and fails on any fork version without the suffix it is
+      # given and on any JetBrains Compose module that carries classes.
+      - name: Write the consumer check
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/consume.sh" <<'SH'
+          set -euo pipefail
+          staging="$1" suffix="$2"
+          coordinate() {
+            local dir
+            dir="$(find "$staging/org/thisisthepy/compose/window/$1" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+            [[ -n "$dir" ]] || { echo "::error::no $1 in the bundle" >&2; exit 1; }
+            echo "org.thisisthepy.compose.window:$1:$(basename "$dir")"
+          }
+          design="$(find "$staging/org/thisisthepy/compose/designsystem/designsystem-material3" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+          [[ -n "$design" ]] || { echo "::error::no designsystem-material3 in the bundle" >&2; exit 1; }
+          gradle --no-daemon --no-configuration-cache -p extended/publish/consumer checkResolution \
+            "-Pbundle=$staging" "-Psuffix=$suffix" \
+            "-Pjvm=$(coordinate scene)" "-PlinuxX64=$(coordinate native-linux)" \
+            "-PdesignSystem=org.thisisthepy.compose.designsystem:designsystem-material3:$(basename "$design")"
+          SH
+
+      - name: Stage the dev build
+        if: env.DEV == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          skip_args=()
+          for target in $SKIP; do skip_args+=(--skip-target "$target"); done
+          python3 -I extended/publish/central_bundle.py stage ${skip_args[@]+"${skip_args[@]}"} \
+            --from "$RUNNER_TEMP/repos/repo-macos" \
+            --from "$RUNNER_TEMP/repos/repo-linux" \
+            --from "$RUNNER_TEMP/repos/repo-web" \
+            --from "$RUNNER_TEMP/repos/repo-design-systems" \
+            --from "$RUNNER_TEMP/repos/repo-skiko-awt" \
+            --out "$RUNNER_TEMP/dev" \
+            --project thisisthepy/compose-multiplatform-core-extended \
+            --dev-suffix="$SUFFIX"
+          # Compose's desktop modules ask for JetBrains' skiko, which brings JetBrains' skiko-awt;
+          # point them at this fork's, so a consumer gets one.
+          python3 -I extended/skiko/repoint-desktop-skiko.py "$RUNNER_TEMP/dev" --require
+          python3 -I extended/publish/central_bundle.py sign "$RUNNER_TEMP/dev" --checksums-only
+
+      - name: Check the dev build
+        if: env.DEV == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          req_args=()
+          for coordinate in $REQUIRED; do
+            # skiko-awt reaches org.thisisthepy with the one-version-line change; until then a
+            # dev build goes out without it rather than not at all.
+            if [[ "$coordinate" == *:skiko-awt && ! -d "$RUNNER_TEMP/dev/org/thisisthepy/compose/skiko" ]]; then
+              echo "::warning::skiko-awt is not under org.thisisthepy yet; this dev build leaves it out"
+              continue
+            fi
+            req_args+=(--require "$coordinate")
+          done
+          python3 -I extended/publish/central_bundle.py validate "$RUNNER_TEMP/dev" \
+            --dev="$SUFFIX" --unsigned "${req_args[@]}"
+
+      - name: Every upstream target and coordinate is in the dev build
+        if: env.DEV == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          skip_args=()
+          for target in $SKIP; do skip_args+=(--skip-target "$target"); done
+          python3 -I extended/publish/check_targets.py "$RUNNER_TEMP/dev" ${skip_args[@]+"${skip_args[@]}"} \
+            --catalog buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt \
+            --platforms buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/ComposePlatforms.kt \
+            --coordinates extended/COORDINATES.md \
+            --amper-project extended/design-systems
+
+      - name: Resolve the dev build from a consumer
+        if: env.DEV == 'true'
+        run: bash "$RUNNER_TEMP/consume.sh" "$RUNNER_TEMP/dev" "$SUFFIX"
+
+      - uses: actions/upload-artifact@v4
+        if: env.DEV == 'true'
+        with:
+          name: dev-repository
+          path: ${{ runner.temp }}/dev
+          retention-days: 3
+
+      - name: Stage the Central bundle
+        if: env.CENTRAL == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          skip_args=()
+          for target in $SKIP; do skip_args+=(--skip-target "$target"); done
+          python3 -I extended/publish/central_bundle.py stage ${skip_args[@]+"${skip_args[@]}"} \
+            --from "$RUNNER_TEMP/repos/repo-macos" \
+            --from "$RUNNER_TEMP/repos/repo-linux" \
+            --from "$RUNNER_TEMP/repos/repo-web" \
+            --from "$RUNNER_TEMP/repos/repo-design-systems" \
+            --from "$RUNNER_TEMP/repos/repo-skiko-awt" \
+            --out "$RUNNER_TEMP/staging" \
+            --project thisisthepy/compose-multiplatform-core-extended
+          python3 -I extended/skiko/repoint-desktop-skiko.py "$RUNNER_TEMP/staging" --require
+
+      - name: A signing key for this run only
+        if: env.CENTRAL == 'true' && env.RELEASE != 'true'
+        run: |
+          echo "GNUPGHOME=$RUNNER_TEMP/gnupg" >> "$GITHUB_ENV"
+          extended/publish/throwaway-key.sh "$RUNNER_TEMP/gnupg"
+
+      - name: The release signing key
+        if: env.RELEASE == 'true'
+        env:
+          MAVEN_GPG_PRIVATE_KEY: ${{ secrets.MAVEN_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          [[ -n "$MAVEN_GPG_PRIVATE_KEY" ]] || { echo "::error::the MAVEN_GPG_PRIVATE_KEY secret is not set"; exit 1; }
+          mkdir -m 700 "$RUNNER_TEMP/gnupg"
+          echo "GNUPGHOME=$RUNNER_TEMP/gnupg" >> "$GITHUB_ENV"
+          GNUPGHOME="$RUNNER_TEMP/gnupg" gpg --batch --import <<< "$MAVEN_GPG_PRIVATE_KEY"
+
+      - name: Sign and checksum
+        if: env.CENTRAL == 'true'
+        env:
+          GPG_PASSPHRASE: ${{ needs.plan.outputs.release == 'true' && secrets.MAVEN_GPG_PASSPHRASE || '' }}
+        run: python3 -I extended/publish/central_bundle.py sign "$RUNNER_TEMP/staging"
+
+      - name: Check the Central bundle as Central would
+        if: env.CENTRAL == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          req_args=()
+          for coordinate in $REQUIRED; do req_args+=(--require "$coordinate"); done
+          python3 -I extended/publish/central_bundle.py validate "$RUNNER_TEMP/staging" \
+            --version "$VERSION" --verify-signatures "${req_args[@]}"
+
+      - name: Every upstream target and coordinate is in the Central bundle
+        if: env.CENTRAL == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          skip_args=()
+          for target in $SKIP; do skip_args+=(--skip-target "$target"); done
+          python3 -I extended/publish/check_targets.py "$RUNNER_TEMP/staging" ${skip_args[@]+"${skip_args[@]}"} \
+            --catalog buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/JetBrainsPublication.kt \
+            --platforms buildSrc-fork/public/src/main/kotlin/org/jetbrains/androidx/build/ComposePlatforms.kt \
+            --coordinates extended/COORDINATES.md \
+            --amper-project extended/design-systems
+
+      - name: Resolve the Central bundle from a consumer
+        if: env.CENTRAL == 'true'
+        run: bash "$RUNNER_TEMP/consume.sh" "$RUNNER_TEMP/staging" "$VERSION"
+
+      - name: Zip the Central bundle
+        if: env.CENTRAL == 'true'
+        run: python3 -I extended/publish/central_bundle.py zip "$RUNNER_TEMP/staging" "$RUNNER_TEMP/central-bundle.zip"
+
+      - uses: actions/upload-artifact@v4
+        if: env.CENTRAL == 'true'
+        with:
+          name: central-bundle
+          path: ${{ runner.temp }}/central-bundle.zip
+          retention-days: 14
+
+  upload:
+    name: Upload to the Central Portal
+    needs: [ plan, bundle ]
+    if: needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    # Required reviewers can be set on this environment, so even a pushed tag waits for a
+    # person before anything reaches Central.
+    environment: maven-central
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+          sparse-checkout: extended/publish
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: central-bundle
+          path: ${{ runner.temp }}
+
+      - name: Upload
+        env:
+          CENTRAL_TOKEN_USERNAME: ${{ secrets.CENTRAL_TOKEN_USERNAME }}
+          CENTRAL_TOKEN_PASSWORD: ${{ secrets.CENTRAL_TOKEN_PASSWORD }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          TYPE: ${{ inputs.publishing_type || 'USER_MANAGED' }}
+        run: |
+          extended/publish/central-upload.sh "$RUNNER_TEMP/central-bundle.zip" \
+            "compose-multiplatform-core-extended $VERSION" "$TYPE"

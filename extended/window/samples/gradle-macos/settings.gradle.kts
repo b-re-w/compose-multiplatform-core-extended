@@ -7,11 +7,10 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositories {
-        // The window modules: `./kotlin publish mavenLocal` in extended/window.
-        mavenLocal()
-        // Compose and Material 3 for macosArm64, as JetBrains publishes them.
         mavenCentral()
         google()
+        // A build of the fork's own, published with extended/compose/publish-local.sh.
+        mavenLocal()
     }
 }
 rootProject.name = "gradle-macos"

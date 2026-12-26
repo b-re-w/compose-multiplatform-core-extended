@@ -1,7 +1,7 @@
 Subject: Add a mingwX64 target that builds only the Kotlin half of skiko
 
-skiko publishes no Kotlin/Native target for Windows. This adds one, with three
-changes and a stub:
+skiko publishes no Kotlin/Native target for Windows. This adds one, for skiko
+0.156.1 (v0.156.1, 16bca5be), with two build changes and two in the sources:
 
 - build.gradle.kts declares mingwX64 behind skiko.native.mingw.enabled. It does
   not go through configureNativeTarget, because that compiles the C++ bridges
@@ -9,9 +9,9 @@ changes and a stub:
   bridges have to match the MSVC ABI of the prebuilt Windows Skia and the
   MinGW toolchain cannot produce that, so the klib carries Kotlin only and the
   bridges are compiled with MSVC elsewhere.
-- The SymbolNameIsInternal opt-in, which was applied only when another native
-  target was enabled, is applied for this one too.
-- sourceHierarchy.kt puts a mingw group beside linux under native.
+- buildSrc's context/sourceHierarchy.kt puts a mingw group beside linux under
+  native. (skiko applies the SymbolNameIsInternal opt-in to every native
+  compile now, so this target needs nothing for it.)
 - Resources.native.kt: ftell returns C long, which is 32 bits on Windows and 64
   bits on every other native target, so its result is widened where it is
   read.
@@ -20,10 +20,10 @@ changes and a stub:
 
 ---
 diff --git a/skiko/build.gradle.kts b/skiko/build.gradle.kts
-index 3961ddc..9f2b753 100644
+index 5d248a7..7d6dd87 100644
 --- a/skiko/build.gradle.kts
 +++ b/skiko/build.gradle.kts
-@@ -155,6 +155,13 @@ kotlin {
+@@ -338,6 +338,13 @@ kotlin {
          skikoProjectContext.configureNativeTarget(OS.Linux, Arch.X64, linuxX64())
          skikoProjectContext.configureNativeTarget(OS.Linux, Arch.Arm64, linuxArm64())
      }
@@ -37,20 +37,11 @@ index 3961ddc..9f2b753 100644
      if (supportNativeIosArm64) {
          skikoProjectContext.configureNativeTarget(OS.IOS, Arch.Arm64, iosArm64())
      }
-@@ -221,7 +228,7 @@ kotlin {
-         implementation(kotlin("test-wasm-js"))
-     }
- 
--    if (supportAnyNative) {
-+    if (supportAnyNative || findProperty("skiko.native.mingw.enabled") == "true") {
-         sourceSets.all {
-             // Really ugly, see https://youtrack.jetbrains.com/issue/KT-46649 why it is required,
-             // note that setting it per source set still keeps it unset in commonized source sets.
-diff --git a/skiko/buildSrc/src/main/kotlin/sourceHierarchy.kt b/skiko/buildSrc/src/main/kotlin/sourceHierarchy.kt
-index 19e138b..d1b1938 100644
---- a/skiko/buildSrc/src/main/kotlin/sourceHierarchy.kt
-+++ b/skiko/buildSrc/src/main/kotlin/sourceHierarchy.kt
-@@ -36,6 +36,10 @@ val skikoSourceSetHierarchyTemplate = KotlinHierarchyTemplate {
+diff --git a/skiko/buildSrc/src/main/kotlin/org/jetbrains/skiko/build/context/sourceHierarchy.kt b/skiko/buildSrc/src/main/kotlin/org/jetbrains/skiko/build/context/sourceHierarchy.kt
+index d839b03..919379f 100644
+--- a/skiko/buildSrc/src/main/kotlin/org/jetbrains/skiko/build/context/sourceHierarchy.kt
++++ b/skiko/buildSrc/src/main/kotlin/org/jetbrains/skiko/build/context/sourceHierarchy.kt
+@@ -38,6 +38,10 @@ val skikoSourceSetHierarchyTemplate = KotlinHierarchyTemplate {
                  withLinux()
              }
  

@@ -17,10 +17,16 @@
 # Kept here as a patch rather than a fork of skiko, by decision: a mingwX64 skiko will not
 # need publishing for a long time, and a fork is a repository to keep alive.
 #
-# Usage: build-skiko-mingw.sh <work-dir> [--clean]
+# Usage: build-skiko-mingw.sh <work-dir> [--clean] [--kotlin-only]
+#
+# --kotlin-only stops after step 1: the Kotlin half and the root metadata, which is all a
+# Compose build compiling for mingwX64 resolves (the public API check, for one). It needs
+# neither Kotlin/Native's LLVM nor the MSVC runtime, and it runs on Linux.
 #
 # Output, in <work-dir>/out/windows-x64/:
 #   skiko-bridges.lib   skiko's C++ half, MSVC, static C runtime (/MT)
+#   embedded_icu.obj    Skia's ICU data compiled in (embedded_icu.cpp), to link whole: Skia
+#                       on Windows would otherwise read icudtl.dat from beside the executable
 #   skia/               the prebuilt Skia libraries the bridges link against
 #   skia-include/       Skia's distribution, for anything else compiled against it
 #
@@ -31,13 +37,19 @@
 set -euo pipefail
 
 UPSTREAM="https://github.com/JetBrains/skiko.git"
-REVISION="9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0"
-PUBLISHED_AS="0.144.6"
-SKIA_RELEASE="m144-22f58c9fd4"
+REVISION="16bca5bed16bb926b6ae62c0a3fd937a7a159690"
+PUBLISHED_AS="0.156.1"
+SKIA_RELEASE="m156-6416302ae5"
 SKIA_URL="https://github.com/JetBrains/skia/releases/download/$SKIA_RELEASE/Skia-$SKIA_RELEASE-windows-Release-x64.zip"
-CENTRAL="https://repo1.maven.org/maven2/org/jetbrains/skiko/skiko/$PUBLISHED_AS"
+# Maven Central through the mirror the build names (CI: Google's copy of Central, which holds
+# skiko's root files); repo1.maven.org, which answers CI with 429, only where none is named.
+CENTRAL="${COMPOSE_MAVEN_MIRROR:-https://repo1.maven.org/maven2}/org/jetbrains/skiko/skiko/$PUBLISHED_AS"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# skiko's own Gradle build asks Maven Central itself; in CI, COMPOSE_MAVEN_MIRROR puts the
+# mirror in Central's place first (maven-mirror.init.gradle).
+mirror_init=()
+if [[ -n "${COMPOSE_MAVEN_MIRROR:-}" ]]; then mirror_init=(--init-script "$HERE/maven-mirror.init.gradle"); fi
 
 die() {
     echo "error: $1" >&2
@@ -46,35 +58,22 @@ die() {
     exit 1
 }
 
-[[ $# -ge 1 ]] || die "no work directory given" "usage: build-skiko-mingw.sh <work-dir> [--clean]"
+usage="usage: build-skiko-mingw.sh <work-dir> [--clean] [--kotlin-only]"
+[[ $# -ge 1 ]] || die "no work directory given" "$usage"
 WORK="$1"
 shift
 clean=0
+kotlin_only=0
 while [[ $# -gt 0 ]]; do
     case "$1" in
         --clean) clean=1; shift ;;
-        *) die "unknown argument '$1'" "usage: build-skiko-mingw.sh <work-dir> [--clean]" ;;
+        --kotlin-only) kotlin_only=1; shift ;;
+        *) die "unknown argument '$1'" "$usage" ;;
     esac
 done
 
 [[ -n "${JAVA_HOME:-}" && -x "$JAVA_HOME/bin/java" ]] ||
     die "JAVA_HOME does not name a JDK" "skiko's Gradle build needs a JDK 17 or 21."
-
-llvm_bin=""
-for candidate in $(ls -d "$HOME"/.konan/dependencies/llvm-*-essentials*/bin 2>/dev/null | sort -V -r); do
-    if [[ -x "$candidate/clang" && -x "$candidate/llvm-ar" ]]; then llvm_bin="$candidate"; break; fi
-done
-[[ -n "$llvm_bin" ]] || die "no Kotlin/Native LLVM with clang and llvm-ar under ~/.konan/dependencies" \
-    "Build any Kotlin/Native target once and Kotlin/Native downloads it."
-
-xwin="${XWIN_DIR:-}"
-if [[ -z "$xwin" ]]; then
-    for candidate in "$HOME/Library/Caches/cargo-xwin/xwin" "$HOME/.cache/cargo-xwin/xwin"; do
-        [[ -d "$candidate/crt/include" ]] && { xwin="$candidate"; break; }
-    done
-fi
-[[ -n "$xwin" && -d "$xwin/sdk/include/ucrt" ]] || die "no MSVC runtime and Windows SDK headers found" \
-    "Run 'cargo xwin build --target x86_64-pc-windows-msvc' once, or set XWIN_DIR."
 
 [[ $clean -eq 1 ]] && rm -rf "$WORK"
 mkdir -p "$WORK"
@@ -95,7 +94,7 @@ done
 # for every other target with one that knows only this one.
 (
     cd "$checkout/skiko"
-    ./gradlew --no-daemon --quiet publishMingwX64PublicationToMavenLocal \
+    ./gradlew --no-daemon --quiet ${mirror_init[@]+"${mirror_init[@]}"} publishMingwX64PublicationToMavenLocal \
         -Pskiko.native.mingw.enabled=true -Pskiko.awt.enabled=false \
         -Pdeploy.version="$PUBLISHED_AS" -Pdeploy.release=true
 )
@@ -110,6 +109,29 @@ for suffix in .module .pom .jar -sources.jar -kotlin-tooling-metadata.json; do
 done
 python3 "$HERE/extend-skiko-root.py" "$root/skiko-$PUBLISHED_AS.module" "$PUBLISHED_AS"
 
+if [[ $kotlin_only -eq 1 ]]; then
+    echo "skiko $PUBLISHED_AS for mingwX64 (the Kotlin half) published to the local Maven repository"
+    exit 0
+fi
+
+# The C++ half needs Kotlin/Native's clang and the MSVC runtime and Windows SDK headers.
+llvm_bin=""
+for candidate in $(ls -d "$HOME"/.konan/dependencies/llvm-*-essentials*/bin 2>/dev/null | sort -V -r); do
+    if [[ -x "$candidate/clang" && -x "$candidate/llvm-ar" ]]; then llvm_bin="$candidate"; break; fi
+done
+[[ -n "$llvm_bin" ]] || die "no Kotlin/Native LLVM with clang and llvm-ar under ~/.konan/dependencies" \
+    "Build any Kotlin/Native target once and Kotlin/Native downloads it."
+
+xwin="${XWIN_DIR:-}"
+if [[ -z "$xwin" ]]; then
+    for candidate in "$HOME/Library/Caches/cargo-xwin/xwin" "$HOME/.cache/cargo-xwin/xwin"; do
+        [[ -d "$candidate/crt/include" ]] && { xwin="$candidate"; break; }
+    done
+fi
+[[ -n "$xwin" && -d "$xwin/sdk/include/ucrt" ]] || die "no MSVC runtime and Windows SDK headers found" \
+    "Run 'cargo xwin build --target x86_64-pc-windows-msvc' once, or set XWIN_DIR."
+
+
 # 2. Skia for Windows, as JetBrains builds it.
 skia="$WORK/skia-$SKIA_RELEASE-windows-x64"
 if [[ ! -f "$skia/out/Release-windows-x64/skia.lib" ]]; then
@@ -121,17 +143,20 @@ fi
 skia_out="$skia/out/Release-windows-x64"
 
 # The C++ half, with skiko's own Windows defines (CommonTasksConfiguration.kt in the skiko
-# checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling.
+# checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling. C++20, as
+# Skia m156 headers use std::countl_zero, std::countr_zero and std::popcount from <bit>.
 out="$WORK/out/windows-x64"
 obj="$WORK/obj"
 rm -rf "$out" "$obj"
 mkdir -p "$out" "$obj"
 src="$checkout/skiko/src"
-flags=(
-    --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++17 /O2 /MT /GR- /c /nologo
-    -Wno-everything
+msvc_headers=(
     -imsvc "$xwin/crt/include" -imsvc "$xwin/sdk/include/ucrt"
     -imsvc "$xwin/sdk/include/um" -imsvc "$xwin/sdk/include/shared"
+)
+flags=(
+    --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++20 /O2 /MT /GR- /c /nologo
+    -Wno-everything "${msvc_headers[@]}"
     /DSK_ALLOW_STATIC_GLOBAL_INITIALIZERS=1 /DSK_FORCE_DISTANCE_FIELD_TEXT=0 /DSK_GAMMA_APPLY_TO_A8
     /DSK_GAMMA_SRGB /DSK_SCALAR_TO_FLOAT_EXCLUDED /DSK_SUPPORT_GPU=1 /DSK_GANESH /DSK_GL
     /DSK_SHAPER_HARFBUZZ_AVAILABLE /DSK_UNICODE_AVAILABLE /DSK_SHAPER_UNICODE_AVAILABLE
@@ -153,7 +178,9 @@ flags+=("/I$src/nativeJsMain/cpp" "/I$src/commonMain/cpp/common/include" "/I$src
 compile() {
     local file="$1" name
     name="$(echo "${file#"$src"/}" | tr '/' '_')"
-    "$llvm_bin/clang" "${flags[@]}" "$file" "/Fo$obj/${name%.*}.obj" ||
+    # The source after `--`: in MSVC mode an argument starting with a slash is an option, and on
+    # macOS every absolute path does ("/Users/..." reads as /U, which undefines a macro).
+    "$llvm_bin/clang" "${flags[@]}" "/Fo$obj/${name%.*}.obj" -- "$file" ||
         die "skiko's $file did not compile in MSVC mode"
 }
 count=0
@@ -168,9 +195,18 @@ built=$(ls "$obj"/*.obj | wc -l | tr -d ' ')
 [[ "$built" -eq "$count" ]] || die "compiled $built of skiko's $count C++ files"
 "$llvm_bin/llvm-ar" rcs "$out/skiko-bridges.lib" "$obj"/*.obj
 
+# ICU's data, compiled in rather than shipped as icudtl.dat beside the executable: a program
+# is one file. A separate object, linked whole, so its SkLoadICU is the one the link keeps and
+# Skia's, which reads the file, is a library member nothing asks for. Kotlin/Native's clang 19
+# gives #embed's bytes a signed value (-112 for 0x90) even with char unsigned, and narrowing that
+# into the unsigned char array is an error by default; the conversion itself gives back the byte,
+# so the narrowing diagnostic is turned off for this one file.
+"$llvm_bin/clang" --driver-mode=cl --target=x86_64-pc-windows-msvc /std:c++latest /O2 /MT /c /nologo \
+    "${msvc_headers[@]}" -Wno-c23-extensions -Wno-c++11-narrowing "/clang:--embed-dir=$skia_out" "/Fo$out/embedded_icu.obj" -- "$HERE/embedded_icu.cpp" ||
+    die "embedded_icu.cpp did not compile" "It needs clang 19 or later for #embed; Kotlin/Native's LLVM is that from Kotlin 2.2."
+
 mkdir -p "$out/skia"
 cp "$skia_out"/*.lib "$out/skia/"
-cp "$skia_out/icudtl.dat" "$out/skia/"
 ln -sfn "$skia" "$out/skia-include"
 
 echo "skiko $PUBLISHED_AS for mingwX64 published to the local Maven repository"

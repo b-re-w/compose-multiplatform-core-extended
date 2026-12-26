@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("DEPRECATION") // b/552879150
+
 package androidx.compose.foundation.text.input.internal
 
 import androidx.compose.foundation.text.LegacyTextFieldState
@@ -315,6 +317,7 @@ internal class CoreTextFieldSemanticsModifierNode(
         this.state = state
         this.readOnly = readOnly
         this.enabled = enabled
+        this.isPassword = isPassword
         this.offsetMapping = offsetMapping
         this.manager = manager
         this.imeOptions = imeOptions

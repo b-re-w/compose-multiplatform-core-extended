@@ -4,18 +4,16 @@
 //
 //   ./gradlew runDebugExecutableMacosArm64
 //
-// Kotlin has to be at least the version the window klibs were compiled with (their .module
-// file names it under kotlin-stdlib): a klib from a newer compiler does not link.
+// Kotlin has to be at least the version the klibs were compiled with (their .module files name
+// it under kotlin-stdlib): a klib from a newer compiler does not link.
 plugins {
-    kotlin("multiplatform") version "2.4.10"
-    kotlin("plugin.compose") version "2.4.10"
+    kotlin("multiplatform") version "2.4.20"
+    kotlin("plugin.compose") version "2.4.20"
 }
 
-val compose = "1.11.1"
-// Material 3 has its own version line. JetBrains publishes material3-macosarm64 on Maven
-// Central; the fork does not build it for macOS.
-val material3 = "1.11.0-alpha07"
-val window = "0.1.0"
+// One version for every library of the fork, Material 3 included.
+//   ./gradlew -PcomposeExtended=<version> ...   for another one, such as a local -dev build
+val compose = providers.gradleProperty("composeExtended").getOrElse("1.13.0-rc01-ext.2")
 
 kotlin {
     macosArm64 {
@@ -24,11 +22,11 @@ kotlin {
         }
     }
     sourceSets.macosMain.dependencies {
-        implementation("org.thisisthepy.compose.window:common:$window")
-        implementation("org.thisisthepy.compose.window:native-macos:$window")
-        implementation("org.jetbrains.compose.runtime:runtime:$compose")
-        implementation("org.jetbrains.compose.foundation:foundation:$compose")
-        implementation("org.jetbrains.compose.ui:ui:$compose")
-        implementation("org.jetbrains.compose.material3:material3:$material3")
+        implementation("org.thisisthepy.compose.window:common:$compose")
+        implementation("org.thisisthepy.compose.window:native-macos:$compose")
+        implementation("org.thisisthepy.compose.runtime:runtime:$compose")
+        implementation("org.thisisthepy.compose.foundation:foundation:$compose")
+        implementation("org.thisisthepy.compose.ui:ui:$compose")
+        implementation("org.thisisthepy.compose.material3:material3:$compose")
     }
 }

@@ -7,16 +7,21 @@
 #include <X11/keysym.h>
 #include <X11/Xresource.h>
 #include <X11/extensions/sync.h>
+#include "x11_buttons.h"
 #include <GL/gl.h>
 #include <GL/glx.h>
 #include <locale.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <poll.h>
+#include <sys/eventfd.h>
 #include <sys/select.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 enum {
     DXC_EVENT_POINTER_MOVE = 1,
@@ -32,7 +37,18 @@ enum {
     DXC_EVENT_FILES_ENTERED = 10,
     DXC_EVENT_FILES_DROPPED = 11,
     DXC_EVENT_FILES_EXITED = 12,
-    DXC_EVENT_TEXT_PASTE = 13,
+    // What the input method's preedit callbacks said, passed on as they were said: a
+    // composition began, a run of characters was replaced (first in key_code, how many in
+    // code_point, the caret in x, the new characters in text), the composition ended. What
+    // the composition holds is kept on the Kotlin side, in the model the Kotlin/Native X11
+    // window uses too.
+    DXC_EVENT_PREEDIT_START = 13,
+    DXC_EVENT_PREEDIT_DRAW = 14,
+    DXC_EVENT_PREEDIT_DONE = 15,
+    // A paste is waiting to be taken with dxc_native_take_paste. Not one of the shared event
+    // kinds: the Kotlin side takes the text and turns it into a commit before anything else
+    // reads the record.
+    DXC_EVENT_TEXT_PASTE = 64,
 };
 
 #define DXC_TEXT_BYTES 96
@@ -55,7 +71,14 @@ struct dxc_event {
     int32_t key_code;
     int32_t code_point;
     char text[DXC_TEXT_BYTES];
+    // The X server's time of a pointer event, a 32 bit count of milliseconds, so a press read
+    // after a slow frame still counts towards a double click by when it was made. Zero for
+    // everything else, which the scene times on arrival.
+    int64_t time_millis;
 };
+
+_Static_assert(offsetof(struct dxc_event, time_millis) == 128, "dxc_event time_millis starts at 128");
+_Static_assert(sizeof(struct dxc_event) == 136, "struct dxc_event is 136 bytes");
 
 // One thing in the window, as a reader who cannot see it would meet it. The same fields
 // and the same order as the other two windows declare, because the renderer writes the
@@ -102,6 +125,55 @@ static int dxc_event_count;
 // place, dxc_native_pump, and this is what keeps it that way whoever calls in next.
 static int dxc_pumping;
 
+// Whether the window has the keyboard, and whether one of its native views has it, as the
+// Kotlin side last read them from the server (dxc_native_set_focus). Focus events alone cannot
+// say this: a top level that loses the focus to one of its own native views hears a FocusOut,
+// and so does one that loses it to another application. Not focused until the server says so.
+static int dxc_focused;
+static int dxc_view_focused;
+
+// A focus event was heard, on the window or on a native view's window, or a native view's
+// window was destroyed: the focus may have moved, and the Kotlin side asks the server where it
+// is (dxc_native_take_focus_dirty, then linux-shared's dxc_native_view_focus_owner).
+static int dxc_focus_dirty;
+
+// How many sizes the window has taken since it opened. The resize report counts a size left
+// without a frame of its own as a stretch, and this is how the Kotlin side hears of a size
+// whose frame it never drew.
+static int64_t dxc_resize_serial;
+
+// DXC_REPORT_RESIZE_DETAIL: one line on standard error for every size asked for by the scripted
+// drag and every size the server confirmed, so a frame presented at the wrong size can be
+// placed among them. Read once, when the window opens.
+static int dxc_resize_detail;
+
+static void dxc_detail(const char *what, int32_t width, int32_t height) {
+    if (!dxc_resize_detail) return;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    fprintf(stderr, "dxc resize detail: t=%lldus %s %dx%d\n",
+            (long long)now.tv_sec * 1000000LL + now.tv_nsec / 1000, what, width, height);
+}
+
+// An eventfd that another thread writes to end the frame's wait in dxc_native_pump early.
+// Made the first time anyone asks for it, from whichever thread that is, and kept for the
+// life of the process; -1 until then, or where the kernel would not make one.
+static int dxc_wake = -1;
+
+static int dxc_wake_descriptor(void) {
+    int current = __atomic_load_n(&dxc_wake, __ATOMIC_ACQUIRE);
+    if (current >= 0) return current;
+    int made = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (made < 0) return -1;
+    int expected = -1;
+    if (!__atomic_compare_exchange_n(&dxc_wake, &expected, made, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        // Another thread made one first, and its is the one everybody uses.
+        close(made);
+        return expected;
+    }
+    return made;
+}
+
 // What the renderer registered for drawing a frame, and the thread it asked to be called
 // back on.
 //
@@ -144,8 +216,21 @@ static struct {
     int32_t backdrop;
 } dxc_options = {1, 0, 0, 0, 0};
 
-// How many pixels go to a point on this display, read once when the window is made.
+// How many pixels go to a point on this display, read when the window is made and again
+// whenever a desktop rewrites the root window's resources (dxc_rescale).
 static float dxc_scale = 1.0f;
+
+// Whether the window was last asked to be fullscreen (dxc_set_fullscreen), when it keeps the
+// screen's size through a change of scale rather than its own size in points.
+static int dxc_fullscreen;
+
+// The desktop's text size as the Kotlin side read it (dxc_native_set_text_factor_for), 0 where
+// nothing answers it: GNOME's text-scaling-factor, or KDE's forced font DPI over its global
+// scale. The desktop puts it into Xft.dpi, and the window reports it as its text scale, so it
+// is taken out of the scale here (dxc_dpi_without_text_factor). dxc_text_desktop_scale is the
+// scale the desktop says it multiplied it with (KDE's global scale), 0 where it names none.
+static float dxc_text_factor = 0.0f;
+static float dxc_text_desktop_scale = 0.0f;
 
 // Atoms this file asks the server for once.
 static Atom dxc_a_clipboard, dxc_a_primary, dxc_a_utf8, dxc_a_targets, dxc_a_text,
@@ -168,12 +253,10 @@ static int dxc_owns_primary;
 // is on the thread Xlib is used from.
 static volatile int dxc_raise_requested;
 
-// The input method and the context made from it, and the text being composed in it.
+// The input method and the context made from it.
 static XIM dxc_im;
 static XIC dxc_ic;
 #define DXC_PREEDIT_CAPACITY 256
-static wchar_t dxc_preedit[DXC_PREEDIT_CAPACITY];
-static int dxc_preedit_length;
 
 // Files being dragged over the window and the ones last let go on it.
 #define DXC_DROPPED_BYTES (64 * 1024)
@@ -194,58 +277,9 @@ static void dxc_push_event(struct dxc_event event) {
     dxc_event_count++;
 }
 
-static int32_t dxc_buttons(unsigned int state) {
-    return ((state & Button1Mask) ? 1 : 0) |
-           ((state & Button3Mask) ? 2 : 0) |
-           ((state & Button2Mask) ? 4 : 0);
-}
-
-// The shared Compose reader uses these four bits, as NSEvent does. Translate at the
-// boundary so the same reader receives the same meaning on every desktop.
-static int32_t dxc_modifiers(unsigned int state) {
-    return ((state & ShiftMask) ? (1 << 17) : 0) |
-           ((state & ControlMask) ? (1 << 18) : 0) |
-           ((state & Mod1Mask) ? (1 << 19) : 0) |
-           ((state & Mod4Mask) ? (1 << 20) : 0);
-}
-
-// The key numbers are the shared reader's, which are the macOS ones: the letters and digits
-// by where they sit on a board, and the special keys by name. A key with no number answers
-// -1, never 0, because 0 is the A key and a shortcut that does not map would otherwise arrive
-// as ctrl and A.
-//
-// Printable keys also carry their code point, obtained from XLookupString for the current
-// keyboard layout.
-static int32_t dxc_key_code(KeySym key) {
-    static const int32_t letters[26] = {
-        0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E,
-        0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
-    };
-    static const int32_t digits[10] = {
-        0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19,
-    };
-    if (key >= XK_a && key <= XK_z) return letters[key - XK_a];
-    if (key >= XK_A && key <= XK_Z) return letters[key - XK_A];
-    if (key >= XK_0 && key <= XK_9) return digits[key - XK_0];
-    switch (key) {
-        case XK_Return: case XK_KP_Enter: return 0x24;
-        case XK_Tab: case XK_ISO_Left_Tab: return 0x30;
-        case XK_space: return 0x31;
-        case XK_BackSpace: return 0x33;
-        case XK_Escape: return 0x35;
-        case XK_Delete: return 0x75;
-        case XK_Insert: return 0x72;
-        case XK_Left: return 0x7B;
-        case XK_Right: return 0x7C;
-        case XK_Down: return 0x7D;
-        case XK_Up: return 0x7E;
-        case XK_Home: return 0x73;
-        case XK_End: return 0x77;
-        case XK_Prior: return 0x74;
-        case XK_Next: return 0x79;
-        default: return -1;
-    }
-}
+// Keys and modifiers cross as the server wrote them: a keysym and a state word. Turning
+// them into what the shared reader understands is Kotlin's, in the one table both X11
+// windows ask (X11Keys.kt in the common module).
 
 /**
  * Tells the window manager that the drawing it was waiting for is done.
@@ -306,37 +340,28 @@ static int dxc_encode_utf8(unsigned long code, char *out) {
     return 4;
 }
 
-/* Pushes text as an event, cut at a character boundary where it does not fit. */
-static void dxc_push_text(int32_t kind, const char *utf8, size_t length) {
-    struct dxc_event record;
-    memset(&record, 0, sizeof record);
-    record.kind = kind;
+/* Copies UTF-8 into a record's text, cut at a character boundary where it does not fit. */
+static void dxc_record_text(struct dxc_event *record, const char *utf8, size_t length) {
     size_t take = length < DXC_TEXT_BYTES - 1 ? length : DXC_TEXT_BYTES - 1;
     while (take > 0 && take < length && ((unsigned char)utf8[take] & 0xC0) == 0x80) {
         take--;
     }
-    memcpy(record.text, utf8, take);
-    dxc_push_event(record);
-}
-
-/* What is being composed, as the whole run every time, which is what the scene is given. */
-static void dxc_push_preedit(void) {
-    char text[DXC_PREEDIT_CAPACITY * 4 + 1];
-    size_t used = 0;
-    for (int index = 0; index < dxc_preedit_length; index++) {
-        used += (size_t)dxc_encode_utf8((unsigned long)dxc_preedit[index], text + used);
-    }
-    dxc_push_text(DXC_EVENT_TEXT_COMPOSE, text, used);
+    memcpy(record->text, utf8, take);
 }
 
 /*
- * The input method's preedit callbacks. The method says which run of characters changed
- * and what they are now, counted in characters as the protocol counts them, and the whole
- * run is kept here and handed to the scene each time.
+ * The input method's preedit callbacks. Each is passed on as an event and nothing is kept
+ * here: the method says which run of characters changed and what they are now, counted in
+ * characters as the protocol counts them, and the model that applies that to the run being
+ * composed is the shared Kotlin one (ImeComposition.kt), which the Kotlin/Native window uses
+ * too.
  */
 static int dxc_preedit_start(XIC ic, XPointer client, XPointer call) {
     (void)ic; (void)client; (void)call;
-    dxc_preedit_length = 0;
+    struct dxc_event record;
+    memset(&record, 0, sizeof record);
+    record.kind = DXC_EVENT_PREEDIT_START;
+    dxc_push_event(record);
     // No limit on the length of what is composed. The method reads this return value, and
     // a function that returns nothing would leave whatever was in the register.
     return -1;
@@ -345,44 +370,42 @@ static int dxc_preedit_start(XIC ic, XPointer client, XPointer call) {
 static void dxc_preedit_draw(XIC ic, XPointer client, XIMPreeditDrawCallbackStruct *draw) {
     (void)ic; (void)client;
     if (draw == NULL) return;
-    int first = draw->chg_first;
-    int removed = draw->chg_length;
-    if (first < 0) first = 0;
-    if (first > dxc_preedit_length) first = dxc_preedit_length;
-    if (removed < 0) removed = 0;
-    if (first + removed > dxc_preedit_length) removed = dxc_preedit_length - first;
-
-    wchar_t added[DXC_PREEDIT_CAPACITY];
-    int added_length = 0;
+    // The characters the method put in, as UTF-8. Decoding what Xlib handed over is this
+    // file's job; what the characters mean for the composition is not.
+    char utf8[DXC_PREEDIT_CAPACITY * 4 + 1];
+    size_t used = 0;
     XIMText *text = draw->text;
     if (text != NULL) {
         if (text->encoding_is_wchar && text->string.wide_char != NULL) {
-            for (int i = 0; i < (int)text->length && added_length < DXC_PREEDIT_CAPACITY; i++) {
-                added[added_length++] = text->string.wide_char[i];
+            for (int i = 0; i < (int)text->length && i < DXC_PREEDIT_CAPACITY; i++) {
+                used += (size_t)dxc_encode_utf8((unsigned long)text->string.wide_char[i], utf8 + used);
             }
         } else if (text->string.multi_byte != NULL) {
+            wchar_t added[DXC_PREEDIT_CAPACITY];
             size_t count = mbstowcs(added, text->string.multi_byte, DXC_PREEDIT_CAPACITY);
-            if (count != (size_t)-1) added_length = (int)count;
+            if (count != (size_t)-1) {
+                for (size_t i = 0; i < count; i++) {
+                    used += (size_t)dxc_encode_utf8((unsigned long)added[i], utf8 + used);
+                }
+            }
         }
     }
-    int tail = dxc_preedit_length - first - removed;
-    if (first + added_length + tail > DXC_PREEDIT_CAPACITY) {
-        added_length = DXC_PREEDIT_CAPACITY - first - tail;
-        if (added_length < 0) return;
-    }
-    memmove(dxc_preedit + first + added_length, dxc_preedit + first + removed,
-            (size_t)tail * sizeof(wchar_t));
-    memcpy(dxc_preedit + first, added, (size_t)added_length * sizeof(wchar_t));
-    dxc_preedit_length = first + added_length + tail;
-    dxc_push_preedit();
+    struct dxc_event record;
+    memset(&record, 0, sizeof record);
+    record.kind = DXC_EVENT_PREEDIT_DRAW;
+    record.key_code = draw->chg_first;
+    record.code_point = draw->chg_length;
+    record.x = (float)draw->caret;
+    dxc_record_text(&record, utf8, used);
+    dxc_push_event(record);
 }
 
 static void dxc_preedit_done(XIC ic, XPointer client, XPointer call) {
     (void)ic; (void)client; (void)call;
-    if (dxc_preedit_length > 0) {
-        dxc_preedit_length = 0;
-        dxc_push_preedit();
-    }
+    struct dxc_event record;
+    memset(&record, 0, sizeof record);
+    record.kind = DXC_EVENT_PREEDIT_DONE;
+    dxc_push_event(record);
 }
 
 static void dxc_preedit_caret(XIC ic, XPointer client, XPointer call) {
@@ -442,6 +465,25 @@ void dxc_native_set_ime_spot(float x, float y) {
     XVaNestedList list = XVaCreateNestedList(0, XNSpotLocation, &spot, NULL);
     XSetICValues(dxc_ic, XNPreeditAttributes, list, NULL);
     XFree(list);
+}
+
+/**
+ * Ends what the input method is composing where it stands, and copies what it kept into
+ * out as UTF-8. Answers how many bytes that is, zero where there was nothing.
+ */
+int32_t dxc_native_ime_reset(char *out, int32_t capacity) {
+    if (dxc_ic == NULL || capacity <= 0) return 0;
+    char *kept = Xutf8ResetIC(dxc_ic);
+    if (kept == NULL) return 0;
+    size_t length = strlen(kept);
+    if (length > (size_t)capacity - 1) {
+        length = (size_t)capacity - 1;
+        while (length > 0 && ((unsigned char)kept[length] & 0xC0) == 0x80) length--;
+    }
+    memcpy(out, kept, length);
+    out[length] = 0;
+    XFree(kept);
+    return (int32_t)length;
 }
 
 /* The bytes of a text property, or null. */
@@ -788,19 +830,13 @@ void dxc_native_window_action(int32_t action) {
     XFlush(dxc_display);
 }
 
-/**
- * Hands the move or the resize to the window manager: 0 moves, and 1 to 8 pull the left,
- * right, top and bottom edges and the four corners in that order.
+/*
+ * Sends _NET_WM_MOVERESIZE for [edge] from ([root_x], [root_y]) on the screen, and tells the
+ * scene the press is over. [x], [y] is the same point in the window, for that release.
  */
-void dxc_native_window_begin_drag(int32_t edge) {
-    if (dxc_display == NULL || dxc_window == None) return;
-    // The directions _NET_WM_MOVERESIZE names, indexed by the edge numbers above.
+static void dxc_move_resize(int32_t edge, int root_x, int root_y, float x, float y) {
+    // The directions _NET_WM_MOVERESIZE names, indexed by the edge numbers below.
     static const long direction[9] = { 8, 7, 3, 1, 5, 0, 2, 6, 4 };
-    if (edge < 0 || edge > 8) return;
-    Window root, child;
-    int root_x = 0, root_y = 0, x = 0, y = 0;
-    unsigned int mask = 0;
-    XQueryPointer(dxc_display, dxc_window, &root, &child, &root_x, &root_y, &x, &y, &mask);
     XUngrabPointer(dxc_display, CurrentTime);
     XEvent message;
     memset(&message, 0, sizeof message);
@@ -822,16 +858,90 @@ void dxc_native_window_begin_drag(int32_t edge) {
     struct dxc_event record;
     memset(&record, 0, sizeof record);
     record.kind = DXC_EVENT_POINTER_UP;
-    record.x = (float)x;
-    record.y = (float)y;
+    record.x = x;
+    record.y = y;
     dxc_push_event(record);
 }
 
-/** Reads how many pixels go to a point: the toolkit-independent settings desktops write. */
+/**
+ * Hands the move or the resize to the window manager: 0 moves, and 1 to 8 pull the left,
+ * right, top and bottom edges and the four corners in that order. From where the pointer is.
+ */
+void dxc_native_window_begin_drag(int32_t edge) {
+    if (dxc_display == NULL || dxc_window == None) return;
+    if (edge < 0 || edge > 8) return;
+    Window root, child;
+    int root_x = 0, root_y = 0, x = 0, y = 0;
+    unsigned int mask = 0;
+    XQueryPointer(dxc_display, dxc_window, &root, &child, &root_x, &root_y, &x, &y, &mask);
+    dxc_move_resize(edge, root_x, root_y, (float)x, (float)y);
+}
+
+/**
+ * [dxc_native_window_begin_drag] from the point ([x], [y]) in the window, in pixels: where the
+ * button was pressed. A drag handed over once the pointer has gone a few pixels is given the
+ * press, because the manager moves the window by how far the pointer is from the position it
+ * is told, and the pointer's position now would lose the pixels it has already gone.
+ */
+void dxc_native_window_begin_drag_at(int32_t edge, float x, float y) {
+    if (dxc_display == NULL || dxc_window == None) return;
+    if (edge < 0 || edge > 8) return;
+    int root_x = 0, root_y = 0;
+    Window child;
+    XTranslateCoordinates(dxc_display, dxc_window, DefaultRootWindow(dxc_display), (int)x, (int)y,
+                          &root_x, &root_y, &child);
+    dxc_move_resize(edge, root_x, root_y, x, y);
+}
+
+/**
+ * Xft.dpi without the desktop's text size in it, the rule of X11Scale.withoutTextScale in common.
+ *
+ * Where the desktop names its scale (desktop_scale above 0, KDE's global scale) and dpi is, to
+ * within one DPI, 96 x desktop_scale x factor, the DPI is 96 x desktop_scale: Plasma writes its
+ * forced font DPI into Xft.dpi. Else GNOME's settings daemon writes Xft.dpi as 96 x the window
+ * scaling factor (a whole number on X11) x text-scaling-factor, cut to a whole DPI: where dpi
+ * is, to within that one DPI, a whole multiple of 96 x factor, the multiple is the window scale
+ * and only it is kept. Otherwise dpi was not written from this factor and is returned as it is.
+ * A factor of 0 (unknown) or 1 takes nothing out.
+ */
+static double dxc_dpi_without_text_factor(double dpi, double factor, double desktop_scale) {
+    if (!(factor > 0.0) || factor == 1.0 || factor > 1000.0) return dpi;
+    if (desktop_scale > 0.0 && desktop_scale <= 1000.0) {
+        double off = 96.0 * desktop_scale * factor - dpi;
+        if (off < 0.0) off = -off;
+        return off <= 1.0 ? 96.0 * desktop_scale : dpi;
+    }
+    double step = 96.0 * factor;
+    double whole = (double)(long)(dpi / step + 0.5);
+    double off = whole * step - dpi;
+    if (off < 0.0) off = -off;
+    if (whole < 1.0 || off > 1.0) return dpi;
+    return whole * 96.0;
+}
+
+/**
+ * Reads how many pixels go to a point: the toolkit-independent settings desktops write.
+ *
+ * The resources are asked of the server every time rather than through
+ * XResourceManagerString, which is the copy Xlib took when the connection opened and never
+ * changes after, so a change of Xft.dpi would not be seen.
+ */
 static float dxc_detect_scale(void) {
     const char *forced = getenv("GDK_SCALE");
     if (forced != NULL && atof(forced) >= 1.0) return (float)atof(forced);
-    char *resources = XResourceManagerString(dxc_display);
+    Atom actual = None;
+    int format = 0;
+    unsigned long count = 0, after = 0;
+    unsigned char *data = NULL;
+    char *resources = NULL;
+    if (XGetWindowProperty(dxc_display, DefaultRootWindow(dxc_display), XA_RESOURCE_MANAGER, 0,
+                           1 << 20, False, XA_STRING, &actual, &format, &count, &after,
+                           &data) == Success &&
+        data != NULL && format == 8 && count > 0) {
+        // Xlib ends what it returns with a zero byte past the data.
+        resources = (char *)data;
+    }
+    float scale = 1.0f;
     if (resources != NULL) {
         XrmInitialize();
         XrmDatabase database = XrmGetStringDatabase(resources);
@@ -839,16 +949,95 @@ static float dxc_detect_scale(void) {
             char *type = NULL;
             XrmValue value;
             if (XrmGetResource(database, "Xft.dpi", "Xft.Dpi", &type, &value) && value.addr != NULL) {
-                double dpi = atof(value.addr);
-                if (dpi >= 96.0) {
-                    XrmDestroyDatabase(database);
-                    return (float)(dpi / 96.0);
-                }
+                double dpi = dxc_dpi_without_text_factor(
+                    atof(value.addr), (double)dxc_text_factor, (double)dxc_text_desktop_scale);
+                if (dpi >= 96.0) scale = (float)(dpi / 96.0);
             }
             XrmDestroyDatabase(database);
         }
     }
-    return 1.0f;
+    if (data != NULL) XFree(data);
+    return scale;
+}
+
+/** Tells the manager the smallest size, and for a window that cannot be resized the only one, in pixels. */
+static void dxc_apply_size_hints(int32_t width, int32_t height) {
+    XSizeHints hints;
+    memset(&hints, 0, sizeof hints);
+    if (dxc_options.min_width > 0 || dxc_options.min_height > 0) {
+        hints.flags |= PMinSize;
+        hints.min_width = (int)((float)dxc_options.min_width * dxc_scale + 0.5f);
+        hints.min_height = (int)((float)dxc_options.min_height * dxc_scale + 0.5f);
+    }
+    if (!dxc_options.resizable) {
+        hints.flags |= PMinSize | PMaxSize;
+        hints.min_width = hints.max_width = width;
+        hints.min_height = hints.max_height = height;
+    }
+    if (hints.flags != 0) XSetWMNormalHints(dxc_display, dxc_window, &hints);
+}
+
+/**
+ * The pixels a length of [pixels] at scale [from] comes to at scale [to]: the same length in
+ * points times the new scale, rounded to the nearest pixel (a half up) and at least 1. A scale
+ * that is not a positive number leaves the pixels as they are. The rule of
+ * X11Scale.pixelsAtScale in common.
+ */
+static int32_t dxc_pixels_at_scale(int32_t pixels, float from, float to) {
+    if (!(from > 0.0f) || !(to > 0.0f) || from > 1.0e30f || to > 1.0e30f || from == to) return pixels;
+    double rescaled = (double)pixels / (double)from * (double)to + 0.5;
+    if (rescaled < 1.0) return 1;
+    if (rescaled > 2147483647.0) return 2147483647;
+    return (int32_t)(long)rescaled;
+}
+
+/**
+ * A desktop rewrote the root window's resources, which is how a change of Xft.dpi in its
+ * settings arrives (and what `xrdb -merge` does). The scale is read again; when it changed,
+ * the window keeps its size in points, as the macOS and Windows windows do: it is resized to
+ * that size times the new scale (dxc_pixels_at_scale), its top left staying where it is, its
+ * size hints are told again in the new pixels and a frame is drawn at the new size and scale.
+ * A fullscreen window keeps the screen's size. The new size is what dxc_native_window_size
+ * answers at once, so the Kotlin side sees the new size with the new scale on its next turn
+ * and reports it as a scale change; where the window manager answers with another size, its
+ * ConfigureNotify corrects it.
+ */
+static void dxc_rescale(void) {
+    float scale = dxc_detect_scale();
+    if (scale == dxc_scale) return;
+    float before = dxc_scale;
+    dxc_scale = scale;
+    if (dxc_fullscreen || dxc_width <= 0 || dxc_height <= 0) {
+        // Only a minimum depends on the scale here: a window that cannot be resized stays held
+        // to the pixels it has, which its hints already say.
+        if (dxc_options.resizable && (dxc_options.min_width > 0 || dxc_options.min_height > 0)) {
+            dxc_apply_size_hints(dxc_width, dxc_height);
+            XFlush(dxc_display);
+        }
+        dxc_request_frame();
+        return;
+    }
+    int32_t width = dxc_pixels_at_scale(dxc_width, before, scale);
+    int32_t height = dxc_pixels_at_scale(dxc_height, before, scale);
+    // Before the resize, so that a window held to its size by its hints is let take the new one.
+    dxc_apply_size_hints(width, height);
+    if (width != dxc_width || height != dxc_height) {
+        dxc_width = width;
+        dxc_height = height;
+        XResizeWindow(dxc_display, dxc_window, (unsigned)width, (unsigned)height);
+        dxc_detail("rescale", dxc_width, dxc_height);
+    }
+    XFlush(dxc_display);
+    dxc_request_frame();
+}
+
+// Whether a focus event says the focus may have moved. Grabs move it only for their length, and
+// the pointer details are about where keys go while no window has the focus, which is never this
+// window's. The Kotlin/Native window's LinuxNativeViewsBackend.isFocusTrigger, in C.
+static int dxc_is_focus_trigger(const XFocusChangeEvent *event) {
+    return event->mode != NotifyGrab && event->mode != NotifyUngrab &&
+           event->detail != NotifyPointer && event->detail != NotifyPointerRoot &&
+           event->detail != NotifyDetailNone;
 }
 
 static void dxc_pump_events(void) {
@@ -873,6 +1062,12 @@ static void dxc_pump_events(void) {
     while (dxc_display != NULL && XPending(dxc_display) > 0) {
         XEvent event;
         XNextEvent(dxc_display, &event);
+        // A key that reaches the top level while a native view has the focus came up from the
+        // view, which did not take it. It is the view's, not the scene's, and not the input
+        // method's either.
+        if ((event.type == KeyPress || event.type == KeyRelease) && dxc_view_focused) {
+            continue;
+        }
         // Offered to the input method first. A key it takes is part of a composition and
         // is not handled twice.
         if (XFilterEvent(&event, None)) {
@@ -886,45 +1081,36 @@ static void dxc_pump_events(void) {
                 record.x = (float)event.xmotion.x;
                 record.y = (float)event.xmotion.y;
                 record.buttons = dxc_buttons(event.xmotion.state);
-                record.modifiers = dxc_modifiers(event.xmotion.state);
+                record.modifiers = (int32_t)event.xmotion.state;
+                record.time_millis = (int64_t)(uint32_t)event.xmotion.time;
                 break;
             case ButtonPress:
             case ButtonRelease: {
                 unsigned int button = event.xbutton.button;
+                record.time_millis = (int64_t)(uint32_t)event.xbutton.time;
                 if (button >= 4 && button <= 7) {
                     if (event.type == ButtonRelease) continue;
                     record.kind = DXC_EVENT_SCROLL;
                     record.x = button == 6 ? -3.0f : button == 7 ? 3.0f : 0.0f;
                     record.y = button == 4 ? -3.0f : button == 5 ? 3.0f : 0.0f;
                 } else {
-                    if (event.type == ButtonPress && dxc_ic != NULL && dxc_preedit_length > 0) {
-                        // A click while composing ends the composition and keeps what was
-                        // typed, which is what the other desktops' input methods do.
-                        char *kept = Xutf8ResetIC(dxc_ic);
-                        dxc_preedit_length = 0;
-                        dxc_push_preedit();
-                        if (kept != NULL) {
-                            dxc_push_text(DXC_EVENT_TEXT_COMMIT, kept, strlen(kept));
-                            XFree(kept);
-                        }
-                    }
+                    // A click while composing ends the composition and keeps what was typed.
+                    // That is decided on the Kotlin side, which knows whether anything is being
+                    // composed, and asks dxc_native_ime_reset for what the method kept.
                     record.kind = event.type == ButtonPress ? DXC_EVENT_POINTER_DOWN : DXC_EVENT_POINTER_UP;
                     record.x = (float)event.xbutton.x;
                     record.y = (float)event.xbutton.y;
-                    record.buttons = dxc_buttons(event.xbutton.state);
-                    int32_t bit = button == 1 ? 1 : button == 3 ? 2 : button == 2 ? 4 : 0;
-                    if (event.type == ButtonPress) record.buttons |= bit;
-                    else record.buttons &= ~bit;
+                    record.buttons = dxc_pointer_buttons(event.xbutton.state, button, event.type == ButtonPress);
                     if (event.type == ButtonPress && button == 2) {
                         // The middle button pastes the primary selection, the way every X
                         // program does: what was last selected, with no copy asked for.
-                        record.modifiers = dxc_modifiers(event.xbutton.state);
+                        record.modifiers = (int32_t)event.xbutton.state;
                         dxc_push_event(record);
                         dxc_paste_selection(dxc_a_primary, dxc_owns_primary);
                         continue;
                     }
                 }
-                record.modifiers = dxc_modifiers(event.xbutton.state);
+                record.modifiers = (int32_t)event.xbutton.state;
                 break;
             }
             case KeyPress:
@@ -949,34 +1135,22 @@ static void dxc_pump_events(void) {
                     }
                 }
                 record.kind = event.type == KeyPress ? DXC_EVENT_KEY_DOWN : DXC_EVENT_KEY_UP;
-                record.key_code = dxc_key_code(symbol);
-                record.modifiers = dxc_modifiers(event.xkey.state);
-                if (symbol == XK_Delete && (event.xkey.state & (ShiftMask | ControlMask | Mod1Mask | Mod4Mask)) == ShiftMask) {
-                    // Shift and Delete cut on every X desktop. Compose has no such shortcut,
-                    // so the key arrives as the one it has: control and X.
-                    record.key_code = 0x07;
-                    record.modifiers = dxc_modifiers(ControlMask);
-                }
-                if (count == 1 && (unsigned char)bytes[0] >= 32 && (unsigned char)bytes[0] < 127) {
-                    record.code_point = (unsigned char)bytes[0];
-                }
-                // The key is recorded first and its text after, the order the other desktops
-                // use. A shortcut types nothing: control, alt and the super key held mean
-                // the key is a command.
-                if (event.type == KeyPress && count > 0 &&
-                    (event.xkey.state & (ControlMask | Mod1Mask | Mod4Mask)) == 0 &&
-                    (unsigned char)bytes[0] >= 0x20 && bytes[0] != 0x7f) {
-                    dxc_push_event(record);
-                    dxc_push_text(DXC_EVENT_TEXT_COMMIT, bytes, (size_t)count);
-                    continue;
+                // The keysym, the state word and the text as the server gave them. What the
+                // key means, whether its text is typed or only carried, and Shift and Delete
+                // as a cut, are decided in the shared ImeComposition.kt and X11Keys.kt, the
+                // same code the Kotlin/Native window asks. Text is sent for a press only.
+                record.key_code = (int32_t)symbol;
+                record.modifiers = (int32_t)event.xkey.state;
+                if (event.type == KeyPress && count > 0) {
+                    dxc_record_text(&record, bytes, (size_t)count);
                 }
                 break;
             }
             case FocusIn:
-                if (dxc_ic != NULL) XSetICFocus(dxc_ic);
-                continue;
             case FocusOut:
-                if (dxc_ic != NULL) XUnsetICFocus(dxc_ic);
+                // On the top level or on a native view's window (the slot selects focus events
+                // on it). Where the focus went is read from the server, not from the event.
+                if (dxc_is_focus_trigger(&event.xfocus)) dxc_focus_dirty = 1;
                 continue;
             case SelectionRequest:
                 dxc_answer_selection_request(&event.xselectionrequest);
@@ -991,6 +1165,9 @@ static void dxc_pump_events(void) {
                 }
                 continue;
             case ConfigureNotify:
+                // A native view's container hears its child's changes (SubstructureNotifyMask),
+                // and they are not this window's size.
+                if (event.xconfigure.window != dxc_window) continue;
                 if (event.xconfigure.width == dxc_width && event.xconfigure.height == dxc_height) {
                     // The window was moved, or told again what it already was. Nothing
                     // needs painting, and a manager waiting for a counter it asked about
@@ -1000,6 +1177,10 @@ static void dxc_pump_events(void) {
                 }
                 dxc_width = event.xconfigure.width;
                 dxc_height = event.xconfigure.height;
+                // Counted before the frame is asked for, so that the frame drawn for this size
+                // is counted against it (dxc_native_resize_serial).
+                dxc_resize_serial++;
+                dxc_detail("configure", dxc_width, dxc_height);
                 // The frame is drawn here, inside the handling of the size change, rather
                 // than written down for the next turn of the loop.
                 //
@@ -1043,7 +1224,19 @@ static void dxc_pump_events(void) {
                 if ((Atom)event.xclient.data.l[0] == dxc_delete_window) dxc_closed = 1;
                 continue;
             case DestroyNotify:
-                dxc_closed = 1;
+                if (event.xdestroywindow.window == dxc_window) {
+                    dxc_closed = 1;
+                } else {
+                    // A native view's window, destroyed by its caller: the focus it had went
+                    // back to its parent, and the slot learns it is gone at its next request.
+                    dxc_focus_dirty = 1;
+                }
+                continue;
+            case PropertyNotify:
+                if (event.xproperty.window == DefaultRootWindow(dxc_display) &&
+                    event.xproperty.atom == XA_RESOURCE_MANAGER) {
+                    dxc_rescale();
+                }
                 continue;
             default:
                 continue;
@@ -1081,17 +1274,36 @@ int32_t dxc_native_context_menu(void *view, const char *items) {
 }
 
 /*
- * Measuring aids of the AppKit window, named because the Kotlin that drives every desktop
- * names them and answered here by doing nothing: a drag cannot be scripted from inside
- * this window, and nothing asks for it to be.
+ * The entry menus of the macOS and Windows windows (NSMenu, TrackPopupMenuEx), which this
+ * window does not put up: an X11 desktop has no menu of its own to show, and the renderer draws
+ * entry menus here. The native image links one body of Kotlin for every desktop, so the symbols
+ * it names exist here too, as the context menu above does. Answers that nothing could be put up.
  */
-void dxc_native_debug_resize(void *window_pointer, void *view_pointer, int32_t from_width,
-                             int32_t from_height, int32_t to_width, int32_t to_height,
-                             int32_t steps, int32_t pause_micros) {
-    (void)window_pointer; (void)view_pointer; (void)from_width; (void)from_height;
-    (void)to_width; (void)to_height; (void)steps; (void)pause_micros;
+int32_t dxc_native_popup_menu(void *view, const char *lines, const uint8_t *icons, const int32_t *icon_sizes,
+                              int32_t icon_count, float x, float y, float width, float height, int32_t rtl, char *out,
+                              int32_t capacity) {
+    (void)view; (void)lines; (void)icons; (void)icon_sizes; (void)icon_count;
+    (void)x; (void)y; (void)width; (void)height; (void)rtl;
+    if (out != NULL && capacity > 0) out[0] = 0;
+    return -1;
 }
 
+void dxc_native_popup_menu_close(void) {}
+
+/*
+ * The Windows window's own edit menu, which this window has not got: the scene draws the
+ * text context menu here. Answered for the same reason as the menu above.
+ */
+void dxc_native_set_edit_menu(void *window_pointer, int32_t flags) {
+    (void)window_pointer;
+    (void)flags;
+}
+
+/*
+ * Measuring aids of the AppKit window that this window answers by doing nothing: a key
+ * cannot be posted from inside it, and nothing asks for one to be. The resize that can be
+ * scripted is dxc_native_debug_resize, below the pump it drives.
+ */
 void dxc_native_debug_key(void *window_pointer, int32_t key_code, const char *characters) {
     (void)window_pointer; (void)key_code; (void)characters;
 }
@@ -1147,6 +1359,30 @@ void dxc_native_window_chrome(
     (void)transparent_title_bar;
     (void)title_hidden;
     (void)unified_toolbar;
+}
+
+// macOS only, like the two above: the accessibility bridge's calls. No reader is listening
+// through them here, and there is no value waiting.
+int32_t dxc_native_accessibility_active(void) {
+    return 0;
+}
+
+int32_t dxc_native_take_accessibility_argument(char *out, int32_t capacity) {
+    (void)out;
+    (void)capacity;
+    return -1;
+}
+
+int32_t dxc_native_accessibility_snapshot(char *out, int32_t capacity) {
+    (void)out;
+    (void)capacity;
+    return 0;
+}
+
+int32_t dxc_native_ax_api_probe(int32_t *trusted, int32_t *windows) {
+    *trusted = -1;
+    *windows = -1;
+    return -1;
 }
 
 /**
@@ -1237,6 +1473,7 @@ int32_t dxc_native_window_open(const char *title, int32_t width, int32_t height,
     memset(out, 0, sizeof *out);
     dxc_display = XOpenDisplay(NULL);
     if (dxc_display == NULL) return 1;
+    dxc_resize_detail = getenv("DXC_REPORT_RESIZE_DETAIL") != NULL;
     int screen = DefaultScreen(dxc_display);
     // The size asked for is in points; the window is made in the pixels they come to on
     // this display.
@@ -1336,21 +1573,10 @@ int32_t dxc_native_window_open(const char *title, int32_t width, int32_t height,
                     (const unsigned char *)title, (int)strlen(title));
     // Sizes the window may take, in pixels. A window that cannot be resized is held to the
     // size it opened at; otherwise only the minimum is stated.
-    {
-        XSizeHints hints;
-        memset(&hints, 0, sizeof hints);
-        if (dxc_options.min_width > 0 || dxc_options.min_height > 0) {
-            hints.flags |= PMinSize;
-            hints.min_width = (int)((float)dxc_options.min_width * dxc_scale + 0.5f);
-            hints.min_height = (int)((float)dxc_options.min_height * dxc_scale + 0.5f);
-        }
-        if (!dxc_options.resizable) {
-            hints.flags |= PMinSize | PMaxSize;
-            hints.min_width = hints.max_width = width;
-            hints.min_height = hints.max_height = height;
-        }
-        if (hints.flags != 0) XSetWMNormalHints(dxc_display, dxc_window, &hints);
-    }
+    dxc_apply_size_hints(width, height);
+    // Only this client's interest in the root window: a change of the resources there is a
+    // change of Xft.dpi (dxc_rescale).
+    XSelectInput(dxc_display, DefaultRootWindow(dxc_display), PropertyChangeMask);
     if (!dxc_options.system_chrome) {
         // No frame of the manager's: the renderer draws the caption and the edges. The
         // fields are flags, functions, decorations, input mode and status; only the
@@ -1364,6 +1590,22 @@ int32_t dxc_native_window_open(const char *title, int32_t width, int32_t height,
         long version = 5;
         XChangeProperty(dxc_display, dxc_window, dxc_a_xdnd_aware, XA_ATOM, 32, PropModeReplace,
                         (unsigned char *)&version, 1);
+    }
+    {
+        // Which process on which machine owns the window, before it is mapped, so a tool
+        // that looks a window up by process (`xdotool search --pid`) finds it. The pid only
+        // means something together with the machine, which is why EWMH asks for both.
+        long pid = (long)getpid();
+        XChangeProperty(dxc_display, dxc_window, XInternAtom(dxc_display, "_NET_WM_PID", False),
+                        XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&pid, 1);
+        char host[256];
+        if (gethostname(host, sizeof host) == 0) {
+            host[sizeof host - 1] = '\0';
+            if (host[0] != '\0') {
+                XChangeProperty(dxc_display, dxc_window, XA_WM_CLIENT_MACHINE, XA_STRING, 8,
+                                PropModeReplace, (unsigned char *)host, (int)strlen(host));
+            }
+        }
     }
     dxc_open_input_method();
     XMapWindow(dxc_display, dxc_window);
@@ -1385,6 +1627,24 @@ int32_t dxc_native_window_open(const char *title, int32_t width, int32_t height,
 // resize asks this, and taking the rest of that resize out of the queue in the middle of
 // handling one of them is how a size change ends up recorded and never painted. Events are
 // read in one place, which is dxc_native_pump.
+// The desktop's text size, 0 where there is none, for the scale to take out of Xft.dpi, and
+// the desktop scale it is relative to, 0 where the desktop names none (GNOME). Told before the
+// window opens and whenever the Kotlin side reads it again; with a window open, the scale is
+// read again at once.
+void dxc_native_set_text_factor_for(float factor, float desktop_scale) {
+    if (!(factor > 0.0f)) factor = 0.0f;
+    if (!(desktop_scale > 0.0f)) desktop_scale = 0.0f;
+    if (factor == dxc_text_factor && desktop_scale == dxc_text_desktop_scale) return;
+    dxc_text_factor = factor;
+    dxc_text_desktop_scale = desktop_scale;
+    if (dxc_display != NULL && dxc_window != None) dxc_rescale();
+}
+
+// GNOME's text-scaling-factor alone: a desktop that names no scale of its own.
+void dxc_native_set_text_factor(float factor) {
+    dxc_native_set_text_factor_for(factor, 0.0f);
+}
+
 void dxc_native_window_size(void *window_pointer, int32_t *width, int32_t *height, float *scale) {
     (void)window_pointer;
     *width = dxc_width;
@@ -1425,28 +1685,205 @@ void dxc_native_frame_end(void *display_pointer) {
  * that recorded the new size, instead of a turn of the loop later. A window with nothing
  * happening rests on its connection for the frame's length rather than spinning.
  */
+void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count);
+
 void dxc_native_pump(double seconds) {
+    dxc_native_pump_fds(seconds, NULL, 0);
+}
+
+/*
+ * dxc_native_pump, whose wait also ends when any of the count descriptors in fds is
+ * readable: a WebView host's, which the app loop waits on beside the X connection
+ * (compose-rust #1127). They are polled for POLLIN and never read; the caller reads them
+ * after the pump returns. A negative descriptor is skipped, as poll skips it.
+ *
+ * poll rather than select, so a caller's descriptor above FD_SETSIZE is waited on too.
+ */
+void dxc_native_pump_fds(double seconds, int32_t *fds, int32_t count) {
     if (dxc_display == NULL) {
         return;
     }
+    if (fds == NULL || count < 0) count = 0;
+    int wake = dxc_wake_descriptor();
     // XPending sends whatever is still in the output buffer before it answers, so the
     // frame just swapped is on its way out before this thread goes to sleep.
     if (seconds > 0.0 && XPending(dxc_display) == 0) {
-        int connection = ConnectionNumber(dxc_display);
-        fd_set readable;
-        FD_ZERO(&readable);
-        FD_SET(connection, &readable);
-        struct timeval limit;
-        limit.tv_sec = (time_t)seconds;
-        limit.tv_usec = (suseconds_t)((seconds - (double)limit.tv_sec) * 1000000.0);
-        select(connection + 1, &readable, NULL, NULL, &limit);
+        struct pollfd fixed[8];
+        struct pollfd *watched = fixed;
+        int total = 2 + count;
+        if (total > (int)(sizeof fixed / sizeof fixed[0])) {
+            watched = malloc(sizeof *watched * (size_t)total);
+            if (watched == NULL) {
+                // No room for the caller's descriptors: wait on ours alone, as before.
+                watched = fixed;
+                total = 2;
+                count = 0;
+            }
+        }
+        watched[0].fd = ConnectionNumber(dxc_display);
+        watched[0].events = POLLIN;
+        watched[0].revents = 0;
+        // A wake from another thread ends the wait as an event would. One that came before
+        // the wait began is still counted, so it ends this wait at once rather than the next.
+        // Negative when there is none, which poll skips.
+        watched[1].fd = wake;
+        watched[1].events = POLLIN;
+        watched[1].revents = 0;
+        for (int32_t i = 0; i < count; i++) {
+            watched[2 + i].fd = fds[i];
+            watched[2 + i].events = POLLIN;
+            watched[2 + i].revents = 0;
+        }
+        double millis = seconds * 1000.0;
+        int timeout = millis >= (double)INT32_MAX ? INT32_MAX : (int)millis;
+        poll(watched, (nfds_t)total, timeout);
+        if (watched != fixed) free(watched);
+    }
+    // Every wake up to here is answered by this turn, whether it ended the wait or not.
+    if (wake >= 0) {
+        uint64_t wakes;
+        ssize_t taken = read(wake, &wakes, sizeof wakes);
+        (void)taken;
     }
     dxc_pump_events();
+}
+
+/**
+ * Ends the wait in dxc_native_pump early. Any thread may call it, at any time, before the
+ * window opens and after it closes as well.
+ *
+ * Work for the window's thread that arrives from another one (a Host worker asking for a
+ * frame, a coroutine resumed on the main dispatcher) would otherwise wait for the rest of
+ * the frame's wait, up to a frame's length, before the loop turned and noticed it.
+ */
+void dxc_native_wake(void) {
+    int wake = dxc_wake_descriptor();
+    if (wake < 0) return;
+    uint64_t one = 1;
+    ssize_t written = write(wake, &one, sizeof one);
+    (void)written;
+}
+
+/** Where the window's top left corner is on the screen, in pixels. Zero where there is no window. */
+void dxc_native_window_origin(int32_t *x, int32_t *y) {
+    *x = 0;
+    *y = 0;
+    if (dxc_display == NULL || dxc_window == None) return;
+    int root_x = 0, root_y = 0;
+    Window child;
+    if (XTranslateCoordinates(dxc_display, dxc_window, DefaultRootWindow(dxc_display), 0, 0,
+                              &root_x, &root_y, &child)) {
+        *x = root_x;
+        *y = root_y;
+    }
+}
+
+/** Whether the window has the keyboard, as the Kotlin side last read it from the server. */
+int32_t dxc_native_window_focused(void) {
+    return dxc_focused;
+}
+
+/*
+ * Answers whether the focus may have moved since the last call (a focus event, or a native
+ * view's window destroyed), and forgets it.
+ */
+int32_t dxc_native_take_focus_dirty(void) {
+    int32_t dirty = dxc_focus_dirty;
+    dxc_focus_dirty = 0;
+    return dirty;
+}
+
+/*
+ * Where the focus is, as the Kotlin side read it from the server: whether the window has the
+ * keyboard, and whether a native view in it has. Keys reaching the top level while a view has it
+ * are dropped, and the input method has the keyboard only while the scene does.
+ */
+void dxc_native_set_focus(int32_t focused, int32_t view) {
+    dxc_focused = focused != 0;
+    dxc_view_focused = focused != 0 && view != 0;
+    if (dxc_ic == NULL) return;
+    if (dxc_focused && !dxc_view_focused) {
+        XSetICFocus(dxc_ic);
+    } else {
+        XUnsetICFocus(dxc_ic);
+    }
+}
+
+/*
+ * Takes the window through the sizes a drag would, one after another, for measuring: a drag
+ * cannot be scripted without a hand, and what a drag does to the picture is the thing worth
+ * timing. Each size is asked of the server and the events it causes are read before the
+ * next, so the frame that belongs to a size is drawn inside the handling of it, as it is for
+ * a real drag. Used only when asked for (DXC_SYNTH in the renderer).
+ */
+void dxc_native_debug_resize(void *window_pointer, void *view_pointer, int32_t from_width,
+                             int32_t from_height, int32_t to_width, int32_t to_height,
+                             int32_t steps, int32_t pause_micros) {
+    (void)window_pointer; (void)view_pointer;
+    if (dxc_display == NULL || dxc_window == None || steps <= 0) return;
+    for (int32_t step = 1; step <= steps; step++) {
+        double t = (double)step / steps;
+        int32_t width = from_width + (int32_t)((to_width - from_width) * t);
+        int32_t height = from_height + (int32_t)((to_height - from_height) * t);
+        if (width < 1) width = 1;
+        if (height < 1) height = 1;
+        dxc_detail("request", width, height);
+        int64_t before = dxc_resize_serial;
+        XResizeWindow(dxc_display, dxc_window, (unsigned)width, (unsigned)height);
+        XFlush(dxc_display);
+        // The next size is asked for only once the server has confirmed this one and its frame
+        // has been drawn, which is what a window manager holding the frame for the sync
+        // counter does. Asked for earlier, the frame for this size is drawn while the server
+        // already has the next one: a frame presented at a size the window no longer has. A
+        // pump can return before the confirmation arrives (a wake from another thread ends
+        // its wait), so it is asked again, for up to a second.
+        struct timespec start;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        while (dxc_resize_serial == before && !dxc_closed &&
+               (dxc_width != width || dxc_height != height)) {
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            double waited = (double)(now.tv_sec - start.tv_sec) + (now.tv_nsec - start.tv_nsec) / 1e9;
+            if (waited > 1.0) break;
+            dxc_native_pump(0.05);
+        }
+        dxc_native_pump(pause_micros / 1.0e6);
+    }
+}
+
+/** How many sizes the window has taken since it opened. */
+int64_t dxc_native_resize_serial(void) {
+    return dxc_resize_serial;
+}
+
+/**
+ * The window's size now, asked of the server rather than remembered, for the resize report:
+ * what is being counted is a frame at a size the window no longer has, which the last size
+ * event may not have said yet. Costs a round trip, so it is asked only when the report is on.
+ */
+void dxc_native_window_server_size(int32_t *width, int32_t *height) {
+    *width = dxc_width;
+    *height = dxc_height;
+    if (dxc_display == NULL || dxc_window == None || dxc_closed) return;
+    XWindowAttributes attributes;
+    if (XGetWindowAttributes(dxc_display, dxc_window, &attributes)) {
+        *width = attributes.width;
+        *height = attributes.height;
+    }
 }
 
 /** True once the reader has closed the window. */
 int32_t dxc_native_window_closed(void) {
     return dxc_closed ? 1 : 0;
+}
+
+/*
+ * Answered here and says no soak is running. The resize soak (DXC_RESIZE_SOAK) is the macOS
+ * window's, but the Kotlin that asks for it names it on every desktop, and a name nothing
+ * defines is a link that fails.
+ */
+int32_t dxc_native_soak_state(void) {
+    return 0;
 }
 
 /**
@@ -1545,6 +1982,7 @@ void dxc_native_set_min_size(int32_t width, int32_t height) {
  * 3 fullscreen. Fullscreen is the window manager's own state, asked through the root window.
  */
 static void dxc_set_fullscreen(int on) {
+    dxc_fullscreen = on ? 1 : 0;
     XEvent message;
     memset(&message, 0, sizeof message);
     message.xclient.type = ClientMessage;

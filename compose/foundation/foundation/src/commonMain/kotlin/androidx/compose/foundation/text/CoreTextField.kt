@@ -19,10 +19,12 @@
 package androidx.compose.foundation.text
 
 import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ComposeFoundationFlags.isBasicTextFieldSizeOptimizationEnabled
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.Interaction
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
@@ -31,6 +33,8 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.handwriting.stylusHandwriting
 import androidx.compose.foundation.text.input.internal.CoreTextFieldSemanticsModifier
+import androidx.compose.foundation.text.input.internal.HeightForSingleLineFieldProvider
+import androidx.compose.foundation.text.input.internal.createLegacyPlatformTextInputServiceAdapter
 import androidx.compose.foundation.text.input.internal.legacyTextInputAdapter
 import androidx.compose.foundation.text.input.internal.createLegacyPlatformTextInputServiceAdapter
 import androidx.compose.foundation.text.selection.LocalTextSelectionColors
@@ -91,6 +95,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalLocaleList
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalTextToolbar
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -111,8 +116,10 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.input.TextInputService
 import androidx.compose.ui.text.input.TextInputSession
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastRoundToInt
@@ -217,6 +224,7 @@ internal fun CoreTextField(
     // CompositionLocals
     val density = LocalDensity.current
     val fontFamilyResolver = LocalFontFamilyResolver.current
+    val localeList = LocalLocaleList.current
     val selectionBackgroundColor = LocalTextSelectionColors.current.backgroundColor
     val focusManager = LocalFocusManager.current
     val windowInfo = LocalWindowInfo.current
@@ -263,6 +271,7 @@ internal fun CoreTextField(
                     softWrap = softWrap,
                     density = density,
                     fontFamilyResolver = fontFamilyResolver,
+                    defaultLocaleList = localeList,
                 ),
                 recomposeScope = scope,
                 keyboardController = keyboardController,
@@ -275,6 +284,7 @@ internal fun CoreTextField(
         softWrap,
         density,
         fontFamilyResolver,
+        localeList,
         onValueChange,
         keyboardActions,
         focusManager,
@@ -306,7 +316,10 @@ internal fun CoreTextField(
     @OptIn(ExperimentalFoundationApi::class)
     if (ComposeFoundationFlags.isSmartSelectionEnabled) {
         manager.platformSelectionBehaviors =
-            rememberPlatformSelectionBehaviors(SelectedTextType.EditableText, textStyle.localeList)
+            rememberPlatformSelectionBehaviors(
+                SelectedTextType.EditableText,
+                textStyle.localeList ?: LocalLocaleList.current,
+            )
     }
 
     rememberClipboardEventsHandler(
@@ -396,41 +409,40 @@ internal fun CoreTextField(
 
     val drawModifier = Modifier.textFieldDraw(state, value, offsetMapping)
 
-    val onPositionedModifier =
-        Modifier.onGloballyPositioned {
-            state.layoutCoordinates = it
-            state.layoutResult?.innerTextFieldCoordinates = it
-            if (enabled) {
-                if (state.handleState == HandleState.Selection) {
-                    if (state.showFloatingToolbar && windowInfo.isWindowFocused) {
-                        manager.showSelectionToolbar()
-                    } else {
-                        manager.hideSelectionToolbar()
-                    }
-                    state.showSelectionHandleStart =
-                        manager.isSelectionHandleInVisibleBound(isStartHandle = true)
-                    state.showSelectionHandleEnd =
-                        manager.isSelectionHandleInVisibleBound(isStartHandle = false)
-                    state.showCursorHandle = value.selection.collapsed
-                } else if (state.handleState == HandleState.Cursor) {
-                    state.showCursorHandle =
-                        manager.isSelectionHandleInVisibleBound(isStartHandle = true)
+    val onPositionedModifier = Modifier.onGloballyPositioned {
+        state.layoutCoordinates = it
+        state.layoutResult?.innerTextFieldCoordinates = it
+        if (enabled) {
+            if (state.handleState == HandleState.Selection) {
+                if (state.showFloatingToolbar && windowInfo.isWindowFocused) {
+                    manager.showSelectionToolbar()
+                } else {
+                    manager.hideSelectionToolbar()
                 }
-                notifyFocusedRect(state, value, offsetMapping)
-                state.layoutResult?.let { layoutResult ->
-                    state.inputSession?.let { inputSession ->
-                        if (state.hasFocus) {
-                            TextFieldDelegate.updateTextLayoutResult(
-                                inputSession,
-                                value,
-                                offsetMapping,
-                                layoutResult,
-                            )
-                        }
+                state.showSelectionHandleStart =
+                    manager.isSelectionHandleInVisibleBound(isStartHandle = true)
+                state.showSelectionHandleEnd =
+                    manager.isSelectionHandleInVisibleBound(isStartHandle = false)
+                state.showCursorHandle = value.selection.collapsed
+            } else if (state.handleState == HandleState.Cursor) {
+                state.showCursorHandle =
+                    manager.isSelectionHandleInVisibleBound(isStartHandle = true)
+            }
+            notifyFocusedRect(state, value, offsetMapping)
+            state.layoutResult?.let { layoutResult ->
+                state.inputSession?.let { inputSession ->
+                    if (state.hasFocus) {
+                        TextFieldDelegate.updateTextLayoutResult(
+                            inputSession,
+                            value,
+                            offsetMapping,
+                            layoutResult,
+                        )
                     }
                 }
             }
         }
+    }
 
     val isPassword = visualTransformation is PasswordVisualTransformation
     val semanticsModifier =
@@ -508,15 +520,14 @@ internal fun CoreTextField(
             color = LocalAutofillHighlightColor.current,
             defaultColor = autofillHighlightColor(),
         )
-    val drawDecorationModifier =
-        Modifier.drawWithContent {
-            drawContent()
-            // Autofill highlight is drawn on top of the content — this way the coloring appears
-            // over any Material background applied.
-            if (state.autofillHighlightOn || state.justAutofilled) {
-                drawRect(brush = autofillHighlightBrush)
-            }
+    val drawDecorationModifier = Modifier.drawWithContent {
+        drawContent()
+        // Autofill highlight is drawn on top of the content — this way the coloring appears
+        // over any Material background applied.
+        if (state.autofillHighlightOn || state.justAutofilled) {
+            drawRect(brush = autofillHighlightBrush)
         }
+    }
 
     val overscrollEffect = rememberTextFieldOverscrollEffect()
 
@@ -536,6 +547,7 @@ internal fun CoreTextField(
             .then(semanticsModifier)
             .onGloballyPositioned @DontMemoize { state.layoutResult?.decorationBoxCoordinates = it }
             .addContextMenuComponents(manager, coroutineScope)
+            .textFieldOverlay(state, imeOptions, interactionSource)
 
     val showHandleAndMagnifier =
         enabled && state.hasFocus && state.isInTouchMode && windowInfo.isWindowFocused
@@ -546,17 +558,45 @@ internal fun CoreTextField(
             Modifier
         }
 
+    @OptIn(ExperimentalFoundationApi::class)
     CoreTextFieldRootBox(decorationBoxModifier, manager) {
         decorationBox {
             // Modifiers applied directly to the internal input field implementation. In general,
             // these will most likely include draw, layout and IME related modifiers.
+            val sizingModifier =
+                if (isBasicTextFieldSizeOptimizationEnabled) {
+                    Modifier.textFieldSize(
+                        textStyle = textStyle,
+                        singleLineHeightProvider = state,
+                        minLines = minLines,
+                        maxLines = maxLines,
+                        // in legacy code heightForSingleLineField was calculated for
+                        // `maxLines == 1` instead of a more narrow `isSingleLine` check.
+                        useSingleLineHeightProvider = maxLines == 1,
+                        unboundedWidth = singleLine,
+                    )
+                } else {
+                    Modifier
+                        // min height is set for maxLines == 1 in order to prevent text cuts for
+                        // single
+                        // line
+                        // TextFields
+                        .run {
+                            val height = state.heightForSingleLineField
+                            heightIn(
+                                min = height,
+                                max = if (height == 0.dp) Dp.Unspecified else height,
+                            )
+                        }
+                        .heightInLines(
+                            textStyle = textStyle,
+                            minLines = minLines,
+                            maxLines = maxLines,
+                            softWrap = softWrap,
+                        )
+                }
             val coreTextFieldModifier =
-                Modifier
-                    // min height is set for maxLines == 1 in order to prevent text cuts for single
-                    // line
-                    // TextFields
-                    .heightIn(min = state.minHeightForSingleLineField)
-                    .heightInLines(textStyle = textStyle, minLines = minLines, maxLines = maxLines)
+                sizingModifier
                     .textFieldScroll(
                         scrollerPosition = scrollerPosition,
                         textFieldValue = value,
@@ -566,7 +606,11 @@ internal fun CoreTextField(
                     )
                     .then(cursorModifier)
                     .then(drawModifier)
-                    .textFieldMinSize(textStyle)
+                    .then(
+                        if (!isBasicTextFieldSizeOptimizationEnabled)
+                            Modifier.textFieldMinSize(textStyle)
+                        else Modifier
+                    )
                     .then(onPositionedModifier)
                     .then(magnifierModifier)
                     .bringIntoViewRequester(bringIntoViewRequester)
@@ -580,8 +624,9 @@ internal fun CoreTextField(
                                 measurables: List<Measurable>,
                                 constraints: Constraints,
                             ): MeasureResult {
-                                val prevProxy =
-                                    Snapshot.withoutReadObservation { state.layoutResult }
+                                val prevProxy = Snapshot.withoutReadObservation {
+                                    state.layoutResult
+                                }
                                 val prevResult = prevProxy?.value
                                 val (width, height, result) =
                                     TextFieldDelegate.layout(
@@ -590,6 +635,11 @@ internal fun CoreTextField(
                                         layoutDirection,
                                         prevResult,
                                     )
+
+                                // ensure measure restarts
+                                // when hasStaleResolvedFonts by reading in measure
+                                result.multiParagraph.intrinsics.hasStaleResolvedFonts
+
                                 if (prevResult != result) {
                                     state.layoutResult =
                                         TextLayoutResultProxy(
@@ -597,6 +647,21 @@ internal fun CoreTextField(
                                             decorationBoxCoordinates =
                                                 prevProxy?.decorationBoxCoordinates,
                                         )
+                                    val showCursor =
+                                        manager.enabled &&
+                                            manager.editable &&
+                                            windowInfo.isWindowFocused &&
+                                            !state.hasHighlight()
+                                    if (
+                                        showCursor &&
+                                            state.hasFocus &&
+                                            prevResult?.layoutInput?.text != result.layoutInput.text
+                                    ) {
+                                        coroutineScope.launch {
+                                            val cursorRect = manager.getCursorRect()
+                                            bringIntoViewRequester.bringIntoView(cursorRect)
+                                        }
+                                    }
                                     onTextLayout(result)
                                     notifyFocusedRect(state, value, offsetMapping)
                                 }
@@ -608,7 +673,7 @@ internal fun CoreTextField(
                                 // constant characters therefore if the user enters a character that
                                 // is
                                 // longer (i.e. emoji or a tall script) the text is cut
-                                state.minHeightForSingleLineField =
+                                state.heightForSingleLineField =
                                     with(density) {
                                         when (maxLines) {
                                             1 -> result.getLineBottom(0).ceilToIntPx()
@@ -728,7 +793,7 @@ internal class LegacyTextFieldState(
     var textDelegate: TextDelegate,
     val recomposeScope: RecomposeScope,
     val keyboardController: SoftwareKeyboardController?,
-) {
+) : HeightForSingleLineFieldProvider {
     val processor = EditProcessor()
     var inputSession: TextInputSession? = null
 
@@ -739,7 +804,7 @@ internal class LegacyTextFieldState(
     var hasFocus by mutableStateOf(false)
 
     /** Set to a non-zero value for single line TextFields in order to prevent text cuts. */
-    var minHeightForSingleLineField by mutableStateOf(0.dp)
+    override var heightForSingleLineField by mutableStateOf(0.dp)
 
     /**
      * The last layout coordinates for the inner text field LayoutNode, used by selection and
@@ -897,6 +962,7 @@ internal class LegacyTextFieldState(
         softWrap: Boolean,
         density: Density,
         fontFamilyResolver: FontFamily.Resolver,
+        defaultLocaleList: LocaleList,
         onValueChange: (TextFieldValue) -> Unit,
         keyboardActions: KeyboardActions,
         focusManager: FocusManager,
@@ -918,6 +984,7 @@ internal class LegacyTextFieldState(
                 softWrap = softWrap,
                 density = density,
                 fontFamilyResolver = fontFamilyResolver,
+                defaultLocaleList = defaultLocaleList,
                 placeholders = emptyList(),
             )
 
@@ -1006,6 +1073,7 @@ internal suspend fun BringIntoViewRequester.bringSelectionEndIntoView(
                         textDelegate.style,
                         textDelegate.density,
                         textDelegate.fontFamilyResolver,
+                        textDelegate.defaultLocaleList,
                     )
                 Rect(0f, 0f, 1.0f, defaultSize.height.toFloat())
             }
@@ -1196,3 +1264,15 @@ private fun Modifier.addContextMenuComponents(
     if (ComposeFoundationFlags.isNewContextMenuEnabled)
         addBasicTextFieldTextContextMenuComponents(textFieldSelectionManager, coroutineScope)
     else this
+
+/**
+ * A modifier that can be used to determine the location and state of the text field. It is used on
+ * multiplatform, where knowledge of the text field's state and location is required in order to
+ * support platform-dependent features such as VoiceOver or Autofill (password autofill, one-time
+ * codes, etc.).
+ */
+internal expect fun Modifier.textFieldOverlay(
+    state: LegacyTextFieldState,
+    imeOptions: ImeOptions,
+    interactionSource: InteractionSource?,
+): Modifier

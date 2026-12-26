@@ -7,24 +7,26 @@
 name: Extended window graalvm macos
 
 on:
-  workflow_dispatch:
-  pull_request:
-    paths:
-      - extended/window/**
-      - .github/workflows/extended-window-graalvm-macos.yml
-  push:
-    branches:
-      - extended
-    paths:
-      - extended/window/**
-      - .github/workflows/extended-window-graalvm-macos.yml
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call: {}
 
 permissions:
   contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests (fork-train-16: graalvm-linux, scene).
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
   build:
@@ -37,8 +39,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: extended/window
+          sparse-checkout: |
+            extended/window
+            extended/compose
+            .github/actions
           filter: blob:none
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
 
       - name: The module names no java.awt
         run: |
@@ -49,6 +59,9 @@ jobs:
 
       - name: The window code calls no private AppKit API
         run: ./scripts/check-no-private-api.sh
+
+      - name: One way to draw a resize, no switch chooses it
+        run: ./scripts/check-macos-one-resize.sh
 
       - name: The upcall table is generated and current
         run: graalvm/graalvm-macos/tools/gen-upcalls.sh --check
@@ -70,10 +83,46 @@ jobs:
           ar rcs build/native/libappkit_window.a build/native/appkit_window.o
           nm build/native/libappkit_window.a | grep -E ' T _dxc_native_(window_open|poll_event|set_draw_callback|frame_time_nanos)'
 
+      - name: The X11 window's calls the image carries resolve here too
+        # The renderer's native image carries graalvm-linux on macOS as well, and links every C
+        # function its reachable code names. These are the X11 calls it reaches; macOS binds
+        # lazily, so one missing here is a crash at its first call rather than a link error.
+        run: |
+          for name in wake window_origin window_focused ime_reset resize_serial window_server_size debug_resize double_click_millis; do
+            nm build/native/libappkit_window.a | grep -q " T _dxc_native_$name\$" || {
+              echo "appkit_window.m defines no dxc_native_$name" >&2
+              exit 1
+            }
+          done
+
+      - name: The resize probe finds only a full-height marker square
+        run: |
+          cc -O2 -Wall -Werror -o build/native/appkit_vprobe_marker_test macos-shared/c/test/appkit_vprobe_marker_test.c
+          build/native/appkit_vprobe_marker_test
+
       - name: The frame time follows the display link's schedule
         run: |
           cc -O2 -Wall -Werror -o build/native/appkit_frame_time_test graalvm/graalvm-macos/native/appkit_frame_time_test.c
           build/native/appkit_frame_time_test
+
+      - name: The window's title bar styles and accessibility tree on a real window
+        # Opens a Normal, a Simple and a System window and checks the system buttons, the
+        # content under the bar, the hidden title and the bar heights, then pushes records as
+        # the Kotlin side writes them and asks the view as a reader does.
+        run: |
+          cc -O0 -fobjc-arc -o build/native/appkit_window_test graalvm/graalvm-macos/native/appkit_window_test.m \
+            -framework AppKit -framework Metal -framework QuartzCore -framework CoreVideo \
+            -framework Carbon -framework ApplicationServices
+          build/native/appkit_window_test
+
+      - name: The window's native view slots on a real window
+        # Places, cuts, shows, focuses and detaches NSViews in the window's slot root, and checks
+        # where clicks, moves and scrolls go (#364; the twin of native/macos's NativeViewSlotTest).
+        run: |
+          cc -O0 -fobjc-arc -o build/native/appkit_native_views_test graalvm/graalvm-macos/native/appkit_native_views_test.m \
+            -framework AppKit -framework Metal -framework QuartzCore -framework CoreVideo \
+            -framework Carbon -framework ApplicationServices
+          build/native/appkit_native_views_test
 
       - name: Cache the Kotlin toolchain and Maven dependencies
         uses: actions/cache@v4
@@ -84,6 +133,24 @@ jobs:
           key: extended-window-${{ runner.os }}-${{ hashFiles('extended/window/**/module.yaml', 'extended/window/kotlin') }}
           restore-keys: |
             extended-window-${{ runner.os }}-
+
+      # MetalWindowSurface and GlWindowSurface compile against the scene module, which compiles
+      # against this fork's foundation and UI. Nothing public has those, so they are published
+      # here first, for the JVM only.
+      - name: This fork's Compose for the JVM
+        uses: ./.github/actions/fork-compose
+        with:
+          targets: desktop
+
+      # The toolchain resolves every platform a module declares, and the scene declares
+      # macosArm64 too. These modules are JVM ones, so the scene is built as one here.
+      - name: The scene as a JVM module on this runner
+        working-directory: extended/window
+        shell: bash
+        run: |
+          perl -0pi -e 's/^[ \t]*- native\/macos\n//m' project.yaml
+          perl -0pi -e 's/^  platforms: \[.*\]$/  platforms: [ jvm ]/m' scene/module.yaml
+          grep -q '^  platforms: \[ jvm \]$' scene/module.yaml
 
       - name: Compile the Kotlin wrapper
         run: ./kotlin build -p jvm -m graalvm-macos

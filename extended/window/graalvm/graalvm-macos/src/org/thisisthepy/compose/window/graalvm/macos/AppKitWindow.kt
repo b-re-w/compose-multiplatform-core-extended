@@ -13,9 +13,15 @@ import org.graalvm.nativeimage.IsolateThread
 import org.graalvm.nativeimage.c.function.CFunctionPointer
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
+import org.thisisthepy.compose.window.AccessibleElement
+import org.thisisthepy.compose.window.InternalWindowApi
+import org.thisisthepy.compose.window.NativeViewSlots
+import org.thisisthepy.compose.window.NativeViewSlotsBackend
+import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.WindowMeasurement
+import java.util.concurrent.atomic.AtomicBoolean
 
 // The Kotlin face of `native/appkit_window.m`, for the GraalVM native-image path.
 //
@@ -51,6 +57,18 @@ private external fun pollEvent(out: Pointer?): Int
 
 @CFunction("dxc_native_set_accessibility")
 private external fun setAccessibility(elements: Pointer?, count: Int, view: Pointer?)
+
+@CFunction("dxc_native_accessibility_active")
+private external fun accessibilityActiveNative(): Int
+
+@CFunction("dxc_native_take_accessibility_argument")
+private external fun takeAccessibilityArgument(out: Pointer?, capacity: Int): Int
+
+@CFunction("dxc_native_ax_api_probe")
+private external fun axApiProbeNative(trusted: CIntPointer?, windows: CIntPointer?): Int
+
+@CFunction("dxc_native_accessibility_snapshot")
+private external fun accessibilitySnapshotNative(out: Pointer?, capacity: Int): Int
 
 @CFunction("dxc_native_set_cursor")
 private external fun setCursorShape(shape: Int)
@@ -116,6 +134,36 @@ private external fun droppedPaths(out: Pointer?, capacity: Int): Int
 
 @CFunction("dxc_native_window_closed")
 private external fun windowClosed(): Int
+
+@CFunction("dxc_native_window_take_close_requested")
+private external fun windowTakeCloseRequested(): Int
+
+@CFunction("dxc_native_window_close")
+private external fun closeWindow(
+    window: Pointer?,
+    view: Pointer?,
+    device: Pointer?,
+    queue: Pointer?,
+    layer: Pointer?,
+)
+
+@CFunction("dxc_native_window_focused")
+private external fun windowFocused(): Int
+
+@CFunction("dxc_native_soak_state")
+private external fun soakState(): Int
+
+@CFunction("dxc_native_process_footprint_mb")
+private external fun nativeProcessFootprintMb(): Int
+
+@CFunction("dxc_native_process_resident_mb")
+private external fun nativeProcessResidentMb(): Int
+
+@CFunction("dxc_native_metal_allocated_mb")
+private external fun nativeMetalAllocatedMb(device: Pointer?): Int
+
+@CFunction("dxc_native_idle_soak_breakdown")
+private external fun nativeIdleSoakBreakdown(elapsedS: Int, isEnd: Int)
 /**
  * The four pointers a window is, once AppKit has made one.
  *
@@ -123,13 +171,30 @@ private external fun windowClosed(): Int
  * value in straight-line code inside one method and nowhere else, so each is read out
  * once, here, and carried as a plain `Long` after that.
  */
-class NativeWindow internal constructor(
+class NativeWindow @OptIn(InternalWindowApi::class) internal constructor(
     val window: Long,
     val view: Long,
     val device: Long,
     val queue: Long,
     val layer: Long,
+    viewsBackend: GraalMacosViewsBackend,
+    private val destroyWindow: (NativeWindow) -> Unit,
 ) {
+
+    // The backend is kept in a property of the body, opted in there, rather than as a `val` of
+    // the constructor: a property declared in the constructor is a declaration of its own that
+    // the constructor's opt-in does not cover, and its type needs one (as Win32GraalWindow).
+    @OptIn(InternalWindowApi::class)
+    private val viewsBackend: GraalMacosViewsBackend = viewsBackend
+
+    /**
+     * The window over its five pointers, its views placed through AppKit. Kept apart from the
+     * constructor above so that a caller is not made to opt in to [InternalWindowApi] by a
+     * parameter it never passes.
+     */
+    @OptIn(InternalWindowApi::class)
+    internal constructor(window: Long, view: Long, device: Long, queue: Long, layer: Long) :
+        this(window, view, device, queue, layer, GraalMacosNativeViewsBackend(), { it.destroyNative() })
 
     // A word value is made where it is used and nowhere else. Native-image accepts one
     // in straight-line code inside a single method, so a helper that returned one, or a
@@ -178,6 +243,86 @@ class NativeWindow internal constructor(
         )
     }
 
+    private val closed = AtomicBoolean(false)
+
+    // The views answer as a closed window's once close has begun: no handle to make a view
+    // against and nothing attached, whatever the C would say.
+    @OptIn(InternalWindowApi::class)
+    private val slots = NativeViewSlots(
+        object : NativeViewSlotsBackend by viewsBackend {
+            override val parentHandle: Long get() = if (closed.get()) 0 else viewsBackend.parentHandle
+
+            override fun attach(id: Int, handle: Long): Boolean = !closed.get() && viewsBackend.attach(id, handle)
+        },
+    )
+
+    /**
+     * The platform views placed in this window, such as a web view the caller made and added
+     * to [NativeViews.parentHandle] (the window's slot root `NSView`): above the scene, in the
+     * order attached. Focus moving into and out of them, and the pointer leaving the scene for
+     * one, arrive among [drainEvents].
+     */
+    @OptIn(InternalWindowApi::class)
+    val nativeViews: NativeViews get() = slots
+
+    /**
+     * Takes everything the window has heard since the last frame, as [drainWindowEvents] does,
+     * with what the focus did among native views put where the C said it may have moved.
+     */
+    fun drainEvents(): List<WindowEvent> = withFocus(pollWindowEvents(measure().scale.toDouble()))
+
+    /**
+     * [raw] with each internal "focus may have moved" event replaced by what common's slot logic
+     * makes of where AppKit says the focus is now. That event never reaches a caller.
+     */
+    @OptIn(InternalWindowApi::class)
+    internal fun withFocus(raw: List<WindowEvent>): List<WindowEvent> {
+        if (raw.none { it.kind == FOCUS_MAYBE_MOVED_EVENT }) return raw
+        val events = ArrayList<WindowEvent>(raw.size)
+        for (event in raw) {
+            if (event.kind != FOCUS_MAYBE_MOVED_EVENT) {
+                events += event
+            } else if (!closed.get()) {
+                events += slots.focusChanged(viewsBackend.focusAnswer())
+            }
+        }
+        return events
+    }
+
+    /** Current Metal allocated bytes on this window's device, rounded to megabytes. */
+    fun metalAllocatedMb(): Int = nativeMetalAllocatedMb(WordFactory.pointer(device))
+
+    /**
+     * Closes the native window and releases its handles. Every native view is detached first, in
+     * the order they were attached, so each is out of the window and kept for its caller to
+     * release, and the keyboard is back with the scene; then the window is destroyed. Safe to
+     * call more than once, and after the system closed the window.
+     */
+    @OptIn(InternalWindowApi::class)
+    fun close() {
+        if (!closed.compareAndSet(false, true)) return
+        scrollGesture.clear()
+        slots.detachAll()
+        if (openWindow === this) openWindow = null
+        destroyWindow(this)
+    }
+
+    private fun destroyNative() {
+        closeWindow(
+            WordFactory.pointer(window),
+            WordFactory.pointer(view),
+            WordFactory.pointer(device),
+            WordFactory.pointer(queue),
+            WordFactory.pointer(layer),
+        )
+    }
+
+    internal companion object {
+        /** The window open in this process (there is one), for [drainWindowEvents]. */
+        @Volatile
+        var openWindow: NativeWindow? = null
+    }
+
 }
 
 /**
@@ -187,9 +332,23 @@ class NativeWindow internal constructor(
  * state on the one that draws, so an event that arrived as a call would arrive on the
  * wrong thread; the shell writes them down and this reads them where they can be used.
  */
+@OptIn(InternalWindowApi::class)
 fun drainWindowEvents(): List<WindowEvent> {
+    val open = NativeWindow.openWindow
+    if (open != null) return open.drainEvents()
+    // No window is open to say its scale; a pan read here has nothing to scroll.
+    return pollWindowEvents(1.0).filter { it.kind != FOCUS_MAYBE_MOVED_EVENT }
+}
+
+/**
+ * The window's queue as the C wrote it, flagsChanged: made key presses and releases and each
+ * raw scrollWheel: made a scroll, a trackpad pan or nothing, at the window's [scale].
+ */
+private fun pollWindowEvents(scale: Double): List<WindowEvent> {
     val record = StackValue.get<Pointer>(EVENT_STRUCT_BYTES)
     val events = ArrayList<WindowEvent>()
+    // A key remembered down while the window had the keyboard may be let go elsewhere.
+    if (windowFocused() == 0) modifierKeys.clear()
     // Everything about the record is read here. A word value may not leave the method it
     // was made in, so the text is copied out byte by byte rather than by handing the
     // pointer to something that knows how to read a string.
@@ -202,7 +361,7 @@ fun drainWindowEvents(): List<WindowEvent> {
             bytes[length] = byte
             length++
         }
-        events.add(
+        val event =
             WindowEvent(
                 kind = record.readInt(0),
                 x = record.readFloat(4),
@@ -212,11 +371,48 @@ fun drainWindowEvents(): List<WindowEvent> {
                 keyCode = record.readInt(20),
                 codePoint = record.readInt(24),
                 text = if (length == 0) "" else String(bytes, 0, length, Charsets.UTF_8),
-            ),
-        )
+                timeMillis = record.readLong(TIME_OFFSET),
+            )
+        if (event.kind == APPKIT_SCROLL_EVENT) {
+            // scrollWheel: becomes what the Kotlin/Native window sends for it (#401).
+            events += scrollGesture.heardRaw(event, scale)
+        } else {
+            // flagsChanged: becomes the press or release of its modifier key, as on Kotlin/Native.
+            modifierKeys.heard(event)?.let(events::add)
+        }
     }
     return events
 }
+
+/** Whether a trackpad pan is open in the view; one window, so one for the process. */
+private val scrollGesture = org.thisisthepy.compose.window.AppKitScrollGesture()
+
+/**
+ * `appkit_window.m`'s raw scrollWheel: record (DXC_EVENT_APPKIT_SCROLL): AppKit's deltas in x
+ * and y, the phase in keyCode, the momentum phase in codePoint, and [SCROLL_PRECISE] in buttons.
+ * C-only, outside the shared numbers, as X11's paste record is.
+ */
+internal const val APPKIT_SCROLL_EVENT = 64
+
+/** `DXC_SCROLL_PRECISE`: the raw scroll's deltas are precise (points, not lines). */
+internal const val SCROLL_PRECISE = 1 shl 24
+
+/** The records a raw scroll record [raw] becomes, decided in common as on Kotlin/Native. */
+internal fun org.thisisthepy.compose.window.AppKitScrollGesture.heardRaw(raw: WindowEvent, scale: Double): List<WindowEvent> =
+    heard(
+        phase = raw.keyCode,
+        momentumPhase = raw.codePoint,
+        precise = raw.buttons and SCROLL_PRECISE != 0,
+        deltaX = raw.x.toDouble(),
+        deltaY = raw.y.toDouble(),
+        scale = scale,
+        buttons = raw.buttons and SCROLL_PRECISE.inv(),
+        modifiers = raw.modifiers,
+        timeMillis = raw.timeMillis,
+    )
+
+/** Which modifier keys are down, for flagsChanged:; one keyboard, so one for the process. */
+private val modifierKeys = org.thisisthepy.compose.window.AppKitModifierKeys()
 
 /**
  * Hands the platform what the window would tell a reader who cannot see it.
@@ -235,24 +431,81 @@ fun NativeWindow.describeTo(elements: List<AccessibleElement>) = describeWindow(
  * layout, written once, so a field that moves cannot move in one place only.
  */
 fun describeWindow(view: Long, elements: List<AccessibleElement>) {
-    val capped = if (elements.size > MAX_ELEMENTS) elements.take(MAX_ELEMENTS) else elements
-    val records = StackValue.get<Pointer>(MAX_ELEMENTS * ELEMENT_BYTES)
-    for ((index, element) in capped.withIndex()) {
-        val at = index * ELEMENT_BYTES
-        records.writeInt(at, element.role)
-        records.writeFloat(at + 4, element.x)
-        records.writeFloat(at + 8, element.y)
-        records.writeFloat(at + 12, element.width)
-        records.writeFloat(at + 16, element.height)
-        val bytes = element.label.toByteArray(Charsets.UTF_8)
-        var length = 0
-        while (length < bytes.size && length < TEXT_BYTES - 1) {
-            records.writeByte(at + ELEMENT_LABEL_OFFSET + length, bytes[length])
-            length++
-        }
-        records.writeByte(at + ELEMENT_LABEL_OFFSET + length, ZERO)
+    val bytes = encodeAccessibilityRecords(elements)
+    val count = bytes.size / AX_RECORD_BYTES
+    if (count == 0) {
+        setAccessibility(WordFactory.nullPointer(), 0, WordFactory.pointer(view))
+        return
     }
-    setAccessibility(records, capped.size, WordFactory.pointer(view))
+    // On the heap rather than the stack: a full tree is close to a megabyte.
+    val records = UnmanagedMemory.malloc<Pointer>(bytes.size)
+    try {
+        CTypeConversion.asByteBuffer(records, bytes.size).put(bytes)
+        setAccessibility(records, count, WordFactory.pointer(view))
+    } finally {
+        UnmanagedMemory.free(records)
+    }
+}
+
+/** Whether a reader is listening to the window: one has asked it something, or VoiceOver is on. */
+fun isAccessibilityActive(): Boolean = accessibilityActiveNative() != 0
+
+/**
+ * Every accessibility element of the application's visible windows, as the snapshot text the
+ * common module reads (`parseMacosAxSnapshot`), walked in process through what AppKit's
+ * accessibility server answers clients from. For a check on a machine where no outside client
+ * is trusted for accessibility.
+ */
+fun accessibilitySnapshotText(): String {
+    var capacity = 64 * 1024
+    while (true) {
+        val buffer = UnmanagedMemory.malloc<Pointer>(capacity)
+        try {
+            val length = accessibilitySnapshotNative(buffer, capacity)
+            if (length <= capacity) {
+                val bytes = ByteArray(length.coerceAtLeast(0))
+                if (length > 0) CTypeConversion.asByteBuffer(buffer, length).get(bytes)
+                return String(bytes, Charsets.UTF_8)
+            }
+            capacity = length
+        } finally {
+            UnmanagedMemory.free(buffer)
+        }
+    }
+}
+
+/**
+ * Asks the system's accessibility API for this application's windows, as an outside client
+ * does, and says what it answered: on a machine that has not trusted the process, an error.
+ */
+fun axApiProbe(): org.thisisthepy.compose.window.MacosAxApiAnswer {
+    val trusted = StackValue.get<CIntPointer>(4)
+    val windows = StackValue.get<CIntPointer>(4)
+    val error = axApiProbeNative(trusted, windows)
+    return org.thisisthepy.compose.window.MacosAxApiAnswer(error, trusted.read(), windows.read())
+}
+
+/**
+ * The new value a reader set with the oldest set-value request still to be read, or null
+ * where there is none. One is kept for each such request the event queue carries.
+ */
+fun takeAccessibilityArgument(): String? {
+    var capacity = 1024
+    while (true) {
+        val buffer = UnmanagedMemory.malloc<Pointer>(capacity)
+        try {
+            val length = takeAccessibilityArgument(buffer, capacity)
+            if (length < 0) return null
+            if (length <= capacity) {
+                val bytes = ByteArray(length)
+                CTypeConversion.asByteBuffer(buffer, length).get(bytes)
+                return String(bytes, Charsets.UTF_8)
+            }
+            capacity = length
+        } finally {
+            UnmanagedMemory.free(buffer)
+        }
+    }
 }
 
 /**
@@ -307,21 +560,24 @@ fun configureNativeWindowChrome(
  * under a toolbar than under the standard bar and has changed between releases.
  */
 fun NativeWindow.measureTitleBar(): TitleBarMetrics {
-    val out = StackValue.get<CFloatPointer>(6 * 4)
+    val out = StackValue.get<CFloatPointer>(7 * 4)
     windowTitleBar(WordFactory.pointer(view), out)
     val close = out.read(2)
     val zoom = out.read(3)
+    val plain = out.read(6).takeIf { it > 0f }
     return TitleBarMetrics(
         windowHeight = out.read(0),
         contentLayoutHeight = out.read(1),
         closeMinX = close.takeIf { it >= 0f },
         zoomMaxX = zoom.takeIf { it >= 0f },
         // AppKit reports no corner radius through a public API, so it is looked up by
-        // style and release in the table the Kotlin/Native window uses too.
-        cornerRadius = macosCornerRadius(
+        // style and release in the table the Kotlin/Native window uses too. In full screen the
+        // window reports no plain bar, and its corners are the screen's.
+        cornerRadius = if (plain == null) null else macosCornerRadius(
             toolbar = out.read(4) > 0f,
             macosMajor = out.read(5).toInt(),
         )?.toFloat(),
+        plainHeight = plain,
     )
 }
 
@@ -381,6 +637,27 @@ fun frameTimeNanos(): Long = nativeFrameTimeNanos()
 
 /** True once the reader has closed the window. */
 fun isWindowClosed(): Boolean = windowClosed() != 0
+
+/** True once when the user asked to close the window since the last check. */
+fun takeWindowCloseRequested(): Boolean = windowTakeCloseRequested() != 0
+
+/** True while the window is the key window. */
+fun isWindowFocused(): Boolean = windowFocused() != 0
+
+/**
+ * Where the resize soak asked for with DXC_RESIZE_SOAK is (see `native/appkit_resize_soak.h`):
+ * 0 when none is running, 1 while its rounds run, 2 once they have ended and a collection is
+ * wanted before its last reading. The heap is only visible from this side, so the renderer
+ * prints it while this is not 0.
+ */
+fun resizeSoakState(): Int = soakState()
+
+internal fun processFootprintMb(): Int = nativeProcessFootprintMb()
+
+internal fun processResidentMb(): Int = nativeProcessResidentMb()
+
+internal fun idleSoakBreakdown(elapsedS: Int, isEnd: Boolean) =
+    nativeIdleSoakBreakdown(elapsedS, if (isEnd) 1 else 0)
 
 /**
  * Gives the application the menu bar every application on this platform has.
@@ -448,14 +725,13 @@ object PointerShape {
  * Enough for a screen and not for a document. A list of ten thousand rows is windowed
  * before it reaches the scene, so what is here is what is on screen.
  */
-private const val MAX_ELEMENTS = 256
-private const val ELEMENT_LABEL_OFFSET = 20
-private const val ELEMENT_BYTES = 116
 
 private const val ZERO: Byte = 0
 private const val TEXT_OFFSET = 28
 private const val TEXT_BYTES = 96
-private const val EVENT_STRUCT_BYTES = 124
+// The int64 after the text, aligned to 8: 28 + 96 is 124, padded to 128.
+private const val TIME_OFFSET = 128
+private const val EVENT_STRUCT_BYTES = 136
 
 /**
  * Opens a window, or null where this machine has no Metal device.
@@ -473,13 +749,15 @@ fun openNativeWindow(title: String, width: Int, height: Int): NativeWindow? {
             return null
         }
         check(status == 0) { "AppKit could not register the process for mouse input ($status)" }
-        return NativeWindow(
+        val opened = NativeWindow(
             window = out.readWord<Pointer>(0).rawValue(),
             view = out.readWord<Pointer>(8).rawValue(),
             device = out.readWord<Pointer>(16).rawValue(),
             queue = out.readWord<Pointer>(24).rawValue(),
             layer = out.readWord<Pointer>(32).rawValue(),
         )
+        NativeWindow.openWindow = opened
+        return opened
     } finally {
         holder.close()
     }
@@ -512,17 +790,48 @@ private external fun nativeSetMinSize(window: Pointer?, width: Int, height: Int)
 @CFunction("dxc_native_set_visibility")
 private external fun nativeSetVisibility(window: Pointer?, visibility: Int)
 
+@CFunction("dxc_native_set_appearance")
+private external fun nativeSetAppearance(window: Pointer?, scheme: Int)
+
 @CFunction("dxc_native_system_dark")
 private external fun nativeSystemDark(): Int
 
+@CFunction("dxc_native_double_click_millis")
+private external fun nativeDoubleClickMillis(): Long
+
 @CFunction("dxc_native_set_ime_spot")
 private external fun nativeSetImeSpot(x: Float, y: Float)
+
+@CFunction("dxc_native_ime_reset")
+private external fun nativeImeReset(out: CCharPointer?, capacity: Int): Int
+
+@CFunction("dxc_native_popup_menu")
+private external fun nativePopupMenu(
+    view: Pointer?,
+    lines: CCharPointer?,
+    icons: CCharPointer?,
+    iconSizes: CIntPointer?,
+    iconCount: Int,
+    x: Float,
+    y: Float,
+    width: Float,
+    height: Float,
+    rtl: Int,
+    out: CCharPointer?,
+    capacity: Int,
+): Int
+
+@CFunction("dxc_native_popup_menu_close")
+private external fun nativePopupMenuClose()
 
 @CFunction("dxc_native_context_menu")
 private external fun nativeContextMenu(view: Pointer?, items: CCharPointer?): Int
 
 @CFunction("dxc_native_set_text_menu")
 private external fun nativeSetTextMenu(spec: CCharPointer?)
+
+@CFunction("dxc_native_set_secure_text_input")
+private external fun nativeSetSecureTextInput(on: Int)
 
 /** Puts a title on the window. */
 fun NativeWindow.setTitle(title: String) {
@@ -542,11 +851,32 @@ fun NativeWindow.setMinimumSize(width: Int, height: Int) =
 fun NativeWindow.setVisibilityCode(code: Int) =
     nativeSetVisibility(WordFactory.pointer(window), code)
 
+/** One is light, two is dark, anything else (zero, three) follows the system. */
+fun NativeWindow.setAppearanceCode(code: Int) =
+    nativeSetAppearance(WordFactory.pointer(window), code)
+
 /** True when the system is set to dark appearance. */
 fun isSystemDark(): Boolean = nativeSystemDark() != 0
 
+/** The system's double-click interval in milliseconds, `NSEvent.doubleClickInterval`. */
+fun systemDoubleClickMillis(): Long = nativeDoubleClickMillis()
+
 /** Tells the input method where the caret is, in points from the top left of the view. */
 fun setNativeImeSpot(x: Float, y: Float) = nativeSetImeSpot(x, y)
+
+/**
+ * Makes the input method let go of what it is composing, sending nothing. What it held is
+ * not asked for: the caller has kept the text already.
+ */
+fun endNativeComposition() {
+    nativeImeReset(WordFactory.nullPointer(), 0)
+}
+
+/**
+ * Whether the focused field is masked (#416): secure event input, the input method held to
+ * ASCII-capable sources and Edit > Cut and Copy disabled while it is.
+ */
+fun setNativeSecureTextInput(masked: Boolean) = nativeSetSecureTextInput(if (masked) 1 else 0)
 
 /**
  * Shows a context menu at the pointer and answers with the id chosen, or -1.
@@ -580,3 +910,48 @@ fun setTextMenu(packed: String?) {
         holder.close()
     }
 }
+
+/**
+ * Puts an entry menu up as the system's own (compose-rust FR-33.2) under [anchor] and answers
+ * when it closes: the chosen item's path, or null for a menu closed with nothing chosen. The
+ * same menu the Kotlin/Native window builds (MacosPopupMenu), from common's lines.
+ */
+fun NativeWindow.showPopupMenu(
+    entries: List<org.thisisthepy.compose.window.PopupMenuEntry>,
+    anchor: org.thisisthepy.compose.window.PopupMenuAnchor,
+): List<Int>? {
+    val lines = org.thisisthepy.compose.window.encodePopupMenu(entries)
+    val pixels = ByteArray(lines.icons.sumOf { it.rgba.size }.coerceAtLeast(1))
+    var at = 0
+    for (icon in lines.icons) {
+        icon.rgba.copyInto(pixels, at)
+        at += icon.rgba.size
+    }
+    val sizes = UnmanagedMemory.malloc<CIntPointer>(8 * lines.icons.size.coerceAtLeast(1))
+    lines.icons.forEachIndexed { index, icon ->
+        sizes.write(index * 2, icon.width)
+        sizes.write(index * 2 + 1, icon.height)
+    }
+    val text = CTypeConversion.toCString(lines.text)
+    val icons = CTypeConversion.toCBytes(pixels)
+    val capacity = 1024
+    val out = UnmanagedMemory.malloc<CCharPointer>(capacity)
+    try {
+        val length = nativePopupMenu(
+            WordFactory.pointer(view), text.get(), icons.get(), sizes, lines.icons.size,
+            anchor.x, anchor.y, anchor.width, anchor.height, if (anchor.rightToLeft) 1 else 0, out, capacity,
+        )
+        if (length <= 0) return null
+        val bytes = ByteArray(length)
+        CTypeConversion.asByteBuffer(out, length).get(bytes)
+        return org.thisisthepy.compose.window.decodePopupMenuPath(String(bytes, Charsets.UTF_8))
+    } finally {
+        UnmanagedMemory.free(out)
+        UnmanagedMemory.free(sizes)
+        icons.close()
+        text.close()
+    }
+}
+
+/** Takes an open entry menu down from the application's side; [showPopupMenu] then answers null. */
+fun closePopupMenu() = nativePopupMenuClose()

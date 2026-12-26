@@ -30,7 +30,7 @@ import androidx.compose.ui.InternalComposeUiApi
  * unset and nothing changes.
  *
  * With it false the system clipboard, the clipboard entry fallback that reads a Transferable,
- * the key names and Skiko's Swing dispatcher are not reached. This is not public API: the
+ * the key names, the Desktop that opens links and Skiko's Swing dispatcher are not reached. This is not public API: the
  * package is ignored by the API dump.
  */
 @InternalComposeUiApi

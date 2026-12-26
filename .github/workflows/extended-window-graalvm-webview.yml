@@ -1,0 +1,63 @@
+# Builds and tests extended/window/graalvm/graalvm-webview: the native image's webview host, which
+# calls every system's webview C (dxc_webview.h) by name. The C itself is each backend module's
+# (windows-webview, apple-webview, linux-webview), proven by their own workflows; here, that the
+# image reads and writes the C's structs where the C puts them, and the Kotlin.
+name: Extended window graalvm webview
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests.
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  graalvm-webview:
+    name: graalvm/graalvm-webview (layout, compile and test)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: extended/window
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: The image reads the C's structs where dxc_webview.h puts them
+        run: |
+          python3 graalvm/graalvm-webview/check-layout.py windows-webview/cinterop/include/dxc_webview.h \
+            graalvm/graalvm-webview/src/org/thisisthepy/compose/window/graalvm/webview/WebViewLayout.kt
+
+      - name: Every webview function the image calls is in the contract
+        run: |
+          set -euo pipefail
+          called="$(grep -hoE '@CFunction\("dxc_webview_[a-z_]+"\)' graalvm/graalvm-webview/src -r | grep -oE 'dxc_webview_[a-z_]+' | sort -u)"
+          declared="$(grep -hoE 'dxc_webview_[a-z_]+\(' windows-webview/cinterop/include/dxc_webview.h | tr -d '(' | sort -u)"
+          diff <(echo "$called") <(echo "$declared")
+
+      - name: No runtime reflection in the module
+        run: |
+          if grep -rEn 'Class\.forName|getDeclaredMethod|kotlin\.reflect' graalvm/graalvm-webview/src; then
+            echo "graalvm-webview must reach nothing by reflection" >&2
+            exit 1
+          fi
+
+      # Only common and this module: the other GraalVM modules need this fork's Compose.
+      - name: Build and test
+        run: |
+          cp project.yaml project.yaml.all
+          printf 'modules:\n  - common\n  - graalvm/graalvm-webview\n' > project.yaml
+          status=0
+          ./kotlin build -p jvm -m graalvm-webview && ./kotlin test -p jvm -m graalvm-webview || status=$?
+          cp project.yaml.all project.yaml
+          exit $status

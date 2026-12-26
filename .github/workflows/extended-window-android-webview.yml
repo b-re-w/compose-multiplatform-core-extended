@@ -1,0 +1,62 @@
+# Builds and tests extended/window/android-webview: the OS webview host on Android,
+# android.webkit.WebView under common's NativeWebViewHost (extended/window/docs/webview-host.md
+# §6.4). The probe app (android-webview-probe) runs the §9 checks on an emulator's WebView and
+# writes them to logcat; this reads them.
+name: Extended window android-webview
+
+on:
+  workflow_call: {}
+
+permissions:
+  contents: read
+
+env:
+  # Amper's Maven Central is Google's mirror of it in place of repo1.maven.org, which answers
+  # runners that share an address with 429 Too Many Requests.
+  KOTLIN_DEFAULT_MAVEN_CENTRAL_URL: https://maven-central.storage-download.googleapis.com/maven2
+
+jobs:
+  android:
+    name: android-webview (unit tests, and the probe on an emulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: extended/window
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: extended/window
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # The emulator needs the kernel's virtualization, which the runner has to be told to open.
+      - name: Let the emulator use KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # Only common and the two Android modules: the others need this fork's Compose.
+      - name: Unit tests and the probe app
+        run: |
+          cp project.yaml project.yaml.all
+          printf 'modules:\n  - common\n  - android-webview\n  - android-webview-probe\n' > project.yaml
+          status=0
+          { ./kotlin test -p android -m android-webview && ./kotlin build -p android -m android-webview-probe; } || status=$?
+          cp project.yaml.all project.yaml
+          exit $status
+
+      - name: The probe, on an emulator's WebView
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          working-directory: extended/window
+          script: ./android-webview-probe/run-probe.sh

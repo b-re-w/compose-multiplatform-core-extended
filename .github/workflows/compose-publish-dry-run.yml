@@ -1,14 +1,30 @@
 name: Compose Publish Dry Run
 on:
-  workflow_dispatch:
-  pull_request:
-  push:
-    branches:
-      - jb-main
+  workflow_dispatch: {}
+  workflow_call: {}
+
+concurrency:
+  group: ${{ github.event_name == 'push' && format('publish-{0}', github.ref) || (github.workflow == 'CI' && format('called-compose-publish-dry-run-{0}', github.run_id) || 'dev-ci') }}
+  cancel-in-progress: false
+
+env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
   compose-native-publish:
-    runs-on: macos-15-xlarge
+    # Compiles and publishes to a local repository only: on the x86_64 image, which has the Xcode setup-xcode selects (26.3). The
+    # arm64 runners are kept for what runs an arm64 binary (extended/compose/tests/macos_runners_test.py).
+    runs-on: macos-15-intel
     name: Dry Run Compose Publish Darwin + Native Linux
     steps:
       - name: Checkout Repository
@@ -22,7 +38,11 @@ jobs:
 
       - name: Compose Publish Darwin + Native Linux
         run: |
-          ./gradlew publishComposeJb -Pcompose.platforms=macos,ios,tvos,watchos,linux,mingw \
+          # Upstream skiko publishes no mingwX64 artifact unless extended/skiko built one locally,
+          # and Gradle resolves metadata for every enabled platform. Disable WINDOWS here; mingwX64
+          # publishing is verified by extended-publish-local.yml and extended-publish.yml.
+          ./gradlew publishComposeJb -Pcompose.platforms=macos,ios,tvos,watchos,linux \
+            -Pandroidx.enabled.kmp.target.platforms=-WINDOWS \
             --no-daemon --stacktrace
 
   compose-web-publish:
@@ -38,6 +58,7 @@ jobs:
       - name: Compose Publish Web
         run: |
           ./gradlew publishComposeJb -Pcompose.platforms=web \
+            -Pandroidx.enabled.kmp.target.platforms=-WINDOWS \
             --no-daemon --stacktrace
 
   compose-jvm-publish:
@@ -53,4 +74,5 @@ jobs:
       - name: Compose Publish JVM
         run: |
           ./gradlew publishComposeJb -Pcompose.platforms=jvm,android \
+            -Pandroidx.enabled.kmp.target.platforms=-WINDOWS \
             --no-daemon --stacktrace

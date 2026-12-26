@@ -4,23 +4,16 @@
 name: extended skiko static (Windows x64)
 
 on:
-  workflow_dispatch:
-  push:
-    branches: [ extended ]
-    # Only when what the archive is built from changes: the skiko build scripts, patches and
-    # sources under extended/skiko, and this workflow. Run it by hand for anything else.
-    paths:
-      - 'extended/skiko/**'
-      - '.github/workflows/extended-skiko-static.yml'
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call: {}
 
 permissions:
   contents: read
 
 env:
+  # Google's mirror of Maven Central, put in Central's place in skiko's own Gradle build
+  # (extended/skiko/maven-mirror.init.gradle): Central answers runners that share an address with
+  # 429 Too Many Requests (fork-train-18).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
   ARCHIVE: skiko-static-windows-x64.zip
 
 jobs:
@@ -40,7 +33,7 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # MSVC tools (cl.exe, lib.exe, dumpbin.exe) on PATH; the runner's LLVM provides clang-cl.
+      # MSVC tools (cl.exe, lib.exe, dumpbin.exe) and Visual Studio's bundled LLVM on PATH.
       - uses: ilammy/msvc-dev-cmd@v1
 
       - name: Tool versions
@@ -64,7 +57,7 @@ jobs:
           cat > "$pkg/README-LAYOUT.txt" <<TXT
           skiko static archive for Windows x64
           built from $GITHUB_REPOSITORY @ $GITHUB_SHA (run $GITHUB_RUN_ID)
-          skiko v0.144.6 (9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0), Skia m144, embedded ICU
+          skiko v0.156.1 (9a5b398bb2044fff7e7a84fbfd6f4b803e4427c0), Skia m144, embedded ICU
 
           Unpack this archive so that the windows-x64 directory ends up as, for example,
             C:\skiko-static\windows-x64\

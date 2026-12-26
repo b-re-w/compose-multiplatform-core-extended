@@ -5,28 +5,23 @@
 name: extended foundation text
 
 on:
-  workflow_dispatch:
-  pull_request:
-    branches: [ extended ]
-    paths:
-      - compose/foundation/foundation/src/commonMain/**/text/**
-      - compose/foundation/foundation/src/skikoMain/**/text/**
-      - compose/foundation/foundation/src/skikoTest/**/text/**
-      - .github/workflows/extended-foundation-text.yml
-  push:
-    branches: [ extended ]
-    paths:
-      - compose/foundation/foundation/src/commonMain/**/text/**
-      - compose/foundation/foundation/src/skikoMain/**/text/**
-      - compose/foundation/foundation/src/skikoTest/**/text/**
-      - .github/workflows/extended-foundation-text.yml
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  workflow_call: {}
 
 permissions:
   contents: read
+
+env:
+  # Google's mirror of Maven Central, asked before Central by buildSrc-fork/repos.gradle: Central
+  # answers runners that share an address with 429 Too Many Requests (fork-train-16).
+  COMPOSE_MAVEN_MIRROR: https://maven-central.storage-download.googleapis.com/maven2
+  # Retry transient dependency download failures (TLS handshake resets, timeouts) with
+  # backoff. These are JVM system properties read by Gradle's repository transport, so
+  # they must reach the daemon and Amper's JVMs; JAVA_TOOL_OPTIONS is inherited by all.
+  JAVA_TOOL_OPTIONS: >-
+    -Dorg.gradle.internal.repository.max.retries=6
+    -Dorg.gradle.internal.repository.initial.backoff=1000
+    -Dorg.gradle.internal.http.connectionTimeout=120000
+    -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
   test:
@@ -51,12 +46,18 @@ jobs:
         run: |
           ./gradlew :compose:foundation:foundation:desktopTest \
             --tests 'androidx.compose.foundation.text.*' \
+            --tests 'androidx.compose.foundation.copyPasteAndroidTests.text.CoreTextFieldPasswordSemanticsTest' \
             -Pcompose.platforms=desktop --no-daemon --stacktrace
       - name: The layout cache test ran
         run: |
           # Wherever this build puts its results (androidx builds may write under out/).
           found="$(find . -path '*test-results/desktopTest/*' -name '*LayoutCacheWidthChangeTest*.xml' | head -1)"
           [ -n "$found" ] || { echo "LayoutCacheWidthChangeTest did not run" >&2; exit 1; }
+          echo "$found"; grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$found"
+      - name: The password semantics test ran
+        run: |
+          found="$(find . -path '*test-results/desktopTest/*' -name '*CoreTextFieldPasswordSemanticsTest*.xml' | head -1)"
+          [ -n "$found" ] || { echo "CoreTextFieldPasswordSemanticsTest did not run" >&2; exit 1; }
           echo "$found"; grep -o 'tests="[0-9]*" skipped="[0-9]*" failures="[0-9]*" errors="[0-9]*"' "$found"
       - name: Keep the test reports
         if: always()

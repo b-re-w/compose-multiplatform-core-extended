@@ -132,24 +132,24 @@ class MetalSurfaceTest {
     }
 
     /**
-     * The frame sits in the top left corner of a larger drawable whichever way up the
-     * layers above it count.
+     * The frame sits in the bottom left corner of a larger drawable, where the window
+     * server holds the window's layers, whichever way up the layers above it count.
      */
     @Test
-    fun fr19_the_frame_is_anchored_at_the_top_left_without_scaling() {
+    fun fr19_the_frame_is_anchored_at_the_bottom_left_without_scaling() {
         val surface = MetalSurface()
         try {
             surface.resize(300.0, 200.0, 1.0)
-            assertEquals(platform.QuartzCore.kCAGravityTopLeft, surface.layer.contentsGravity)
+            assertEquals(platform.QuartzCore.kCAGravityBottomLeft, surface.layer.contentsGravity)
             assertTrue(surface.layer.masksToBounds, "past the window's edge is not shown")
             val parent = platform.QuartzCore.CALayer()
             parent.geometryFlipped = true
             parent.addSublayer(surface.layer)
             surface.resize(300.0, 200.0, 1.0)
             assertEquals(
-                platform.QuartzCore.kCAGravityBottomLeft,
+                platform.QuartzCore.kCAGravityTopLeft,
                 surface.layer.contentsGravity,
-                "under a flipped layer the largest y is the bottom of the screen",
+                "under a flipped layer the smallest y is the bottom of the screen",
             )
             surface.layer.removeFromSuperlayer()
         } finally {
@@ -165,10 +165,52 @@ class MetalSurfaceTest {
                 surface.layer.framebufferOnly,
                 "a framebuffer-only texture cannot be read back, and Skia reads one back",
             )
+            assertEquals(16L * 1048576L, surface.cacheLimitBytes, "Skia resource cache is capped at 16 MB by default")
+            assertEquals(8L * 1048576L, MetalSurface.defaultSkiaCacheLimitBytes("8"))
         } finally {
             surface.close()
         }
     }
+    /**
+     * Emptying Skia's GPU cache leaves its limit as it was and the next frame draws.
+     *
+     * The purge sets the limit to nothing and back, since this skiko has no purge call of
+     * its own; a limit left at nothing would make every frame build its resources anew.
+     */
+    @Test
+    fun nfr3_emptying_the_gpu_cache_keeps_its_limit_and_the_next_frame_draws() {
+        val surface = MetalSurface()
+        try {
+            val layered = org.jetbrains.skia.Paint().apply { alpha = 128 }
+            val fill = org.jetbrains.skia.Paint().apply { color = 0xFF336699.toInt() }
+            surface.withoutAnimation {
+                surface.resize(400.0, 300.0, 1.0)
+                // A translucent layer, which Skia draws through an offscreen texture it caches.
+                assertTrue(
+                    surface.draw { canvas, w, h ->
+                        canvas.saveLayer(null, layered)
+                        canvas.drawRect(org.jetbrains.skia.Rect.makeWH(w.toFloat(), h.toFloat()), fill)
+                        canvas.restore()
+                    },
+                )
+            }
+            val limit = surface.cacheLimitBytes
+            surface.purgeGpuResources()
+            assertEquals(1, surface.gpuPurges)
+            assertEquals(limit, surface.cacheLimitBytes, "the cache keeps the limit it had")
+            surface.withoutAnimation {
+                var drawn = 0 to 0
+                assertTrue(surface.draw { _, w, h -> drawn = w to h }, "a frame draws after a purge")
+                assertEquals(400 to 300, drawn)
+            }
+        } finally {
+            surface.close()
+        }
+        // Closed, there is no context to purge, and asking does nothing.
+        surface.purgeGpuResources()
+        assertEquals(1, surface.gpuPurges)
+    }
+
     /**
      * A frame gives its drawable back when it is done, however many frames are drawn
      * before the run loop next turns.
