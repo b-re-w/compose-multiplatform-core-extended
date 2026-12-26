@@ -73,6 +73,24 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   and `windows-shared` from a new `windows` job (windows-2022) and requires both in the bundle.
   See `window/docs/native-windows.md`. (#343)
 
+- **Fix.** Every window module and design system klib has a short name (`window-common`,
+  `window-apple-webview`, `designsystem-cupertino`). Without one, an iOS application or framework
+  whose public Kotlin mentions one of their types got the Maven coordinates, colon and all, into
+  its generated Objective-C header, which then did not compile (compose-rust#1233).
+
+- **Fix.** A Kotlin/Native macOS window tells a listening reader where things are after the last
+  frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
+  afterwards left the reader with the old places (compose-rust#1148).
+
+- **Feature.** `WindowSteps.listener` (`org.thisisthepy.compose.window.scene`) hears each step a window
+  finishes until its first frame is on the screen: the GPU device, queue and context, the window, the
+  scene, the drawable, the drawing, Skia's flush, the GPU finishing, the present. The GPU, window,
+  drawable and scheduling steps come from the Kotlin/Native macOS window only (compose-rust#1250).
+- **Feature.** `SceneFramePhases.listener` (`androidx.compose.ui.scene`, internal API) is told where
+  each phase of a frame starts and ends: recomposition, layout, drawing and, on the desktop windows,
+  handing the buffer to the display. It works for every window the toolkit draws, iOS and the web
+  included (compose-rust#1146).
+
 - **Removed.** The GraalVM macOS window no longer reads `DXC_LEGACY_RESIZE`, which brought back
   the way it drew a resize before the picture stopped being stretched. Nothing set it.
 
@@ -84,13 +102,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   given another size. The branch of `dxc_native_frame_begin` that handled a refused swapchain
   refit, which the one DirectComposition route never takes, and its log are removed.
 
-- **Fix.** Every window module and design system klib has a short name (`window-common`,
-  `window-apple-webview`, `designsystem-cupertino`). Without one, an iOS application or framework
-  whose public Kotlin mentions one of their types got the Maven coordinates, colon and all, into
-  its generated Objective-C header, which then did not compile (compose-rust#1233).
-- **Fix.** A Kotlin/Native macOS window tells a listening reader where things are after the last
-  frame of a live resize too. Only the display clock's frames did, so a window that drew nothing
-  afterwards left the reader with the old places (compose-rust#1148).
 - **Feature.** The macOS windows report the plain title bar's height with their caption:
   `WindowCaption.plainHeight` (common and Kotlin/Native) and `TitleBarMetrics.plainHeight`
   (GraalVM), the bar of a titled window with no toolbar as AppKit frames it on the running

@@ -42,6 +42,8 @@ import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.scene.ComposeWindowHost
+import org.thisisthepy.compose.window.scene.WindowStep
+import org.thisisthepy.compose.window.scene.WindowSteps
 import platform.AppKit.NSAllRomanInputSourcesLocaleIdentifier
 import platform.AppKit.NSApplication
 import platform.AppKit.NSBackingStoreBuffered
@@ -542,6 +544,10 @@ class MacosWindow(
             slots?.firstResponderChanged()
             return made
         }
+    }
+
+    init {
+        WindowSteps.finished(WindowStep.WindowMade)
     }
 
     private val backdrop = object : NSVisualEffectView(contentBounds(width, height)) {
@@ -1116,6 +1122,7 @@ class MacosWindow(
         }
         view.registerForDraggedTypes(listOf(NSFilenamesPboardType))
         measureCaption()
+        WindowSteps.finished(WindowStep.WindowShown)
     }
 
     private fun placeWindow() {
