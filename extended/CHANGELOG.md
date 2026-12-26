@@ -15,6 +15,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Feature.** A macOS window takes the height of the bar the application draws under the title bar
+  (compose-rust#1302): `WindowConfig.titleBarHeight`, `MacosWindow.setTitleBarHeight(points)` on
+  Kotlin/Native and `NativeWindow.setTitleBarHeight(points)` on GraalVM. The window buttons are
+  centred in it, the caption is that high, and both hold through resizes, a new title or
+  appearance and full screen. The height is held between 28 points and the system's own bar.
+  Without it nothing changes.
+
 - **Fix.** A request to quit a macOS application makes its loop return, so what the application does
   after the loop is done; AppKit's own answer ends the process inside the loop (compose-rust#1308).
   It covers the Dock, a logout, a shutdown and Quit (Command-Q) in the application menu. On

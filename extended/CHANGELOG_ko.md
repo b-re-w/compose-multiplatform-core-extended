@@ -14,6 +14,12 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **기능.** macOS 창이 앱이 제목 막대 자리에 그리는 바의 높이를 받습니다 (compose-rust#1302).
+  `WindowConfig.titleBarHeight`, Kotlin/Native의 `MacosWindow.setTitleBarHeight(points)`, GraalVM의
+  `NativeWindow.setTitleBarHeight(points)`입니다. 창 단추가 그 높이의 가운데에 오고 캡션의 높이도 같아집니다.
+  크기를 바꾸거나 제목과 모양을 바꾸거나 전체 화면을 나온 뒤에도 그대로입니다. 높이는 28포인트와 시스템
+  막대의 높이 사이로 맞춥니다. 주지 않으면 지금과 같습니다.
+
 - **수정.** macOS 앱을 끝내라는 요청이 이제 앱의 루프를 돌아오게 하므로, 앱이 루프 뒤에 둔 마무리가
   돕니다. AppKit의 기본 동작은 루프 안에서 프로세스를 끝냅니다 (compose-rust#1308). Dock의 종료, 로그아웃,
   시스템 종료, 앱 메뉴의 종료(⌘Q)가 모두 같습니다. Kotlin/Native에서 `NSApplication.run()`으로 도는 앱은 먼저

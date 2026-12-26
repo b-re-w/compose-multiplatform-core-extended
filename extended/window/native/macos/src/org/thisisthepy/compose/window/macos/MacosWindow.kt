@@ -261,6 +261,7 @@ class MacosWindow(
     fun close() {
         if (closed) return
         closed = true
+        forgetTitleBarButtons()
         host = null
         scrollGesture.clear()
         clock.close()
@@ -357,12 +358,34 @@ class MacosWindow(
 
     val caption = mutableStateOf(WindowCaption.None)
 
+    private val titleBarButtons: MacosTitleBarButtons by lazy { MacosTitleBarButtons(window) }
+    private var titleBarHeightAsked: Double? = null
+
+    /**
+     * Centres the window buttons in a bar of [points] and makes [caption] that high, or gives both
+     * back to the system for null. Held between 28 points and the system's own bar. A window that
+     * keeps the system's title bar ignores it. Given before the window opens, it opens that way.
+     */
+    fun setTitleBarHeight(points: Double?) {
+        if (closed || !chrome.fullSizeContentView || (points == null && titleBarHeightAsked == null)) return
+        titleBarHeightAsked = points
+        // Before it opens the window has no toolbar, so its bar is not the one to centre in yet.
+        if (!windowInitialized) return
+        titleBarButtons.follow(points)
+        measureCaption()
+    }
+
+    private fun forgetTitleBarButtons() {
+        if (titleBarHeightAsked != null) titleBarButtons.stop()
+    }
+
     private var fullScreen = false
     private var windowedToolbarVisibility: Boolean? = null
 
     internal fun beginFullScreen() {
         if (!chrome.fullSizeContentView || fullScreen) return
         fullScreen = true
+        titleBarButtons.fullScreen = true
         // AppKit draws an opaque toolbar band in full screen even when our toolbar is empty
         // and the windowed title bar is transparent. Hide it before AppKit lays out the Space.
         window.toolbar?.let { toolbar ->
@@ -375,6 +398,7 @@ class MacosWindow(
     internal fun endFullScreen() {
         if (!fullScreen) return
         fullScreen = false
+        titleBarButtons.fullScreen = false
         windowedToolbarVisibility?.let { window.toolbar?.visible = it }
         windowedToolbarVisibility = null
         measureCaption()
@@ -398,12 +422,15 @@ class MacosWindow(
         // A frame set without displaying leaves the title bar where it was until the window
         // is next laid out, and the rect with it.
         window.layoutIfNeeded()
+        if (titleBarHeightAsked != null) titleBarButtons.settle()
         val close = window.standardWindowButton(NSWindowCloseButton)
         val zoom = window.standardWindowButton(NSWindowZoomButton)
+        val windowHeight = window.frame.useContents { size.height }
         val measured = macosWindowCaption(
             chrome = chrome,
-            windowHeight = window.frame.useContents { size.height },
-            contentLayoutHeight = window.contentLayoutRect.useContents { size.height },
+            windowHeight = windowHeight,
+            contentLayoutHeight = titleBarButtons.height?.let { windowHeight - it }
+                ?: window.contentLayoutRect.useContents { size.height },
             closeMinX = close?.frame?.useContents { origin.x },
             zoomMaxX = zoom?.frame?.useContents { origin.x + size.width },
             cornerRadius = systemCornerRadius(chrome),
@@ -1026,6 +1053,7 @@ class MacosWindow(
         // closing cannot free memory another reference still uses.
         window.releasedWhenClosed = false
         placeWindow()
+        titleBarHeightAsked?.let { titleBarButtons.follow(it) }
         window.makeKeyAndOrderFront(null)
         window.makeFirstResponder(view)
         dispatch_async(dispatch_get_main_queue()) {
@@ -1054,6 +1082,7 @@ class MacosWindow(
 
     internal fun windowClosed() {
         closed = true
+        forgetTitleBarButtons()
         MacosCascade.closed()
     }
 
