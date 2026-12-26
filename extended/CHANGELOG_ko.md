@@ -14,6 +14,12 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **기능.** macOS 창이 앱이 제목 막대 자리에 그리는 바의 높이를 받습니다 (compose-rust#1302).
+  `WindowConfig.titleBarHeight`, Kotlin/Native의 `MacosWindow.setTitleBarHeight(points)`, GraalVM의
+  `NativeWindow.setTitleBarHeight(points)`입니다. 창 단추가 그 높이의 가운데에 오고 캡션의 높이도 같아집니다.
+  크기를 바꾸거나 제목과 모양을 바꾸거나 전체 화면을 나온 뒤에도 그대로입니다. 높이는 28포인트와 시스템
+  막대의 높이 사이로 맞춥니다. 주지 않으면 지금과 같습니다.
+
 - **수정.** Windows, Linux, macOS 의 화면 읽기 프로그램이 편집할 수 있는 콤보박스가 가리키는 선택지를
   읽습니다. 창이 콤보박스의 값으로 선택지를 찾았는데, 편집할 수 있는 콤보박스의 값은 입력한 글자입니다.
   이제 선택지의 id 인 `AccessibleElement.activeOptionId` 를 따릅니다. `struct dxc_element` 는 끝에

@@ -141,6 +141,7 @@ class MacosWindowPlatform(
                 transparent = config.transparent,
             )
             created.initWindow()
+            config.titleBarHeight?.let { created.setTitleBarHeight(it.toDouble()) }
             window = created
         }
         if (this !in MacosProcess.platforms) MacosProcess.platforms += this

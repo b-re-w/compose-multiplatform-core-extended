@@ -126,6 +126,9 @@ private external fun windowChrome(
 @CFunction("dxc_native_window_title_bar")
 private external fun windowTitleBar(view: Pointer?, out: CFloatPointer?)
 
+@CFunction("dxc_native_window_set_bar_height")
+private external fun setBarHeight(view: Pointer?, points: Float)
+
 @CFunction("dxc_native_set_icon")
 private external fun setIcon(rgba: CCharPointer?, width: Int, height: Int)
 
@@ -552,6 +555,13 @@ fun configureNativeWindowChrome(
     if (titleHidden) 1 else 0,
     if (unifiedToolbar) 1 else 0,
 )
+
+/**
+ * Centres the window buttons in a bar of [points] and makes [measureCaption] report that height, or
+ * gives both back to the system for null. Held between 28 points and the system's own bar. A
+ * window that keeps the system's title bar ignores it.
+ */
+fun NativeWindow.setTitleBarHeight(points: Float?) = setBarHeight(WordFactory.pointer(view), points ?: 0f)
 
 /**
  * What the title bar's size is worked out from, as the window reports it, in points.
