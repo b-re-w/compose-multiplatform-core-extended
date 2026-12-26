@@ -293,9 +293,14 @@ class WheelScrollTest {
      * the lift comes from those times, and a push more than 40 ms before the next event counts as
      * fingers at rest, so on a slow machine the clock's own times lost the fling. Pushes waiting
      * together are added up, with the last one's time, so the whole gesture has to fit in 40 ms.
+     *
+     * The gesture is over by the time it is sent, as a real one is: the scene gives an event from
+     * the future the time it is now, and the times between such events would be lost.
      */
     private fun Fixture.pushUpThreeTimes(rest: Double = PAN_STEP) {
-        val began = NSProcessInfo.processInfo.systemUptime
+        val long = 3 * PAN_STEP + rest
+        turn(long + 0.1)
+        val began = NSProcessInfo.processInfo.systemUptime - long - 0.05
         scroll(0, kCGScrollEventUnitPixel, phase = CG_BEGAN, at = began)
         for (push in 1..3) scroll(-40, kCGScrollEventUnitPixel, phase = CG_CHANGED, at = began + push * PAN_STEP)
         scroll(0, kCGScrollEventUnitPixel, phase = CG_ENDED, at = began + 3 * PAN_STEP + rest)
