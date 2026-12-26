@@ -63,6 +63,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   `onMessage`, and `postMessage` sends it nothing. Null, the default, keeps the application's own
   origins as before; a set is the whole list. A malformed origin fails the config.
 
+- **Fix.** A page's `fetch` or `XMLHttpRequest` to the application's own scheme is settled on Windows.
+  WebView2 left it waiting for ever, with no error, because the host answered without a reason
+  phrase; only documents loaded. Local folders (`WebViewConfig.folder`) are read this way too (#359).
+
 - **Feature.** The webview host serves a local folder, `WebViewConfig.folder =
   WebViewFolder(path, origin)` (#359), at a custom origin such as `site://app`, never as `file://`:
   only files under the folder, to GET, with a `Content-Type` from the extension; a folder, a

@@ -60,6 +60,10 @@
   애플리케이션 자신의 출처이고, 집합을 주면 그것이 목록 전부입니다. 형식이 틀린 출처는 config 를
   만들 때 실패합니다.
 
+- **수정.** Windows 에서 페이지가 애플리케이션 자신의 스킴으로 보낸 `fetch` 와 `XMLHttpRequest` 가 끝납니다.
+  호스트가 이유 문구(reason phrase) 없이 답해서 WebView2 가 오류도 없이 계속 기다리게 했고, 문서만 열렸습니다.
+  로컬 폴더(`WebViewConfig.folder`)의 파일을 읽는 것도 이 경로입니다 (#359).
+
 - **기능.** 웹뷰 호스트가 로컬 폴더를 내어줍니다, `WebViewConfig.folder = WebViewFolder(path, origin)`
   (#359). `file://` 이 아니라 `site://app` 같은 사용자 정의 스킴의 출처에서: 폴더 아래의 파일만, GET
   에만, 확장자에 따른 `Content-Type` 으로 답하고, 폴더·없는 파일·폴더를 벗어나는 경로는 목록 없이

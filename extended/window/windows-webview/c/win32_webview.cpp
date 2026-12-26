@@ -272,14 +272,40 @@ wchar_t *http_headers(const char *headers) {
     return out;
 }
 
+// The phrase a response's status line needs. WebView2 takes an empty one without an error, shows
+// a document answered so, and never settles a fetch or an XMLHttpRequest answered so. The same
+// words as the Android host's reasonPhrase, with the range answers.
+void reason_phrase(int32_t status, wchar_t (&out)[32]) {
+    const wchar_t *known = nullptr;
+    switch (status) {
+        case 200: known = L"OK"; break;
+        case 201: known = L"Created"; break;
+        case 204: known = L"No Content"; break;
+        case 206: known = L"Partial Content"; break;
+        case 301: known = L"Moved Permanently"; break;
+        case 302: known = L"Found"; break;
+        case 304: known = L"Not Modified"; break;
+        case 400: known = L"Bad Request"; break;
+        case 403: known = L"Forbidden"; break;
+        case 404: known = L"Not Found"; break;
+        case 416: known = L"Range Not Satisfiable"; break;
+        case 500: known = L"Internal Server Error"; break;
+        default: break;
+    }
+    if (known) lstrcpynW(out, known, 32);
+    else wsprintfW(out, L"Status %d", static_cast<int>(status));
+}
+
 void answer(dxc_webview *view, Pending *p, int32_t status, const char *headers, const uint8_t *body,
             int64_t length) {
     ComPtr<IStream> stream;
     stream.Attach(SHCreateMemStream(length > 0 ? body : nullptr, static_cast<UINT>(length > 0 ? length : 0)));
     wchar_t *lines = http_headers(headers);
+    wchar_t reason[32];
+    reason_phrase(status, reason);
     ComPtr<ICoreWebView2WebResourceResponse> response;
     if (view->environment &&
-        SUCCEEDED(view->environment->CreateWebResourceResponse(stream.Get(), status, L"", lines ? lines : L"",
+        SUCCEEDED(view->environment->CreateWebResourceResponse(stream.Get(), status, reason, lines ? lines : L"",
                                                                &response))) {
         p->args->put_Response(response.Get());
     }

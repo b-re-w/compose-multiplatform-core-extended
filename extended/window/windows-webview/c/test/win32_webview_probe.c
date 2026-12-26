@@ -1,8 +1,8 @@
 // The §9 probes of extended/window/docs/webview-host.md for the WebView2 backend, against the
 // real runtime in a real window: the runtime is found; a page loads from a base URL and posts
 // to the host; scripts return their value as JSON and a thrown error as a failure; a custom
-// scheme is answered from another thread, a file by its path and a folder or nothing as 404, and a
-// request the page gave up on is cancelled; a
+// scheme is answered from another thread, a fetch with any status, a file by its path and a
+// folder or nothing as 404, and a request the page gave up on is cancelled; a
 // denied navigation does not happen; the view is placed where its host window is; a missing
 // runtime fails creation later, never inside create; focus by direction puts the page's first
 // element in focus for 1 and its last for 2, by WebView2's own MoveFocus; destroy takes the
@@ -213,26 +213,31 @@ static void missing_runtime(HWND parent, const dxc_webview_callbacks *callbacks)
     ready = 0;
 }
 
-// Says where a fetch of a custom scheme stops: each way of answering it, and whether the page got
-// the headers, the body or an error. Printed when a fetch above was not answered.
-static void explain_fetch(dxc_webview *view) {
-    static const char *const ways[] = {"at once", "after 300 ms", "with its length", "by XMLHttpRequest"};
-    static const char body[] = "body";
-    for (int way = 0; way < 4; way++) {
-        int ok = 0;
-        resource_id = 0;
-        eval(view, way == 3 ? "window.__at = 'sent'; window.__x = new XMLHttpRequest(); __x.onreadystatechange = () => window.__at = 'state ' + __x.readyState"
-                              " + ' status ' + __x.status + ' ' + (__x.readyState > 2 ? __x.responseText : '');"
-                              " __x.onerror = () => window.__at = 'error'; __x.open('GET', 'app://probe/way'); __x.send(); 0"
-                            : "window.__at = 'sent'; fetch('app://probe/way').then(r => { window.__at = 'headers ' + r.status; return r.text(); })"
-                              ".then(t => window.__at = 'body ' + t, e => window.__at += ' error ' + e); 0", &ok);
-        int asked = pump_until(has_resource, 5);
-        if (way == 1) pump_until(never, 0.3);
-        dxc_webview_respond(view, resource_id, 200, way == 2 ? "Content-Type: text/plain\nContent-Length: 4" : "Content-Type: text/plain",
-                            (const uint8_t *)body, 4);
-        pump_until(never, 3);
-        const char *at = eval(view, "window.__at + ', page ' + location.href + ' ' + document.visibilityState", &ok);
-        printf("webview probe: fetch answered %s: asked %d, reached %s\n", ways[way], asked, at);
+// The page's fetch, and its XMLHttpRequest, get the status and the body of an answer, whatever the
+// status. WebView2 never settled either while the response had no reason phrase, although a document
+// answered the same way loaded.
+static void answers_settle(dxc_webview *view) {
+    static const int statuses[] = {200, 201, 206, 299, 400, 403, 404, 416, 500};  // 299 has no phrase of its own
+    static const uint8_t body[] = "body";
+    char script[640], wanted[32];
+    for (int i = 0; i < (int)(sizeof(statuses) / sizeof(statuses[0])); i++) {
+        for (int xhr = 0; xhr < 2; xhr++) {
+            int ok = 0;
+            snprintf(script, sizeof script,
+                     xhr ? "window.__got = null; var x = new XMLHttpRequest(); x.onload = () => window.__got = x.status + ' ' + x.responseText;"
+                           " x.onerror = () => window.__got = 'error'; x.open('GET', 'app://probe/status/%d'); x.send(); 0"
+                         : "window.__got = null; fetch('app://probe/status/%d').then(r => r.text().then(t => window.__got = r.status + ' ' + t))"
+                           ".catch(e => window.__got = 'error ' + e); 0",
+                     statuses[i]);
+            resource_id = 0;
+            eval(view, script, &ok);
+            CHECK(pump_until(has_resource, 20), "no request for app://probe/status/%d", statuses[i]);
+            dxc_webview_respond(view, resource_id, statuses[i], "Content-Type: text/plain", body, 4);
+            const char *value = eval_settled(view, "window.__got", &ok);
+            snprintf(wanted, sizeof wanted, "\"%d body\"", statuses[i]);
+            CHECK(ok == 1 && strcmp(value, wanted) == 0, "%s answered %d got %d '%s'", xhr ? "an XMLHttpRequest" : "a fetch",
+                  statuses[i], ok, value);
+        }
     }
 }
 
@@ -321,7 +326,8 @@ int main(void) {
     value = eval(current, "document.getElementById('p').textContent", &ok);
     CHECK(ok == 1 && strcmp(value, "\"from the handler\"") == 0, "the served page says %d '%s'", ok, value);
 
-    int before_files = failures;
+    answers_settle(current);
+
     // A file answered by its path (a folder's, WebViewFolder); a folder, or a path with nothing
     // there, is answered 404 with no listing.
     char temp[MAX_PATH], folder[MAX_PATH], file[MAX_PATH], missing[MAX_PATH];
@@ -353,7 +359,6 @@ int main(void) {
         value = eval_settled(current, "window.__status", &ok);
         CHECK(ok == 1 && strcmp(value, "\"404 0\"") == 0, "%s was answered %d '%s'", not_files[i], ok, value);
     }
-    if (failures != before_files) explain_fetch(current);
     DeleteFileA(file);
     RemoveDirectoryA(folder);
 
