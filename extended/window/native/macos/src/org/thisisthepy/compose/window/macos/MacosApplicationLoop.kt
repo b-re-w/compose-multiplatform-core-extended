@@ -13,6 +13,7 @@ import platform.AppKit.NSMenuItem
 import platform.AppKit.NSRunningApplication
 import platform.AppKit.NSTerminateCancel
 import platform.AppKit.NSTerminateNow
+import platform.AppKit.postEvent
 import platform.CoreGraphics.CGPointMake
 import platform.Foundation.NSAppleEventDescriptor
 import platform.Foundation.NSAppleEventManager
