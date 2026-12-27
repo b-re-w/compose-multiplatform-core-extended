@@ -143,6 +143,8 @@ jobs:
           done
 
       - name: Build
+        # A build that stops making progress otherwise holds its runner until the job's limit.
+        timeout-minutes: 90
         run: |
           if [ "${{ matrix.one-module-at-a-time }}" = true ]; then
             modules="$(sed -n 's/^  - \([a-z0-9-]*\)$/\1/p' project.yaml)"
