@@ -38,6 +38,9 @@ import org.thisisthepy.compose.liquidglass.contrastRatio
  */
 class AllDesignSystemsDifferTest {
 
+    /** Both of Apple's languages, which share the system colours. */
+    private val apple = setOf(DesignSystemId.Cupertino, DesignSystemId.LiquidGlass)
+
     private fun systems(dark: Boolean): List<DesignSystem> = DesignSystemId.entries.map { it.resolve(dark) }
 
     private fun eachPair(dark: Boolean, body: (DesignSystem, DesignSystem) -> Unit) {
@@ -199,7 +202,7 @@ class AllDesignSystemsDifferTest {
         // outline roles, there is no excuse for two systems landing on the same one, except
         // the two that are Apple's: system blue is the accent of both of its languages.
         bothSchemes { a, b ->
-            if (setOf(a.id, b.id) == setOf(DesignSystemId.Cupertino, DesignSystemId.LiquidGlass)) return@bothSchemes
+            if (setOf(a.id, b.id) == apple) return@bothSchemes
             assertNotEquals(
                 a.color(ColorRole.Primary),
                 b.color(ColorRole.Primary),
@@ -211,12 +214,33 @@ class AllDesignSystemsDifferTest {
     @Test
     fun fr13_no_two_systems_share_a_colour_table() {
         bothSchemes { a, b ->
+            // Apple did not change its system colours between its two languages, and their dark
+            // tables are one table. What sets them apart in the dark is the test below.
+            if (a.isDark && setOf(a.id, b.id) == apple) return@bothSchemes
             assertNotEquals(
                 ColorRole.entries.map(a::color),
                 ColorRole.entries.map(b::color),
                 "${a.id} and ${b.id} are one palette under two names",
             )
         }
+    }
+
+    /**
+     * Apple's two languages in the dark: one table and two pages. On a phone the page is black
+     * in both. In a desktop window Liquid Glass paints it a system grey.
+     */
+    @Test
+    fun fr14_apples_two_systems_share_their_dark_colours_and_not_their_dark_window() {
+        val flat = DesignSystemId.Cupertino.resolve(darkTheme = true)
+        val glass = DesignSystemId.LiquidGlass.resolve(darkTheme = true)
+        for (role in ColorRole.entries) {
+            assertEquals(flat.color(role), glass.color(role), "$role is an Apple system colour in both")
+        }
+
+        fun page(system: DesignSystem, width: WidthClass): Color =
+            SystemTheme(system, widthClassOf = { width }).color(ColorRole.Background)
+        assertEquals(page(flat, WidthClass.Compact), page(glass, WidthClass.Compact))
+        assertNotEquals(page(flat, WidthClass.Expanded), page(glass, WidthClass.Expanded))
     }
 
     @Test
@@ -268,7 +292,7 @@ class AllDesignSystemsDifferTest {
         // The Apple systems are one pair here too: both lift a layer with the same wide, faint
         // shadow, and what tells them apart is what the layer is made of.
         bothSchemes { a, b ->
-            if (setOf(a.id, b.id) == setOf(DesignSystemId.Cupertino, DesignSystemId.LiquidGlass)) return@bothSchemes
+            if (setOf(a.id, b.id) == apple) return@bothSchemes
             assertNotEquals(
                 listOf(2, 8, 24).map { raise(a, it.dp) },
                 listOf(2, 8, 24).map { raise(b, it.dp) },
