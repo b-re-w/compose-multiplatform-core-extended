@@ -15,6 +15,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A Kotlin/Native macOS window reports files dragged over it, leaving it and dropped on it
+  (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`), as the other windows do (#489). It took the
+  drop and told nobody. The files are read as file URLs, one for each file.
 - **Fix.** An icon of any size can be given to an X11 window (#493). It is sent at 256 pixels a
   side at most, where it went to the server at full size for every window, and one of 2048 pixels
   was longer than a request may be, which ends the process. `X11Window.setIcon(rgba, width,
