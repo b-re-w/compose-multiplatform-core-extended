@@ -240,12 +240,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
-- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
-  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
-  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
-  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
-  cache is emptied at the next rest.
-
 - **Feature.** A trackpad scroll is a pan with a lift: the macOS windows (Kotlin/Native and
   GraalVM) and the Windows window send `WindowEvent.PAN_START`, `PAN_MOVE` and `PAN_END` (25, 26,
   27) instead of `SCROLL`, and the scene hands them to Compose as `PanStart`, `PanMove` and
@@ -394,12 +388,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
-- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
-  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
-  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
-  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
-  cache is emptied at the next rest.
-
 - **Fix.** A modifier key pressed or let go alone reaches the scene, and
   `LocalWindowInfo.current.keyboardModifiers` follows the keys held, with no pointer move and no
   focused field (#337, compose-rust #1089). Both macOS windows turn `flagsChanged:` into the
@@ -458,12 +446,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 ## 1.11.1-ext.6 (2026-11-23)
 
 ### Window modules (`org.thisisthepy.compose.window`)
-
-- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
-  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
-  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
-  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
-  cache is emptied at the next rest.
 
 - **Fix.** On Windows 11, the Windows window's DirectComposition route (`DXC_DCOMP=1`) brings an
   edge drag's rectangle and its frame to the screen in one composition. The route's device is
@@ -626,12 +608,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
-- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
-  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
-  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
-  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
-  cache is emptied at the next rest.
-
 - **Fix.** The mouse wheel scrolled the wrong way on the Kotlin/Native Windows and Linux
   windows, and too far. The windows send a scroll's travel in lines with a positive y asking
   for what is below, as AWT's wheel rotation, and desktop Compose (which the GraalVM windows go
@@ -711,12 +687,6 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 ## 1.11.1-ext.4 (2026-11-14)
 
 ### Window modules (`org.thisisthepy.compose.window`)
-
-- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
-  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
-  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
-  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
-  cache is emptied at the next rest.
 
 - **Fix.** A right click in a text field of a macOS window put up two menus. On Kotlin/Native,
   `MacosWindowPlatform` put up an edit menu of its own beside the `NSMenu` Compose already puts

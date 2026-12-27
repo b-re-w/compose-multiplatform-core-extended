@@ -116,11 +116,6 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
-- **변경.** Kotlin/Native macOS 창이 5초 동안 아무것도 그리지 않으면 레이어의 표면을 창과 똑같은 크기로
-  맞춥니다. 크기가 바뀌는 동안에는 지금처럼 256픽셀 단위로 올려, 끄는 동안 표면이 많이 생기지 않게
-  합니다. 레이어는 표면을 세 장 가지므로, 1440x900 창이라면 계산으로 18.0 MB가 14.8 MB가 됩니다. 새 크기마다
-  한 프레임을 더 그리고, Skia의 GPU 캐시는 그다음 쉴 때 비웁니다.
-
 - **기능.** 트랙패드 스크롤은 손을 떼는 순간이 있는 팬입니다. macOS 창(Kotlin/Native 와 GraalVM)과 Windows 창이
   `SCROLL` 대신 `WindowEvent.PAN_START`, `PAN_MOVE`, `PAN_END` (25, 26, 27)를 보내고, scene 은 이를 포인터 위치의
   `PanStart`, `PanMove`, `PanEnd` 로 Compose 에 넘깁니다. 그래서 스크롤 가능한 것이 손가락을 따라 움직이고 손을 떼면
@@ -254,11 +249,6 @@
   배포합니다. `Font(identity, SkData)` 는 이제 `ui-skiko` 에 있습니다.
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
-
-- **변경.** Kotlin/Native macOS 창이 5초 동안 아무것도 그리지 않으면 레이어의 표면을 창과 똑같은 크기로
-  맞춥니다. 크기가 바뀌는 동안에는 지금처럼 256픽셀 단위로 올려, 끄는 동안 표면이 많이 생기지 않게
-  합니다. 레이어는 표면을 세 장 가지므로, 1440x900 창이라면 계산으로 18.0 MB가 14.8 MB가 됩니다. 새 크기마다
-  한 프레임을 더 그리고, Skia의 GPU 캐시는 그다음 쉴 때 비웁니다.
 
 - **수정.** 수정 키만 눌렀다 떼도 장면에 키로 도착하고, `LocalWindowInfo.current.keyboardModifiers` 가
   포인터 이동이나 포커스된 필드 없이도 눌린 키를 따릅니다 (#337, compose-rust #1089). 두 macOS 창은
