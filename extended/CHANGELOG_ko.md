@@ -14,6 +14,10 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **수정.** 앱의 실행 고리가 끝날 때 닫히는 macOS 창이 화면에서 사라집니다 (#491). AppKit은 닫히는 창을
+  서서히 지우는데 그 일을 실행 고리가 하므로, 지금까지는 프로세스가 끝날 때까지 창이 남았습니다.
+  `NSApplication.run()`을 쓰는 앱은 새 `MacosApplicationLoop.run()`을 부릅니다.
+
 - **추가.** `COMPOSE_WINDOW_POINTER_LOG=1` 이면 Kotlin/Native macOS 창이 마우스 사건마다 표준 오류에 한
   줄을 적습니다. AppKit 이 보낸 것, 시스템에서 눌려 있는 단추, 장면에 준 것을 적습니다. 자리와 단추,
   시각만 적고 글자는 적지 않습니다 (dioxus-compose#374).

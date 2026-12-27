@@ -13,17 +13,29 @@ import platform.AppKit.NSMenuItem
 import platform.AppKit.NSRunningApplication
 import platform.AppKit.NSTerminateCancel
 import platform.AppKit.NSTerminateNow
+import platform.AppKit.NSWindow
+import platform.AppKit.NSWindowAnimationBehaviorNone
 import platform.AppKit.postEvent
 import platform.CoreGraphics.CGPointMake
+import platform.CoreGraphics.CGWindowListCopyWindowInfo
+import platform.CoreGraphics.kCGNullWindowID
+import platform.CoreGraphics.kCGWindowListOptionOnScreenOnly
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSAppleEventDescriptor
 import platform.Foundation.NSAppleEventManager
+import platform.Foundation.NSDate
 import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSNotificationCenter
+import platform.Foundation.NSNumber
 import platform.Foundation.NSProcessInfo
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSSelectorFromString
+import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.performInModes
+import platform.Foundation.runMode
 import platform.darwin.NSObject
+import platform.posix.getpid
+import kotlin.time.TimeSource
 
 /**
  * How an application that runs in `NSApplication.run()` ends: [end] and every request to quit
@@ -64,6 +76,29 @@ object MacosApplicationLoop {
         ) { _ -> takeQuitEvent(quit) }
         takeQuitEvent(quit)
         if (app.mainMenu == null) app.mainMenu = applicationMenu(name, quit)
+    }
+
+    /**
+     * `NSApplication.run()`, returning once the application's windows are off the screen as well.
+     *
+     * AppKit fades a closing window out and the run loop draws the fade, so a window that closes
+     * as the loop ends would stay on the screen for as long as the process goes on. The loop is
+     * therefore served until the fade is over. Work a closing window left on the main queue is
+     * done in the same turns. A window still open has nobody to serve it, and is taken off the
+     * screen at once.
+     */
+    fun run() {
+        val app = NSApplication.sharedApplication()
+        app.run()
+        for (window in app.windows) {
+            if (window !is NSWindow || !window.visible) continue
+            window.animationBehavior = NSWindowAnimationBehaviorNone
+            window.orderOut(null)
+        }
+        val began = TimeSource.Monotonic.markNow()
+        do {
+            NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, beforeDate = NSDate.dateWithTimeIntervalSinceNow(0.02))
+        } while (windowsOnScreen() > 0 && began.elapsedNow().inWholeMilliseconds < LONGEST_FADE_MILLIS)
     }
 
     /** Asks the application to quit, as its menu does. */
@@ -125,6 +160,23 @@ object MacosApplicationLoop {
             forEventClass = CORE_EVENT_CLASS,
             andEventID = QUIT_APPLICATION,
         )
+    }
+}
+
+/** How long [MacosApplicationLoop.run] waits for closing windows. AppKit's fade takes a quarter of a second. */
+private const val LONGEST_FADE_MILLIS = 1000L
+
+/**
+ * How many ordinary windows of this process the window server is showing. `NSWindow.visible`
+ * says false from the moment a window is ordered out, while it still fades.
+ */
+internal fun windowsOnScreen(): Int {
+    val windows = CFBridgingRelease(CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID)) as? List<*>
+    val pid = getpid()
+    return windows.orEmpty().count { entry ->
+        val window = entry as? Map<*, *>
+        (window?.get("kCGWindowOwnerPID") as? NSNumber)?.intValue == pid &&
+            (window?.get("kCGWindowLayer") as? NSNumber)?.intValue == 0
     }
 }
 

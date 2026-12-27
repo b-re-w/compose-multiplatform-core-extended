@@ -15,6 +15,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A macOS window that closes as the application's loop ends leaves the screen (#491). AppKit
+  fades it out and only the run loop draws the fade, so it stayed for as long as the process went
+  on. An application that runs in `NSApplication.run()` calls the new `MacosApplicationLoop.run()`
+  instead.
+
 - **Fix.** On macOS a drag read after its button came up still says the button was held, and a move
   read after a later press says none was (#483). The scene was told what the system had down when
   the event was read, so it made a release or a press of its own in the wrong place.

@@ -267,7 +267,11 @@ class MacosWindow(
         clock.close()
         metal.close()
         window.delegate = null
+        // The run loop draws a closing window's fade. This may be the last thing the application
+        // does with a loop, so the window goes at once and does not wait for one.
+        window.animationBehavior = platform.AppKit.NSWindowAnimationBehaviorNone
         window.close()
+        platform.QuartzCore.CATransaction.flush()
     }
 
     var onElements: ((List<AccessibleElement>) -> Unit)? = null
