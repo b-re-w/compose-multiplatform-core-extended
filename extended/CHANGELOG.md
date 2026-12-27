@@ -17,6 +17,20 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 - **Added.** Every module is published for Linux arm64 (`linuxArm64`) and Windows (`mingwX64`) as
   well (compose-rust#39). `designsystem-adaptive` picks Fluent on Windows.
+- **Changed (breaking).** A `DesignSystem` holds one scheme's tokens and its `rules`; how a control
+  looks is answered by `ComponentRules`, which reads a `DesignTheme` (compose-rust#39).
+  `system.button(variant)` is `system.rules.button(variant, SystemTheme(system))`, and the material,
+  motion, badge, split pane and code editor moved the same way. `ButtonStyle` names a `Shape`
+  rather than a role, a missing border is a width of zero rather than null, and a ripple is
+  `rules.press(theme)`. `rules.elevation` returns a `Modifier`.
+- **Added.** `ComponentRules` also answers containers, sheets, navigation, tabs, chips, the floating
+  action, messages, fields, pickers, captions, menus and overlay motion, and `ControlWidgets` draws
+  the controls. Liquid Glass is a system of its own, `LiquidGlassDesignSystem`, and is the default
+  on macOS and iOS, in place of Cupertino. The default on the web is Fluent, in place of
+  Material 3.
+- **Changed.** The tokens are the ones compose-rust's renderer draws with. Cupertino's controls are
+  cornered at 10 dp, Fluent's spacing starts at 2 dp, and Material 3 cuts its corners on the
+  expressive ladder. Acrylic is Fluent's material, and Cupertino's glass comes in four thicknesses.
 
 ### Window modules (`org.thisisthepy.compose.window`)
 

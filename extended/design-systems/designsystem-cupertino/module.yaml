@@ -19,15 +19,6 @@ dependencies:
 
 test-dependencies:
   - $kotlin.test
-  # Test only, and never a production dependency in any direction. Two other modules
-  # already compare a pair and a trio, and neither of them ever asks Cupertino anything,
-  # so the claim that these are six design systems rather than one with six palettes had
-  # a gap in it exactly where this module sits. Checking it means holding all six at once.
-  - //designsystem-material3
-  - //designsystem-fluent
-  - //designsystem-gnome
-  - //designsystem-breeze
-  - //designsystem-deepin
 
 apply:
   - ../publish.module-template.yaml

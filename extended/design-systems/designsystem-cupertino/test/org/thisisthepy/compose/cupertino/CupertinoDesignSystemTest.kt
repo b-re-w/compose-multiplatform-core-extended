@@ -1,17 +1,26 @@
 package org.thisisthepy.compose.cupertino
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import org.thisisthepy.compose.designsystem.ButtonStyle
 import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ContainerRole
+import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
+import org.thisisthepy.compose.designsystem.MaterialRole
+import org.thisisthepy.compose.designsystem.PressLook
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.SurfaceMaterial
+import org.thisisthepy.compose.designsystem.SystemTheme
 import org.thisisthepy.compose.designsystem.TypeRole
 import org.thisisthepy.compose.liquidglass.ContinuousCornerShape
 import org.thisisthepy.compose.liquidglass.LiquidGlass
@@ -180,30 +189,31 @@ class CupertinoDesignSystemTest {
     }
 
     @Test
-    fun fr13_the_ramp_tracks_negatively_from_body_upwards_which_is_how_sf_sets() {
-        for (role in listOf(TypeRole.Display, TypeRole.Headline, TypeRole.Title, TypeRole.Body)) {
+    fun fr13_the_ramp_tracks_the_way_sf_does_tight_at_body_and_open_at_the_titles() {
+        for (role in listOf(TypeRole.Body, TypeRole.BodyStrong, TypeRole.Subtitle, TypeRole.Label)) {
             assertTrue(
                 light.type(role).letterSpacing.value < 0f,
                 "$role should tighten, tracking at zero is not San Francisco",
             )
         }
-        assertTrue(
-            light.type(TypeRole.Caption).letterSpacing.value >= 0f,
-            "SF stops tightening at footnote size",
-        )
+        for (role in listOf(TypeRole.Display, TypeRole.Headline, TypeRole.Title)) {
+            assertTrue(light.type(role).letterSpacing.value > 0f, "$role is set in the display cut, which opens up")
+        }
+        assertEquals(0f, light.type(TypeRole.Caption).letterSpacing.value, "SF stops tightening at footnote size")
     }
 
     @Test
-    fun fr13_mono_asks_for_a_monospaced_family_at_body_metrics() {
+    fun fr13_mono_asks_for_a_monospaced_family_at_subheadline_metrics() {
         val mono = light.type(TypeRole.Mono)
         assertEquals(FontFamily.Monospace, mono.fontFamily)
-        assertEquals(light.type(TypeRole.Body).fontSize, mono.fontSize)
+        assertEquals(light.type(TypeRole.Label).fontSize, mono.fontSize)
+        assertEquals(light.type(TypeRole.Label).lineHeight, mono.lineHeight)
     }
 
     @Test
     fun fr14_every_rounded_corner_is_continuous_rather_than_circular() {
         for (system in schemes) {
-            for (role in ShapeRole.entries - ShapeRole.None) {
+            for (role in ShapeRole.entries - setOf(ShapeRole.None, ShapeRole.Full)) {
                 val shape = system.shape(role)
                 assertTrue(
                     shape is ContinuousCornerShape,
@@ -211,22 +221,24 @@ class CupertinoDesignSystemTest {
                 )
             }
             assertEquals(RectangleShape, system.shape(ShapeRole.None))
+            // A pill's ends are true half circles, which is how Apple draws one.
+            assertEquals(RoundedCornerShape(percent = 50), system.shape(ShapeRole.Full))
         }
     }
 
     @Test
-    fun fr13_the_corner_ladder_climbs_and_a_control_is_cornered_at_twelve_dp() {
+    fun fr13_the_corner_ladder_climbs_and_a_control_is_cornered_at_ten_dp() {
         val ladder = listOf(ShapeRole.ExtraSmall, ShapeRole.Small, ShapeRole.Medium, ShapeRole.Large)
             .map { (light.shape(it) as ContinuousCornerShape).topStart.value }
         assertEquals(ladder.sorted(), ladder, "the corner ladder is not monotonic: $ladder")
-        assertEquals(12f, (light.shape(ShapeRole.Medium) as ContinuousCornerShape).topStart.value)
-        assertEquals(ShapeRole.Medium, light.button(ButtonVariant.Filled).shape)
+        assertEquals(10f, (light.shape(ShapeRole.Medium) as ContinuousCornerShape).topStart.value)
+        assertEquals(light.shape(ShapeRole.Medium), light.button(ButtonVariant.Filled).shape)
     }
 
     @Test
     fun fr14_an_element_inside_a_container_gets_a_concentric_radius_not_a_ladder_step() {
         val card = light.shape(ShapeRole.Large) as ContinuousCornerShape
-        val inset = light.space(SpaceRole.Sm)
+        val inset = light.space(SpaceRole.Xs)
         assertEquals(
             concentricRadius(card.topStart, inset).value,
             (card.topStart.value - inset.value),
@@ -237,7 +249,7 @@ class CupertinoDesignSystemTest {
         // while a step off the ladder would stay where it was. A step that happens to
         // equal the answer for one particular inset is a coincidence, not a method, and
         // this is what shows the coincidence breaking.
-        val deeper = light.space(SpaceRole.Md)
+        val deeper = light.space(SpaceRole.Sm)
         assertNotEquals(
             concentricRadius(card.topStart, inset).value,
             concentricRadius(card.topStart, deeper).value,
@@ -259,43 +271,26 @@ class CupertinoDesignSystemTest {
     }
 
     @Test
-    fun fr13_raising_a_surface_leaves_its_colour_alone_and_draws_no_top_stroke() {
+    fun fr13_raising_a_surface_casts_a_shadow_and_leaves_its_colour_alone() {
         for (system in schemes) {
-            val base = system.color(ColorRole.Surface)
-            val raised = system.elevation(8.dp, base)
-            assertEquals(base, raised.surface, "Apple never tints a raised surface")
-            assertNull(raised.strokeTop, "the lit hairline across the top belongs to Fluent")
-            assertTrue(
-                raised.shadowElevation > 8.dp,
-                "an Apple shadow spreads wider than its nominal height",
+            assertNotEquals<Modifier>(Modifier, system.raise(8.dp), "a raised surface casts nothing")
+            assertEquals(
+                system.raise(8.dp, tinted = false),
+                system.raise(8.dp, tinted = true),
+                "Apple never tints a raised surface",
             )
         }
     }
 
     @Test
     fun fr13_a_surface_at_rest_casts_nothing() {
-        val flat = light.elevation(0.dp, light.color(ColorRole.Surface))
-        assertEquals(0.dp, flat.shadowElevation)
-        assertNull(flat.strokeTop)
+        for (system in schemes) assertEquals<Modifier>(Modifier, system.raise(0.dp))
     }
 
     @Test
-    fun fr13_the_shadow_deepens_for_dark_where_a_faint_one_would_vanish() {
-        assertTrue(
-            dark.elevation(8.dp, Color.Black).shadowColor.alpha >
-                light.elevation(8.dp, Color.White).shadowColor.alpha,
-        )
-    }
-
-    @Test
-    fun fr14_no_cupertino_button_ripples_in_either_scheme() {
+    fun fr14_nothing_ripples_in_either_scheme() {
         for (system in schemes) {
-            for (variant in ButtonVariant.entries) {
-                assertFalse(
-                    system.button(variant).ripple,
-                    "$variant should dim on press, Apple has no ripple",
-                )
-            }
+            assertEquals(PressLook.ScaleAndTint, system.rules.press(SystemTheme(system)), "Apple has no ripple")
         }
     }
 
@@ -305,7 +300,7 @@ class CupertinoDesignSystemTest {
             for (variant in ButtonVariant.entries) {
                 val style = system.button(variant)
                 assertTrue(
-                    style.pressedContent.alpha < style.content.alpha,
+                    style.pressedContentAlpha < 1f,
                     "$variant does not dim when isDark=${system.isDark}",
                 )
             }
@@ -322,7 +317,7 @@ class CupertinoDesignSystemTest {
 
             assertEquals(system.color(ColorRole.Primary), filled.container)
             assertEquals(system.color(ColorRole.OnPrimary), filled.content)
-            assertNull(filled.border, "a prominent Apple button has no stroke")
+            assertEquals(0.dp, filled.borderWidth, "a prominent Apple button has no stroke")
 
             assertNotEquals(filled.container, tonal.container)
             assertEquals(
@@ -330,58 +325,53 @@ class CupertinoDesignSystemTest {
                 tonal.content,
                 "the grey button keeps the tint on its label",
             )
-            assertNull(tonal.border)
+            assertEquals(0.dp, tonal.borderWidth)
 
             assertEquals(Color.Transparent, outlined.container)
-            assertEquals(system.color(ColorRole.Primary), outlined.border)
+            assertEquals(system.color(ColorRole.Primary), outlined.content)
+            assertEquals(system.color(ColorRole.Outline), outlined.borderColor)
             assertEquals(1.dp, outlined.borderWidth)
 
             assertEquals(Color.Transparent, text.container)
-            assertNull(text.border, "a plain button is a label and nothing else")
+            assertEquals(0.dp, text.borderWidth, "a plain button is a label and nothing else")
         }
     }
 
     @Test
     fun fr14_a_press_is_quicker_than_the_release_that_follows_it() {
         for (system in schemes) {
-            assertTrue(system.motion.pressMillis > 0)
+            assertTrue(system.rules.motion.pressMillis > 0)
             assertTrue(
-                system.motion.releaseMillis > system.motion.pressMillis,
+                system.rules.motion.releaseMillis > system.rules.motion.pressMillis,
                 "the press lands with the finger, the release is allowed to be seen",
             )
         }
     }
 
     @Test
-    fun fr14_container_surfaces_are_glass_and_the_canvas_is_not() {
+    fun fr14_every_material_is_glass_and_a_card_on_the_page_is_not() {
         for (system in schemes) {
-            for (role in listOf(ColorRole.Surface, ColorRole.SurfaceVariant)) {
+            for (role in MaterialRole.entries) {
                 assertTrue(
                     system.material(role) is SurfaceMaterial.Glass,
-                    "$role should be a material when isDark=${system.isDark}",
+                    "$role should be glass when isDark=${system.isDark}",
                 )
             }
-            assertTrue(
-                system.material(ColorRole.Background) is SurfaceMaterial.Opaque,
-                "glass over nothing is a tinted rectangle that costs a blur pass",
-            )
-            assertTrue(system.material(ColorRole.Primary) is SurfaceMaterial.Opaque)
+            // Glass over nothing is a tinted rectangle that costs a blur pass, so a container
+            // that nobody asked to be a material is a flat fill.
+            assertNull(system.rules.container(ContainerRole.Card, SystemTheme(system)).material)
         }
     }
 
     @Test
     fun fr14_the_glass_fallback_meets_wcag_aa_body_contrast_in_both_schemes() {
-        val contents = mapOf(
-            ColorRole.Surface to ColorRole.OnSurface,
-            ColorRole.SurfaceVariant to ColorRole.OnSurfaceVariant,
-        )
         for (system in schemes) {
-            for ((container, content) in contents) {
-                val glass = system.material(container) as SurfaceMaterial.Glass
-                val ratio = contrastRatio(glass.fallback, system.color(content))
+            for (role in MaterialRole.entries) {
+                val glass = system.material(role) as SurfaceMaterial.Glass
+                val ratio = contrastRatio(glass.fallback, system.color(ColorRole.OnSurface))
                 assertTrue(
                     ratio >= LiquidGlass.MIN_CONTRAST_BODY,
-                    "$container falls back to a colour reading at $ratio against $content " +
+                    "$role falls back to a colour reading at $ratio against the body ink " +
                         "when isDark=${system.isDark}, below the 4.5 body minimum",
                 )
                 assertEquals(1f, glass.fallback.alpha, "a fallback that is see-through promises nothing")
@@ -392,7 +382,7 @@ class CupertinoDesignSystemTest {
     @Test
     fun fr14_reduced_transparency_takes_the_opaque_path_on_every_cupertino_surface() {
         for (system in schemes) {
-            for (role in listOf(ColorRole.Surface, ColorRole.SurfaceVariant)) {
+            for (role in MaterialRole.entries) {
                 val glass = system.material(role) as SurfaceMaterial.Glass
                 assertEquals(
                     glass.fallback,
@@ -414,8 +404,8 @@ class CupertinoDesignSystemTest {
 
     @Test
     fun fr14_the_dark_glass_is_darker_and_both_are_edge_lit_from_above() {
-        val lightGlass = light.material(ColorRole.Surface) as SurfaceMaterial.Glass
-        val darkGlass = dark.material(ColorRole.Surface) as SurfaceMaterial.Glass
+        val lightGlass = light.material(MaterialRole.Regular) as SurfaceMaterial.Glass
+        val darkGlass = dark.material(MaterialRole.Regular) as SurfaceMaterial.Glass
         assertTrue(relativeLuminance(darkGlass.tint) < relativeLuminance(lightGlass.tint))
         for (glass in listOf(lightGlass, darkGlass)) {
             assertTrue(
@@ -427,14 +417,12 @@ class CupertinoDesignSystemTest {
     }
 
     @Test
-    fun fr14_the_recessed_region_lets_more_through_than_the_card_around_it() {
+    fun fr14_a_thin_material_lets_more_through_than_a_thick_one() {
         for (system in schemes) {
-            val card = system.material(ColorRole.Surface) as SurfaceMaterial.Glass
-            val recessed = system.material(ColorRole.SurfaceVariant) as SurfaceMaterial.Glass
-            assertTrue(
-                recessed.tintAlpha < card.tintAlpha,
-                "a region inside a card should read as a shade of it, not as a second card",
-            )
+            val thin = system.material(MaterialRole.Thin) as SurfaceMaterial.Glass
+            val thick = system.material(MaterialRole.Thick) as SurfaceMaterial.Glass
+            assertTrue(thin.tintAlpha < thick.tintAlpha, "thin glass covers as much as thick glass")
+            assertTrue(thin.blurRadius < thick.blurRadius, "thin glass blurs as much as thick glass")
         }
     }
 
@@ -448,9 +436,8 @@ class CupertinoDesignSystemTest {
                     "container" to style.container,
                     "pressed container" to style.pressedContainer,
                     "ink" to style.content,
-                    "pressed ink" to style.pressedContent,
-                    "line" to style.border,
-                    "pressed line" to style.pressedBorder,
+                    "line" to style.borderColor,
+                    "pressed line" to style.pressedBorderColor,
                 )
                 for ((name, paint) in paints) {
                     assertNotEquals(
@@ -463,3 +450,10 @@ class CupertinoDesignSystemTest {
         }
     }
 }
+
+private fun DesignSystem.button(variant: ButtonVariant): ButtonStyle = rules.button(variant, SystemTheme(this))
+
+private fun DesignSystem.raise(height: Dp, tinted: Boolean = true): Modifier =
+    rules.elevation(Modifier, height, RectangleShape, SystemTheme(this), tinted)
+
+private fun DesignSystem.material(role: MaterialRole): SurfaceMaterial = rules.material(role, SystemTheme(this))

@@ -1,26 +1,19 @@
 package org.thisisthepy.compose.breeze
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.thisisthepy.compose.designsystem.BadgePlacement
-import org.thisisthepy.compose.designsystem.BadgeStyle
-import org.thisisthepy.compose.designsystem.ButtonStyle
-import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ComponentRules
 import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ElevationStyle
-import org.thisisthepy.compose.designsystem.Motion
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.TypeRole
@@ -56,6 +49,8 @@ class BreezeDesignSystem private constructor(
 ) : DesignSystem {
 
     override val id: DesignSystemId = DesignSystemId.Breeze
+
+    override val rules: ComponentRules get() = BreezeRules
 
     override fun color(role: ColorRole): Color = if (isDark) darkColor(role) else lightColor(role)
 
@@ -103,7 +98,7 @@ class BreezeDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> Color(0xFF083B31)
         ColorRole.TertiaryContainer -> Color(0xFFFAE0C4)
         ColorRole.OnTertiaryContainer -> Color(0xFF4A2C00)
-        // Code colours: the same values the renderer's token table holds.
+        // Code colours: the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword -> Color(0xFF1F1C1B)
         ColorRole.SyntaxString -> Color(0xFFBF0303)
         ColorRole.SyntaxComment -> Color(0xFF747473)
@@ -164,7 +159,7 @@ class BreezeDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> Color(0xFFCFE8E0)
         ColorRole.TertiaryContainer -> Color(0xFF4A3113)
         ColorRole.OnTertiaryContainer -> Color(0xFFF8DFC3)
-        // Code colours: the same values the renderer's token table holds.
+        // Code colours: the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword -> Color(0xFFCFCFC2)
         ColorRole.SyntaxString -> Color(0xFFF44F4F)
         ColorRole.SyntaxComment -> Color(0xFF848687)
@@ -281,177 +276,7 @@ class BreezeDesignSystem private constructor(
         SpaceRole.Xxl -> 24.dp
     }
 
-    /**
-     * Breeze marks a raised surface with a hairline first and a shadow second: the frame
-     * is what tells you where the layer starts, and a light line along the top edge
-     * suggests the surface is lifted off the one behind it.
-     */
-    override fun elevation(elevation: Dp, base: Color): ElevationStyle = ElevationStyle(
-        surface = base,
-        shadowElevation = elevation * 0.75f,
-        shadowColor = if (isDark) Color(0x99000000) else Color(0x40202A33),
-        strokeTop = if (isDark) Color(0x2EFFFFFF) else Color(0xFFD8DBDD),
-    )
-
-    /**
-     * Breeze buttons are frames. Even the accent button is a filled rectangle with a
-     * darker line around it, and the standard button is a light fill inside a hairline,
-     * so a border survives in three of the four variants.
-     */
-    override fun button(variant: ButtonVariant): ButtonStyle {
-        val accent = color(ColorRole.Primary)
-        val onAccent = color(ColorRole.OnPrimary)
-        val standard = if (isDark) Color(0xFF31363B) else Color(0xFFFCFCFC)
-        val standardPressed = if (isDark) Color(0xFF3B4045) else Color(0xFFDDE0E2)
-        val onStandard = color(ColorRole.OnSurface)
-        val line = color(ColorRole.Outline)
-        return when (variant) {
-            ButtonVariant.Filled -> ButtonStyle(
-                container = accent,
-                content = onAccent,
-                border = Color(0xFF2980B9),
-                borderWidth = 1.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = Color(0xFF2E97CE),
-                pressedContent = onAccent,
-                pressedBorder = Color(0xFF2980B9),
-                ripple = false,
-            )
-            ButtonVariant.Tonal -> ButtonStyle(
-                container = standard,
-                content = onStandard,
-                border = line,
-                borderWidth = 1.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = standardPressed,
-                pressedContent = onStandard,
-                pressedBorder = accent,
-                ripple = false,
-            )
-            ButtonVariant.Operator -> ButtonStyle(
-                container = standard,
-                content = accent,
-                border = line,
-                borderWidth = 1.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = standardPressed,
-                pressedContent = accent,
-                pressedBorder = accent,
-                ripple = false,
-            )
-            // The calculator's digit is the standard button, except that pressing it keeps
-            // its own line: the accent a pressed standard button outlines itself in is
-            // exactly what this tier does not carry.
-            ButtonVariant.Neutral -> ButtonStyle(
-                container = standard,
-                content = onStandard,
-                border = line,
-                borderWidth = 1.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = standardPressed,
-                pressedContent = onStandard,
-                pressedBorder = line,
-                ripple = false,
-            )
-            // The function key beside it: a fill one step deeper than the digit, inside
-            // the same line.
-            ButtonVariant.NeutralSecondary -> {
-                val deeper = lerp(color(ColorRole.SurfaceVariant), onStandard, NEUTRAL_STEP)
-                ButtonStyle(
-                    container = deeper,
-                    content = onStandard,
-                    border = line,
-                    borderWidth = 1.dp,
-                    shape = ShapeRole.Medium,
-                    pressedContainer = lerp(deeper, onStandard, NEUTRAL_PRESS_MIX),
-                    pressedContent = onStandard,
-                    pressedBorder = line,
-                    ripple = false,
-                )
-            }
-            // Hovering or pressing an outlined Breeze button recolours its line to the
-            // highlight rather than filling it in.
-            ButtonVariant.Outlined -> ButtonStyle(
-                container = Color.Transparent,
-                content = onStandard,
-                border = line,
-                borderWidth = 1.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = Color.Transparent,
-                pressedContent = accent,
-                pressedBorder = accent,
-                ripple = false,
-            )
-            ButtonVariant.Text -> ButtonStyle(
-                container = Color.Transparent,
-                content = onStandard,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = Color.Transparent,
-                pressedContent = accent,
-                pressedBorder = null,
-                ripple = false,
-            )
-        }
-    }
-
-    /**
-     * Plasma's transitions are quick and nearly linear. A Breeze control is meant to feel
-     * mechanical, so the press is about half the length of the GNOME one and the release
-     * is shorter still.
-     */
-    override val motion: Motion = Motion(
-        pressMillis = 100,
-        releaseMillis = 80,
-        easing = CubicBezierEasing(0.4f, 0.0f, 0.6f, 1.0f),
-    )
-
-    /** `QSplitter` under Breeze: a line in the frame colour with a short grip across it. */
-    override fun splitPane(width: org.thisisthepy.compose.designsystem.WidthClass): org.thisisthepy.compose.designsystem.SplitPaneStyle =
-        super.splitPane(width).copy(
-            defaultWidth = 240.dp,
-            minWidth = 160.dp,
-            maxWidth = 480.dp,
-            lineColor = color(ColorRole.Outline),
-            handle = org.thisisthepy.compose.designsystem.SplitHandleStyle(3.dp, 24.dp, color(ColorRole.OnSurfaceVariant), ShapeRole.ExtraSmall),
-            grabWidth = 6.dp,
-            sideBackground = color(ColorRole.Background),
-        )
-
-    /**
-     * Plasma's notification count: a small rounded rectangle over the corner, cut at 99,
-     * because Breeze's corners are square enough that a capsule would read as another
-     * system's.
-     */
-    override fun badge(): BadgeStyle = BadgeStyle(
-        placement = BadgePlacement.Overlap,
-        maxCount = 99,
-        container = color(ColorRole.Error),
-        content = color(ColorRole.OnError),
-        height = 16.dp,
-        dotSize = 6.dp,
-        horizontalPadding = 4.dp,
-        shape = ShapeRole.Small,
-        labelSize = 10.sp,
-        ring = null,
-        ringWidth = 0.dp,
-    )
-
-    /** Kate: a gutter a shade off the text with a rule along it, and the current line filled. */
-    override fun codeEditor(): org.thisisthepy.compose.designsystem.CodeEditorStyle = super.codeEditor().copy(
-        gutter = color(ColorRole.SurfaceContainer),
-        gutterDivider = color(ColorRole.OutlineVariant),
-        currentLine = color(ColorRole.Primary).copy(alpha = 0.1f),
-    )
-
     companion object {
-        /** How far a calculator's function key sits from its digit, towards the ink. */
-        private const val NEUTRAL_STEP = 0.08f
-
-        /** How much ink a pressed function key takes on. */
-        private const val NEUTRAL_PRESS_MIX = 0.12f
-
         val Light: BreezeDesignSystem = BreezeDesignSystem(isDark = false)
         val Dark: BreezeDesignSystem = BreezeDesignSystem(isDark = true)
 

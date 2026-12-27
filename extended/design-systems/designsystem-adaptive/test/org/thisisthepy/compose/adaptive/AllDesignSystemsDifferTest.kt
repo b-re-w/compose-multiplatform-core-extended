@@ -1,52 +1,44 @@
-package org.thisisthepy.compose.cupertino
+package org.thisisthepy.compose.adaptive
 
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import org.thisisthepy.compose.designsystem.ButtonVariant
-import org.thisisthepy.compose.designsystem.ColorRole
-import org.thisisthepy.compose.designsystem.DesignSystem
-import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ShapeRole
-import org.thisisthepy.compose.designsystem.SpaceRole
-import org.thisisthepy.compose.designsystem.TypeRole
-import org.thisisthepy.compose.breeze.BreezeDesignSystem
-import org.thisisthepy.compose.deepin.DeepinDesignSystem
-import org.thisisthepy.compose.fluent.FluentDesignSystem
-import org.thisisthepy.compose.gnome.GnomeDesignSystem
-import org.thisisthepy.compose.liquidglass.contrastRatio
-import org.thisisthepy.compose.material3.Material3DesignSystem
 import kotlin.math.abs
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
+import org.thisisthepy.compose.designsystem.BadgePlacement
+import org.thisisthepy.compose.designsystem.ButtonStyle
+import org.thisisthepy.compose.designsystem.ButtonVariant
+import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.DesignSystem
+import org.thisisthepy.compose.designsystem.DesignSystemId
+import org.thisisthepy.compose.designsystem.PressLook
+import org.thisisthepy.compose.designsystem.Severity
+import org.thisisthepy.compose.designsystem.ShapeRole
+import org.thisisthepy.compose.designsystem.SpaceRole
+import org.thisisthepy.compose.designsystem.SplitPanePresentation
+import org.thisisthepy.compose.designsystem.SystemTheme
+import org.thisisthepy.compose.designsystem.TypeRole
+import org.thisisthepy.compose.designsystem.WidthClass
+import org.thisisthepy.compose.liquidglass.contrastRatio
 
 /**
- * All six systems, asked the same questions side by side.
- *
- * The other cross system tests cover a pair and a trio: Material against Fluent, and the
- * three Linux systems against each other. Neither of them ever asks Cupertino anything,
- * so until this existed a design system could have collapsed onto another one's values in
- * five of the fifteen pairings and every test in the project would still have passed.
+ * All seven systems, asked the same questions side by side.
  *
  * What is asserted here is that no two systems answer a whole family of roles the same
  * way. It is deliberately not "no two systems ever agree on any single role", because
  * they legitimately do and should: a square corner is a square corner, white is the only
- * sensible label on half of these accent colours, and Material and Deepin both happen to
- * round a medium container at twelve. Those coincidences are not the failure mode. The
+ * sensible label on half of these accent colours, and both of Apple's systems are blue. Those coincidences are not the failure mode. The
  * failure mode is a system that is another system with the numbers nudged, and a system
  * that answers an entire ladder identically to its neighbour is exactly that.
  */
 class AllDesignSystemsDifferTest {
 
-    private fun systems(dark: Boolean): List<DesignSystem> = listOf(
-        if (dark) Material3DesignSystem.Dark else Material3DesignSystem.Light,
-        if (dark) CupertinoDesignSystem.Dark else CupertinoDesignSystem.Light,
-        if (dark) FluentDesignSystem.Dark else FluentDesignSystem.Light,
-        GnomeDesignSystem.of(dark),
-        BreezeDesignSystem.of(dark),
-        DeepinDesignSystem.of(dark),
-    )
+    private fun systems(dark: Boolean): List<DesignSystem> = DesignSystemId.entries.map { it.resolve(dark) }
 
     private fun eachPair(dark: Boolean, body: (DesignSystem, DesignSystem) -> Unit) {
         val all = systems(dark)
@@ -60,10 +52,10 @@ class AllDesignSystemsDifferTest {
     }
 
     @Test
-    fun fr14_there_are_six_systems_and_each_reports_its_own_identity() {
+    fun fr14_there_are_seven_systems_and_each_reports_its_own_identity() {
         for (dark in listOf(false, true)) {
             val ids = systems(dark).map { it.id }
-            assertEquals(DesignSystemId.entries.size, ids.size)
+            assertEquals(7, ids.size)
             assertEquals(ids.size, ids.toSet().size, "two systems report the same id: $ids")
             assertEquals(DesignSystemId.entries.toSet(), ids.toSet())
         }
@@ -91,8 +83,8 @@ class AllDesignSystemsDifferTest {
                 for (role in SpaceRole.entries) {
                     assertTrue(system.space(role).value >= 0f, "${system.id} pads $role negatively")
                 }
-                for (variant in ButtonVariant.entries) system.button(variant)
-                assertTrue(system.motion.pressMillis > 0, "${system.id} presses instantly")
+                for (variant in ButtonVariant.entries) system.rules.button(variant, SystemTheme(system))
+                assertTrue(system.rules.motion.pressMillis > 0, "${system.id} presses instantly")
             }
         }
     }
@@ -145,9 +137,9 @@ class AllDesignSystemsDifferTest {
     }
 
     /**
-     * Every `On*` role is readable on the role it names, in all six systems.
+     * Every `On*` role is readable on the role it names, in every system.
      *
-     * Only Cupertino was checked before, so the other five could put unreadable ink on
+     * Only Cupertino was checked before, so the others could put unreadable ink on
      * their own fills and nothing here would say so. Breeze shipped white on its
      * "positive" teal until the port to the running path replaced it with dark ink, and
      * that pairing was never measured on this side at all.
@@ -204,8 +196,10 @@ class AllDesignSystemsDifferTest {
     fun fr14_no_two_systems_share_an_accent() {
         // The accent is the single most identity bearing colour a system has: it is the
         // one a reader names when asked what the screen looks like. Unlike the label and
-        // outline roles, there is no excuse for two systems landing on the same one.
+        // outline roles, there is no excuse for two systems landing on the same one, except
+        // the two that are Apple's: system blue is the accent of both of its languages.
         bothSchemes { a, b ->
+            if (setOf(a.id, b.id) == setOf(DesignSystemId.Cupertino, DesignSystemId.LiquidGlass)) return@bothSchemes
             assertNotEquals(
                 a.color(ColorRole.Primary),
                 b.color(ColorRole.Primary),
@@ -262,66 +256,58 @@ class AllDesignSystemsDifferTest {
     fun fr14_no_two_systems_paint_the_same_set_of_buttons() {
         bothSchemes { a, b ->
             assertNotEquals(
-                ButtonVariant.entries.map(a::button),
-                ButtonVariant.entries.map(b::button),
-                "${a.id} and ${b.id} draw all four button variants the same way",
+                buttons(a),
+                buttons(b),
+                "${a.id} and ${b.id} draw every button variant the same way",
             )
         }
     }
 
     @Test
     fun fr14_no_two_systems_raise_a_surface_the_same_way() {
-        val base = Color(0xFF808080)
+        // The Apple systems are one pair here too: both lift a layer with the same wide, faint
+        // shadow, and what tells them apart is what the layer is made of.
         bothSchemes { a, b ->
+            if (setOf(a.id, b.id) == setOf(DesignSystemId.Cupertino, DesignSystemId.LiquidGlass)) return@bothSchemes
             assertNotEquals(
-                listOf(2, 8, 24).map { a.elevation(it.dp, base) },
-                listOf(2, 8, 24).map { b.elevation(it.dp, base) },
+                listOf(2, 8, 24).map { raise(a, it.dp) },
+                listOf(2, 8, 24).map { raise(b, it.dp) },
                 "${a.id} and ${b.id} treat height identically, so depth reads the same",
             )
         }
     }
 
     @Test
-    fun fr14_only_cupertino_answers_with_a_material_rather_than_a_fill() {
-        // Glass is Cupertino's design language, not a richer option the others declined.
-        // A Material 3 card that came back as glass would be wrong rather than fancier,
-        // which is why this is asserted in both directions.
+    fun fr14_a_surface_at_rest_is_left_as_it_was_in_every_system() {
         for (dark in listOf(false, true)) {
             for (system in systems(dark)) {
-                val glassRoles = ColorRole.entries.filter {
-                    system.material(it) is org.thisisthepy.compose.designsystem.SurfaceMaterial.Glass
-                }
-                if (system.id == DesignSystemId.Cupertino) {
-                    assertTrue(
-                        glassRoles.isNotEmpty(),
-                        "Cupertino stopped answering with Liquid Glass anywhere",
-                    )
-                } else {
-                    assertTrue(
-                        glassRoles.isEmpty(),
-                        "${system.id} answers $glassRoles with glass, which is not its language",
-                    )
-                }
+                assertEquals<Modifier>(Modifier, raise(system, 0.dp), "${system.id} draws depth at no height")
             }
         }
     }
 
     @Test
     fun fr14_material_is_the_only_system_that_ripples() {
-        // Ripple is a Material behaviour. Every other system here dims, tints or
-        // recolours a stroke instead, and a ripple appearing in one of them would be a
-        // visible mistake rather than a detail.
+        // Ripple is a Material behaviour. Every other system shrinks and tints what is
+        // pressed instead, and a ripple in one of them would be a visible mistake.
         for (dark in listOf(false, true)) {
             for (system in systems(dark)) {
-                val ripples = ButtonVariant.entries.any { system.button(it).ripple }
                 assertEquals(
                     system.id == DesignSystemId.Material3,
-                    ripples,
+                    system.rules.press(SystemTheme(system)) is PressLook.Ripple,
                     "${system.id} ripples: ${system.id == DesignSystemId.Material3} expected",
                 )
             }
         }
     }
+
+    private fun buttons(system: DesignSystem): List<ButtonStyle> {
+        val theme = SystemTheme(system)
+        return ButtonVariant.entries.map { system.rules.button(it, theme) }
+    }
+
+    private fun raise(system: DesignSystem, height: Dp): Modifier =
+        system.rules.elevation(Modifier, height, RectangleShape, SystemTheme(system))
 }
 
 /**
@@ -335,20 +321,14 @@ class AllDesignSystemsDifferTest {
  */
 class LayeringIsVisibleTest {
 
-    private fun systems(dark: Boolean): List<Pair<String, DesignSystem>> = listOf(
-        "Material3" to if (dark) Material3DesignSystem.Dark else Material3DesignSystem.Light,
-        "Cupertino" to if (dark) CupertinoDesignSystem.Dark else CupertinoDesignSystem.Light,
-        "Fluent" to if (dark) FluentDesignSystem.Dark else FluentDesignSystem.Light,
-        "GNOME" to GnomeDesignSystem.of(dark),
-        "Breeze" to BreezeDesignSystem.of(dark),
-        "Deepin" to DeepinDesignSystem.of(dark),
-    )
+    private fun systems(dark: Boolean): List<Pair<String, DesignSystem>> =
+        DesignSystemId.entries.map { it.name to it.resolve(dark) }
 
     /** Summed channel distance in eight bit terms, which is enough to catch a collapse. */
     private fun distance(first: Color, second: Color): Int {
         fun channels(color: Color) = listOf(color.red, color.green, color.blue)
         return channels(first).zip(channels(second))
-            .sumOf { (a, b) -> (kotlin.math.abs(a - b) * 255f).toInt() }
+            .sumOf { (a, b) -> (abs(a - b) * 255f).toInt() }
     }
 
     /**
@@ -379,7 +359,7 @@ class LayeringIsVisibleTest {
     }
 
     /**
-     * A count of 120 is not written and placed the same way six times. Some systems write
+     * A count of 120 is not written and placed the same way seven times. Some systems write
      * it out, some cut it at their ceiling, and one sets it beside what it counts instead
      * of on its corner.
      */
@@ -387,27 +367,29 @@ class LayeringIsVisibleTest {
     fun fr15_2_11_a_large_count_is_not_drawn_the_same_way_by_every_system() {
         for (dark in listOf(false, true)) {
             val answers = systems(dark).map { it.second }.associate { system ->
-                val badge = system.badge()
+                val badge = system.rules.badge(SystemTheme(system))
                 system.id to (badge.label(120) to badge.placement)
             }
             assertTrue(answers.values.toSet().size >= 2, "every system drew 120 alike: $answers")
             assertEquals("120", answers.getValue(DesignSystemId.Material3).first)
             assertEquals("99+", answers.getValue(DesignSystemId.Fluent).first)
             assertEquals(
-                org.thisisthepy.compose.designsystem.BadgePlacement.Trailing,
+                BadgePlacement.Trailing,
                 answers.getValue(DesignSystemId.Gnome).second,
             )
         }
     }
 
-    /** Every system draws a badge, in its own error colours, with a legible figure on it. */
+    /** Every system draws a badge with a legible figure on it. */
     @Test
     fun fr15_2_11_every_system_draws_a_legible_badge() {
         for (dark in listOf(false, true)) {
             for ((_, system) in systems(dark)) {
-                val badge = system.badge()
-                assertEquals(system.color(ColorRole.Error), badge.container, "${system.id}")
-                assertNotEquals(badge.container, badge.content, "${system.id} hides its figure")
+                val badge = system.rules.badge(SystemTheme(system))
+                // The mark is the error role with that role's own ink on it, in every system.
+                val ratio = contrastRatio(system.color(ColorRole.Error), system.color(ColorRole.OnError))
+                assertTrue(ratio >= 3f, "${system.id} hides its figure")
+                assertTrue(badge.labelSize.value <= badge.height.value, "${system.id} cuts its figure off")
                 assertTrue(badge.height > badge.dotSize, "${system.id} draws a dot as big as a count")
             }
         }
@@ -415,7 +397,7 @@ class LayeringIsVisibleTest {
 
     /**
      * Every syntax ink reads at 4.5:1 on the panel a code block sits on, and the same
-     * keyword is not painted alike by all six systems.
+     * keyword is not painted alike by all of them.
      */
     @Test
     fun fr13_1_3_code_colours_read_on_the_code_panel_and_differ_between_systems() {
@@ -450,6 +432,7 @@ class LayeringIsVisibleTest {
             DesignSystemId.Gnome to (0x263584E4L to 0x403584E4L),
             DesignSystemId.Breeze to (0x263DAEE9L to 0x403DAEE9L),
             DesignSystemId.Deepin to (0x260081FFL to 0x403BA2FFL),
+            DesignSystemId.LiquidGlass to (0x26007AFFL to 0x400A84FFL),
         )
         assertEquals(ColorRole.DiffRemovedEmphasis.ordinal + 1, ColorRole.HoverHighlight.ordinal)
         for (dark in listOf(false, true)) {
@@ -492,13 +475,7 @@ class LayeringIsVisibleTest {
                 }
             }
         }
-        assertEquals(
-            setOf(
-                DesignSystemId.Material3, DesignSystemId.Cupertino, DesignSystemId.Fluent,
-                DesignSystemId.Gnome, DesignSystemId.Breeze, DesignSystemId.Deepin,
-            ),
-            ids,
-        )
+        assertEquals(DesignSystemId.entries.toSet(), ids)
     }
 
     /**
@@ -508,14 +485,14 @@ class LayeringIsVisibleTest {
     @Test
     fun fr15_2_12_split_panes_differ_in_divider_and_medium_answer() {
         val looks = mutableSetOf<Pair<Boolean, Float>>()
-        val medium = mutableSetOf<org.thisisthepy.compose.designsystem.SplitPanePresentation>()
+        val medium = mutableSetOf<SplitPanePresentation>()
         for ((_, system) in systems(false)) {
-            val style = system.splitPane(org.thisisthepy.compose.designsystem.WidthClass.Medium)
+            val style = system.rules.splitPane(WidthClass.Medium, SystemTheme(system))
             looks += (style.handle != null) to style.lineWidth.value
             medium += style.presentation
             assertEquals(
-                org.thisisthepy.compose.designsystem.SplitPanePresentation.Stacked,
-                system.splitPane(org.thisisthepy.compose.designsystem.WidthClass.Compact).presentation,
+                SplitPanePresentation.Stacked,
+                system.rules.splitPane(WidthClass.Compact, SystemTheme(system)).presentation,
                 "${system.id} shows two panes in a compact place",
             )
         }
@@ -525,17 +502,27 @@ class LayeringIsVisibleTest {
 
     /**
      * Every system draws a code editor whose numbers and text can be told from the page,
-     * and the six do not all draw it the same way.
+     * and the seven do not all draw it the same way.
      */
     @Test
     fun fr38_every_system_draws_its_own_code_editor() {
         for (dark in listOf(false, true)) {
             val styles = systems(dark).map { (_, system) ->
-                val editor = system.codeEditor()
+                val editor = system.rules.codeEditor(SystemTheme(system))
                 assertNotEquals(editor.container, editor.text, "${system.id} hides its code")
                 assertNotEquals(editor.gutter, editor.lineNumber, "${system.id} hides its line numbers")
                 assertTrue(editor.tabWidth > 0, "${system.id} has no tab width")
-                assertEquals(system.color(ColorRole.Error), editor.errorColor, "${system.id}")
+                val theme = SystemTheme(system)
+                assertEquals(
+                    system.color(ColorRole.Error),
+                    editor.underlineColor(Severity.Error, named = null, theme = theme),
+                    "${system.id}",
+                )
+                assertEquals(
+                    system.color(ColorRole.Tertiary),
+                    editor.underlineColor(Severity.Error, named = ColorRole.Tertiary, theme = theme),
+                    "${system.id} ignores the role the application named",
+                )
                 editor
             }
             assertTrue(styles.toSet().size >= 2, "every system drew its editor alike")

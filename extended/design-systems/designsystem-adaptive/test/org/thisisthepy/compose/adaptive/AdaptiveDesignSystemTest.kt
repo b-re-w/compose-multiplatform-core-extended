@@ -1,7 +1,10 @@
 package org.thisisthepy.compose.adaptive
 
 import org.thisisthepy.compose.designsystem.ColorRole
+import androidx.compose.ui.unit.dp
 import org.thisisthepy.compose.designsystem.DesignSystemId
+import org.thisisthepy.compose.designsystem.HostPlatform
+import org.thisisthepy.compose.designsystem.WidthClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -54,5 +57,41 @@ class AdaptiveDesignSystemTest {
             assertEquals(true, dark.isDark)
             assertTrue(light.color(ColorRole.Surface) != dark.color(ColorRole.Surface))
         }
+    }
+
+    @Test
+    fun fr14_3_every_platform_gets_the_look_of_its_own_desktop() {
+        val expected = mapOf(
+            HostPlatform.MacOs to DesignSystemId.LiquidGlass,
+            HostPlatform.Ios to DesignSystemId.LiquidGlass,
+            HostPlatform.Windows to DesignSystemId.Fluent,
+            HostPlatform.Web to DesignSystemId.Fluent,
+            HostPlatform.Android to DesignSystemId.Material3,
+            HostPlatform.LinuxGnome to DesignSystemId.Gnome,
+            HostPlatform.LinuxKde to DesignSystemId.Breeze,
+            HostPlatform.LinuxOther to DesignSystemId.Deepin,
+            HostPlatform.Unknown to DesignSystemId.Material3,
+        )
+        assertEquals(HostPlatform.entries.toSet(), expected.keys, "a platform has no expected system")
+        for ((platform, system) in expected) {
+            assertEquals(system, platformDefaultDesignSystemId(platform), "$platform")
+        }
+    }
+
+    @Test
+    fun fr14_3_linux_desktop_comes_from_the_xdg_environment() {
+        assertEquals(HostPlatform.LinuxGnome, linuxDesktop("ubuntu:GNOME", null))
+        assertEquals(HostPlatform.LinuxKde, linuxDesktop("KDE", null))
+        assertEquals(HostPlatform.LinuxKde, linuxDesktop("", "plasmakde"))
+        assertEquals(HostPlatform.LinuxOther, linuxDesktop(null, null))
+        assertEquals(HostPlatform.LinuxOther, linuxDesktop("XFCE", "gnome"), "the session name is only for an empty desktop")
+    }
+
+    @Test
+    fun fr21_a_window_changes_its_class_at_600_and_840_dp() {
+        assertEquals(WidthClass.Compact, widthClassOf(599.dp))
+        assertEquals(WidthClass.Medium, widthClassOf(600.dp))
+        assertEquals(WidthClass.Medium, widthClassOf(839.dp))
+        assertEquals(WidthClass.Expanded, widthClassOf(840.dp))
     }
 }

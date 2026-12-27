@@ -16,6 +16,19 @@
 
 - **추가.** 모든 모듈을 Linux arm64(`linuxArm64`)와 Windows(`mingwX64`)로도 냅니다 (compose-rust#39).
   `designsystem-adaptive` 는 Windows 에서 Fluent 를 고릅니다.
+- **변경 (호환되지 않음).** `DesignSystem` 은 한 배색의 토큰과 `rules` 를 가집니다. 컨트롤의 모양은
+  `ComponentRules` 가 `DesignTheme` 을 읽어 답합니다 (compose-rust#39). `system.button(variant)` 는
+  `system.rules.button(variant, SystemTheme(system))` 이고, 재질, 움직임, 배지, 분할 화면, 코드 편집기도
+  같은 방식으로 옮겼습니다. `ButtonStyle` 은 역할이 아니라 `Shape` 를 가지고, 테두리가 없으면 null 이
+  아니라 너비가 0 입니다. 물결 효과는 `rules.press(theme)` 이고, `rules.elevation` 은 `Modifier` 를
+  돌려줍니다.
+- **추가.** `ComponentRules` 가 컨테이너, 시트, 내비게이션, 탭, 칩, 플로팅 액션, 메시지, 입력란, 선택기,
+  캡션, 메뉴, 오버레이 움직임도 답하고, `ControlWidgets` 가 컨트롤을 그립니다. Liquid Glass 는 별도의
+  시스템 `LiquidGlassDesignSystem` 이며, Cupertino 대신 macOS 와 iOS 의 기본값입니다. 웹의 기본값은
+  Material 3 대신 Fluent 입니다.
+- **변경.** 토큰은 compose-rust 의 렌더러가 그리는 값과 같습니다. Cupertino 컨트롤의 모서리는 10 dp,
+  Fluent 의 간격은 2 dp 부터이고, Material 3 는 expressive 단계의 모서리를 씁니다. Fluent 의 재질은
+  아크릴이고, Cupertino 의 유리는 네 가지 두께로 나옵니다.
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 

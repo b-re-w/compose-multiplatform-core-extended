@@ -1,6 +1,6 @@
 package org.thisisthepy.compose.cupertino
 
-import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
@@ -12,26 +12,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.thisisthepy.compose.designsystem.BadgePlacement
-import org.thisisthepy.compose.designsystem.BadgeStyle
-import org.thisisthepy.compose.designsystem.ButtonStyle
-import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ComponentRules
 import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ElevationStyle
-import org.thisisthepy.compose.designsystem.Motion
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
-import org.thisisthepy.compose.designsystem.SurfaceMaterial
 import org.thisisthepy.compose.designsystem.TypeRole
-import org.thisisthepy.compose.liquidglass.CapsuleShape
 import org.thisisthepy.compose.liquidglass.ContinuousCornerShape
-import org.thisisthepy.compose.liquidglass.GlassProminence
-import org.thisisthepy.compose.liquidglass.LiquidGlass
 
 /**
- * Apple's design language, as of macOS 26 and iOS 26.
+ * Apple's flat design language, the one before macOS 26 and iOS 26.
  *
  * Four things separate this from the other systems here, and none of them is a colour
  * choice.
@@ -42,21 +33,19 @@ import org.thisisthepy.compose.liquidglass.LiquidGlass
  * is why the corner ladder is only half the story and [org.thisisthepy.compose.liquidglass.inset]
  * is the other half.
  *
- * Surfaces are a material, not a fill. A card here answers with
- * [SurfaceMaterial.Glass]: translucent, edge lit along the top and shaded along the
- * bottom, with the app content underneath showing through blurred. The limit is worth
- * stating rather than glossing: Compose cannot sample what is behind the window, so the
- * glass reflects what this application drew and nothing else. That is the honest extent
- * of it, and it is most of what makes a screen read as iOS 26.
+ * Bars are a material, not a fill: translucent, with the application's content underneath
+ * showing through. The limit is worth stating rather than glossing: Compose cannot sample
+ * what is behind the window, so the material reflects what this application drew and nothing
+ * else.
  *
- * Pressing dims. There is no ripple anywhere in this system, which is why
- * [ButtonStyle.ripple] exists as a value the design system answers rather than as
- * something a widget decides.
+ * Pressing dims. There is no ripple anywhere in this system.
  *
  * Raising a surface casts a wide soft shadow and changes nothing else. Apple never tints
  * a raised surface the way Material does, and never draws Fluent's lit hairline along the
- * top of a card; the lit edge belongs to the glass material, where it is a rim all the way
- * round rather than a line across the top.
+ * top of a card.
+ *
+ * This is the flat language. What macOS 26 and iOS 26 draw is
+ * [org.thisisthepy.compose.liquidglass.LiquidGlassDesignSystem].
  */
 @Immutable
 class CupertinoDesignSystem private constructor(
@@ -65,6 +54,8 @@ class CupertinoDesignSystem private constructor(
 ) : DesignSystem {
 
     override val id: DesignSystemId = DesignSystemId.Cupertino
+
+    override val rules: ComponentRules get() = CupertinoRules
 
     override fun color(role: ColorRole): Color = when (role) {
         ColorRole.Primary -> palette.accent
@@ -92,7 +83,7 @@ class CupertinoDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> palette.onAccentSecondaryContainer
         ColorRole.TertiaryContainer -> palette.accentTertiaryContainer
         ColorRole.OnTertiaryContainer -> palette.onAccentTertiaryContainer
-        // Code colours, the same values the renderer's token table holds.
+        // Code colours, the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword,
         ColorRole.SyntaxString,
         ColorRole.SyntaxComment,
@@ -122,36 +113,34 @@ class CupertinoDesignSystem private constructor(
     }
 
     /**
-     * The San Francisco text styles, by their Apple names.
+     * The San Francisco text styles, by their Apple names, at the sizes Dynamic Type
+     * publishes for its default setting.
      *
      * Font resources do not cross this library's boundary, so these ask for the platform
      * default face, which is San Francisco on Apple platforms and the nearest neutral
      * grotesque elsewhere. What can be carried without the font file is the part that
-     * makes a paragraph look like Apple's rather than Google's or Microsoft's: the
-     * metrics, and the negative tracking that SF applies from the body size upwards and
-     * relaxes at caption sizes.
+     * makes a paragraph look like Apple's rather than Google's or Microsoft's: the metrics,
+     * and the tracking, which is open at title sizes and tight at reading sizes.
      */
     override fun type(role: TypeRole): TextStyle = when (role) {
-        // Large Title.
-        TypeRole.Display -> style(34.sp, 41.sp, FontWeight.Bold, (-0.4).sp)
+        // Large Title, in the bold a navigation bar sets it in.
+        TypeRole.Display -> style(34.sp, 41.sp, FontWeight.Bold, 0.37.sp)
         // Title 1.
-        TypeRole.Headline -> style(28.sp, 34.sp, FontWeight.Bold, (-0.4).sp)
+        TypeRole.Headline -> style(28.sp, 34.sp, FontWeight.Normal, 0.36.sp)
         // Title 2.
-        TypeRole.Title -> style(22.sp, 28.sp, FontWeight.SemiBold, (-0.3).sp)
-        // Title 3.
-        TypeRole.Subtitle -> style(20.sp, 25.sp, FontWeight.SemiBold, (-0.3).sp)
-        // Body, and Headline which is the same size in semibold. Apple's naming puts
-        // Headline below Body in the ramp for exactly this reason: it is an emphasis, not
-        // a size.
-        TypeRole.Body -> style(17.sp, 22.sp, FontWeight.Normal, (-0.4).sp)
-        TypeRole.BodyStrong -> style(17.sp, 22.sp, FontWeight.SemiBold, (-0.4).sp)
+        TypeRole.Title -> style(22.sp, 28.sp, FontWeight.Normal, 0.35.sp)
+        // Headline, which is Body in semibold. Apple's naming puts Headline below the
+        // titles for exactly this reason: it is an emphasis, not a size.
+        TypeRole.Subtitle -> style(17.sp, 22.sp, FontWeight.SemiBold, (-0.41).sp)
+        TypeRole.Body -> style(17.sp, 22.sp, FontWeight.Normal, (-0.41).sp)
+        TypeRole.BodyStrong -> style(17.sp, 22.sp, FontWeight.SemiBold, (-0.41).sp)
         // Subheadline, the size a control is labelled at.
-        TypeRole.Label -> style(15.sp, 20.sp, FontWeight.Medium, (-0.2).sp)
-        // Footnote. SF stops tightening here and starts opening up.
-        TypeRole.Caption -> style(13.sp, 18.sp, FontWeight.Normal, 0.sp)
-        // SF Mono has no step of its own in the ramp. Body metrics keep code sitting on
-        // the same baseline grid as the prose around it.
-        TypeRole.Mono -> style(17.sp, 22.sp, FontWeight.Normal, 0.sp, FontFamily.Monospace)
+        TypeRole.Label -> style(15.sp, 20.sp, FontWeight.Normal, (-0.24).sp)
+        // Caption 1. SF stops tightening here.
+        TypeRole.Caption -> style(12.sp, 16.sp, FontWeight.Normal, 0.sp)
+        // SF Mono has no step of its own in the ramp. Subheadline's metrics are where it
+        // looks as large as the body text around it.
+        TypeRole.Mono -> style(15.sp, 20.sp, FontWeight.Normal, 0.sp, FontFamily.Monospace)
     }
 
     /**
@@ -164,13 +153,15 @@ class CupertinoDesignSystem private constructor(
      */
     override fun shape(role: ShapeRole): Shape = when (role) {
         ShapeRole.None -> RectangleShape
-        ShapeRole.ExtraSmall -> ContinuousCornerShape(6.dp)
-        ShapeRole.Small -> ContinuousCornerShape(10.dp)
+        ShapeRole.ExtraSmall -> ContinuousCornerShape(4.dp)
+        ShapeRole.Small -> ContinuousCornerShape(8.dp)
         // The radius of a standard control and of a grouped table section.
-        ShapeRole.Medium -> ContinuousCornerShape(12.dp)
+        ShapeRole.Medium -> ContinuousCornerShape(10.dp)
         // A sheet or a card.
-        ShapeRole.Large -> ContinuousCornerShape(20.dp)
-        ShapeRole.Full -> CapsuleShape
+        ShapeRole.Large -> ContinuousCornerShape(14.dp)
+        // A true half circle at each end. Apple draws a pill and a round key with circular
+        // arcs, and a continuous corner this deep would flatten them.
+        ShapeRole.Full -> RoundedCornerShape(percent = 50)
     }
 
     /**
@@ -185,231 +176,17 @@ class CupertinoDesignSystem private constructor(
         SpaceRole.Sm -> 8.dp
         SpaceRole.Md -> 16.dp
         SpaceRole.Lg -> 20.dp
-        SpaceRole.Xl -> 28.dp
-        SpaceRole.Xxl -> 40.dp
+        SpaceRole.Xl -> 32.dp
+        SpaceRole.Xxl -> 44.dp
     }
-
-    /**
-     * A wide, soft, untinted shadow.
-     *
-     * The surface colour comes back exactly as it went in. A raised Apple card is the
-     * same colour as a flat one, and the depth comes from the shadow and from the layer
-     * sitting over what it covers. There is no top stroke here either: that is Fluent's
-     * way of suggesting a lit slab, and drawing both would be two design systems at once.
-     */
-    override fun elevation(elevation: Dp, base: Color): ElevationStyle = ElevationStyle(
-        surface = base,
-        // Apple's shadows spread further than their height suggests, which is what makes
-        // them read as soft rather than as a drop shadow under a rectangle.
-        shadowElevation = if (elevation <= 0.dp) 0.dp else elevation * SHADOW_SPREAD,
-        shadowColor = palette.shadow,
-        strokeTop = null,
-    )
-
-    /**
-     * Apple's button weights under this project's neutral variant names.
-     *
-     * Filled is the tinted prominent button: system blue, white label, continuous corner,
-     * no shadow. Tonal is the grey button, which keeps the tint on its label rather than
-     * in its fill. Outlined is the bordered variant, tinted stroke over nothing. Text is
-     * plain: the label in the tint colour and no container at all, which is what most
-     * buttons in a navigation bar or an alert are.
-     *
-     * Every one of them dims on press instead of rippling. Apple's press feedback is a
-     * uniform drop in intensity across the whole control, so the pressed label moves with
-     * the pressed container rather than staying put while a wave crosses under it.
-     */
-    override fun button(variant: ButtonVariant): ButtonStyle = when (variant) {
-        ButtonVariant.Filled, ButtonVariant.Operator -> ButtonStyle(
-            container = palette.accent,
-            content = palette.onAccent,
-            border = null,
-            borderWidth = 0.dp,
-            shape = ShapeRole.Medium,
-            pressedContainer = palette.accentPressed,
-            pressedContent = palette.onAccent.dimmed(),
-            pressedBorder = null,
-            ripple = false,
-        )
-        ButtonVariant.Tonal -> ButtonStyle(
-            container = palette.fill,
-            content = palette.accent,
-            border = null,
-            borderWidth = 0.dp,
-            shape = ShapeRole.Medium,
-            pressedContainer = palette.fillPressed,
-            pressedContent = palette.accent.dimmed(),
-            pressedBorder = null,
-            ripple = false,
-        )
-        // Calculator keys: grey without a trace of the accent. The fill is black or white
-        // at low opacity, the way the system's own fill colours are, so the key stays a
-        // step off whatever it sits on. The second tier is the same fill one step deeper.
-        ButtonVariant.Neutral -> neutralKey(NEUTRAL_ALPHA, NEUTRAL_PRESSED_ALPHA)
-        ButtonVariant.NeutralSecondary ->
-            neutralKey(NEUTRAL_SECONDARY_ALPHA, NEUTRAL_SECONDARY_PRESSED_ALPHA)
-        ButtonVariant.Outlined -> ButtonStyle(
-            container = Color.Transparent,
-            content = palette.accent,
-            border = palette.accent,
-            borderWidth = 1.dp,
-            shape = ShapeRole.Medium,
-            // A bordered button has no fill to dim, so the press shows as a faint tint
-            // wash under it together with the dimmed stroke and label.
-            pressedContainer = palette.accent.copy(alpha = PRESS_WASH_ALPHA),
-            pressedContent = palette.accent.dimmed(),
-            pressedBorder = palette.accent.dimmed(),
-            ripple = false,
-        )
-        ButtonVariant.Text -> ButtonStyle(
-            container = Color.Transparent,
-            content = palette.accent,
-            border = null,
-            borderWidth = 0.dp,
-            shape = ShapeRole.Medium,
-            pressedContainer = Color.Transparent,
-            pressedContent = palette.accent.dimmed(),
-            pressedBorder = null,
-            ripple = false,
-        )
-    }
-
-    /** A key filled with black at [alpha] in light and white in dark, inked in the body colour. */
-    private fun neutralKey(alpha: Float, pressedAlpha: Float): ButtonStyle {
-        val ink = if (isDark) Color.White else Color.Black
-        val body = color(ColorRole.OnSurface)
-        return ButtonStyle(
-            container = ink.copy(alpha = alpha),
-            content = body,
-            border = null,
-            borderWidth = 0.dp,
-            shape = ShapeRole.Medium,
-            pressedContainer = ink.copy(alpha = pressedAlpha),
-            pressedContent = body.dimmed(),
-            pressedBorder = null,
-            ripple = false,
-        )
-    }
-
-    /**
-     * Quick in, slower out, on the curve Apple settles controls with.
-     *
-     * The press has to land with the finger. The release is allowed to be seen, and is
-     * where the ease-out does its work.
-     */
-    override val motion: Motion = Motion(
-        pressMillis = 100,
-        releaseMillis = 250,
-        easing = CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f),
-    )
-
-    /**
-     * Surfaces are glass; the colours drawn on them are not.
-     *
-     * [ColorRole.Surface] and [ColorRole.SurfaceVariant] are the roles a container is
-     * filled with, and those become glass. Surface carries text and controls and so takes
-     * the regular recipe, which has to win against whatever is behind it. SurfaceVariant
-     * is the recessed region inside a card, where the point is that it is a shade of what
-     * surrounds it, so it takes the clear recipe and lets more through.
-     *
-     * The window canvas stays opaque. There is nothing of ours behind it to show through,
-     * and glass over nothing is a tinted rectangle that costs a blur pass.
-     *
-     * Every glass material is built against the content colour it will have to carry, so
-     * the fallback it stores is readable before it is ever needed. Nothing here has to
-     * recompute contrast at draw time.
-     */
-    override fun material(role: ColorRole): SurfaceMaterial = when (role) {
-        // A panel is a layer over the page, which is exactly what the regular glass
-        // recipe is for, so the layer role answers the same material as the surface.
-        ColorRole.Surface, ColorRole.SurfaceContainer -> LiquidGlass.material(
-            dark = isDark,
-            prominence = GlassProminence.Regular,
-            backdrop = palette.canvas,
-            content = palette.label,
-        )
-        ColorRole.SurfaceVariant -> LiquidGlass.material(
-            dark = isDark,
-            prominence = GlassProminence.Clear,
-            backdrop = palette.surface,
-            content = palette.labelSecondary,
-        )
-        else -> SurfaceMaterial.Opaque(color(role))
-    }
-
-    /** `NSSplitView`: a hairline in the separator colour and a sidebar that folds when pushed. */
-    override fun splitPane(width: org.thisisthepy.compose.designsystem.WidthClass): org.thisisthepy.compose.designsystem.SplitPaneStyle =
-        super.splitPane(width).copy(
-            defaultWidth = 260.dp,
-            minWidth = 180.dp,
-            collapseDistance = 60.dp,
-            keyStep = 10.dp,
-            lineColor = color(ColorRole.Outline),
-            grabWidth = 9.dp,
-            sideBackground = color(ColorRole.Background),
-        )
-
-    /**
-     * Apple's red count on a tab bar item or an app icon: over the corner, written out in
-     * full however large, with the larger dot Apple uses for "something new".
-     */
-    override fun badge(): BadgeStyle = BadgeStyle(
-        placement = BadgePlacement.Overlap,
-        maxCount = null,
-        container = color(ColorRole.Error),
-        content = color(ColorRole.OnError),
-        height = 18.dp,
-        dotSize = 10.dp,
-        horizontalPadding = 5.dp,
-        shape = ShapeRole.Full,
-        labelSize = 13.sp,
-        ring = null,
-        ringWidth = 0.dp,
-    )
-
-    /** Xcode: numbers on the page itself, a faint accent wash on the current line, a straight underline. */
-    override fun codeEditor(): org.thisisthepy.compose.designsystem.CodeEditorStyle = super.codeEditor().copy(
-        container = color(ColorRole.Background),
-        gutter = color(ColorRole.Background),
-        currentLine = color(ColorRole.Primary).copy(alpha = 0.08f),
-        underline = org.thisisthepy.compose.designsystem.UnderlineShape.Straight,
-        underlineWidth = 1.5.dp,
-        ghostTextAlpha = 0.45f,
-    )
 
     companion object {
         val Light: CupertinoDesignSystem =
             CupertinoDesignSystem(CupertinoPalette.Light, isDark = false)
         val Dark: CupertinoDesignSystem =
             CupertinoDesignSystem(CupertinoPalette.Dark, isDark = true)
-
-        /** How far past its nominal height an Apple shadow spreads. */
-        internal const val SHADOW_SPREAD: Float = 1.75f
-
-        /** How much a pressed control loses. */
-        internal const val PRESS_DIM: Float = 0.7f
-
-        /** The faint tint a bordered button takes while held. */
-        internal const val PRESS_WASH_ALPHA: Float = 0.12f
-
-        // The neutral key fills: a digit, and the function key one step deeper beside it.
-        internal const val NEUTRAL_ALPHA: Float = 0.10f
-        internal const val NEUTRAL_PRESSED_ALPHA: Float = 0.18f
-        internal const val NEUTRAL_SECONDARY_ALPHA: Float = 0.22f
-        internal const val NEUTRAL_SECONDARY_PRESSED_ALPHA: Float = 0.30f
     }
 }
-
-/**
- * [this] at the intensity a pressed Cupertino control shows.
- *
- * Apple dims by lowering the opacity of the control rather than by mixing in grey, which
- * is why this reduces alpha instead of moving towards a colour. Over any background it
- * reads as the control stepping back, and it works the same in light and dark without two
- * sets of pressed colours.
- */
-internal fun Color.dimmed(): Color =
-    copy(alpha = alpha * CupertinoDesignSystem.PRESS_DIM)
 
 private fun style(
     size: TextUnit,
@@ -428,7 +205,7 @@ private fun style(
 /**
  * The code colours, after Xcode's Default (Light) and Default (Dark), moved in tone where a
  * value missed 4.5:1 on the panel. Unverified: Xcode's themes are not published as files, so
- * these need checking against Xcode itself. The same values as the renderer's token table, so
+ * these need checking against Xcode itself. The same values as compose-rust's token table, so
  * a code block reads the same through either.
  */
 private val LIGHT_CODE: Map<ColorRole, Color> = mapOf(

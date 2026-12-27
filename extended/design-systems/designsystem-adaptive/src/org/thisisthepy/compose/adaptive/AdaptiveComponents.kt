@@ -6,7 +6,6 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -27,11 +26,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
-import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.LocalDesignSystem
+import org.thisisthepy.compose.designsystem.LocalDesignTheme
 import org.thisisthepy.compose.designsystem.ShapeRole
-import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.TypeRole
+import org.thisisthepy.compose.material3.Material3Rules
 import org.thisisthepy.compose.material3.MaterialButton
 
 /**
@@ -45,8 +43,8 @@ fun AdaptiveButton(
     enabled: Boolean = true,
     content: @Composable RowScope.() -> Unit,
 ) {
-    val system = LocalDesignSystem.current
-    if (system.id == DesignSystemId.Material3) {
+    val theme = LocalDesignTheme.current
+    if (theme.rules === Material3Rules) {
         MaterialButton(
             variant = variant,
             onClick = onClick,
@@ -56,26 +54,21 @@ fun AdaptiveButton(
         )
         return
     }
-    val style = system.button(variant)
-    val shape = system.shape(style.shape)
-    val bg = if (enabled) style.container else style.container.copy(alpha = 0.38f)
-    val borderMod = style.border?.let { color ->
-        Modifier.border(BorderStroke(style.borderWidth, color), shape)
-    } ?: Modifier
+    val style = theme.rules.button(variant, theme)
+    val outline = if (style.borderWidth > 0.dp) {
+        Modifier.border(BorderStroke(style.borderWidth, style.borderColor), style.shape)
+    } else {
+        Modifier
+    }
     Row(
         modifier = modifier
-            .clip(shape)
-            .background(bg, shape)
-            .then(borderMod)
+            .alpha(if (enabled) 1f else style.disabledAlpha)
+            .clip(style.shape)
+            .background(style.container, style.shape)
+            .then(outline)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
-            .defaultMinSize(minHeight = 36.dp)
-            .padding(
-                PaddingValues(
-                    horizontal = system.space(SpaceRole.Md),
-                    vertical = system.space(SpaceRole.Sm),
-                ),
-            )
-            .alpha(if (enabled) 1f else 0.38f),
+            .defaultMinSize(minHeight = style.minHeight)
+            .padding(horizontal = style.horizontalPadding, vertical = style.verticalPadding),
         verticalAlignment = Alignment.CenterVertically,
         content = content,
     )
@@ -89,8 +82,8 @@ fun AdaptiveText(
     typeRole: TypeRole = TypeRole.Body,
     colorRole: ColorRole = ColorRole.OnSurface,
 ) {
-    val system = LocalDesignSystem.current
-    val style = system.type(typeRole).copy(color = system.color(colorRole))
+    val theme = LocalDesignTheme.current
+    val style = theme.textStyle(typeRole).copy(color = theme.color(colorRole))
     BasicText(text = text, modifier = modifier, style = style)
 }
 
@@ -102,12 +95,12 @@ fun AdaptiveSurface(
     shapeRole: ShapeRole = ShapeRole.Medium,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    val system = LocalDesignSystem.current
-    val shape = system.shape(shapeRole)
+    val theme = LocalDesignTheme.current
+    val shape = theme.shape(shapeRole)
     Box(
         modifier = modifier
             .clip(shape)
-            .background(system.color(colorRole), shape),
+            .background(theme.color(colorRole), shape),
         content = content,
     )
 }
@@ -120,7 +113,8 @@ fun AdaptiveDivider(
     thickness: Dp? = null,
     color: Color? = null,
 ) {
-    val style = LocalDesignSystem.current.divider()
+    val theme = LocalDesignTheme.current
+    val style = theme.rules.controls(theme).divider
     val stroke = thickness ?: style.thickness
     val ink = color ?: style.color
     val sized = if (vertical) {
