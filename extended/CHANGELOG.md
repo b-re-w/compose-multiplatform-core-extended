@@ -102,6 +102,11 @@ against `1.13.0-rc01-ext.2`.
   Windows as the Grid pattern's row count and as position in set and size of set, Linux as the
   object attributes `rowcount`, `posinset` and `setsize`. A grid of several rows and columns gives
   no count.
+- **Change.** A Kotlin/Native macOS window that did not ask to be transparent has no
+  `NSVisualEffectView` (#507). Every window had one as its content view, switched off and covered
+  by the drawing. The content view is now a plain view, and a transparent window has the effect
+  view as the lowest view in it. Code that takes the content view for an `NSVisualEffectView` has
+  to look for it there.
 - **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
   surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
   so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window

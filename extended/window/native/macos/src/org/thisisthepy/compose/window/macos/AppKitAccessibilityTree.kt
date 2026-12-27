@@ -48,7 +48,7 @@ import platform.Foundation.numberWithDouble
  * is the window's. Its answer is what AppKit is told.
  *
  * Positions are window points from the top left of [view], counting down as the scene does,
- * whether or not [view] is flipped (the window hands its unflipped backdrop, which is the
+ * whether or not [view] is flipped (the window hands its unflipped content view, which is the
  * reader's parent of the top elements). Each one is turned into screen coordinates when it is
  * asked for, through [axScreenRect], so a window that moved answers with where its controls
  * are now.

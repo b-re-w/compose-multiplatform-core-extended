@@ -100,12 +100,16 @@ class NativeViewSlotTest {
     }
 
     /** [laidOut] runs in the scene's layout, each time the content's size changed. */
-    private fun withSlot(laidOut: (MacosWindow) -> Unit = {}, body: (Fixture, SolidView) -> Unit) {
+    private fun withSlot(
+        laidOut: (MacosWindow) -> Unit = {},
+        transparent: Boolean = false,
+        body: (Fixture, SolidView) -> Unit,
+    ) {
         val application = NSApplication.sharedApplication()
         application.setActivationPolicy(NSApplicationActivationPolicy.NSApplicationActivationPolicyRegular)
         application.finishLaunching()
         application.activateIgnoringOtherApps(true)
-        val window = MacosWindow(name = "native view", width = 400, height = 320)
+        val window = MacosWindow(name = "native view", width = 400, height = 320, transparent = transparent)
         val timer = NSTimer.timerWithTimeInterval(1.0 / 60.0, repeats = true) { _: NSTimer? -> window.pumpHost(0L) }
         try {
             window.setContent {
@@ -385,8 +389,8 @@ class NativeViewSlotTest {
     }
 
     @Test
-    fun the_backdrop_blur_is_held_still_while_a_view_shows() = withSlot { f, _ ->
-        val backdrop = f.window.window.contentView as platform.AppKit.NSVisualEffectView
+    fun the_backdrop_blur_is_held_still_while_a_view_shows() = withSlot(transparent = true) { f, _ ->
+        val backdrop = f.window.window.contentView!!.subviews.first() as platform.AppKit.NSVisualEffectView
         val inactive = platform.AppKit.NSVisualEffectState.NSVisualEffectStateInactive
         val follows = platform.AppKit.NSVisualEffectState.NSVisualEffectStateFollowsWindowActiveState
         assertEquals(inactive, backdrop.state, "a live blur would let the view reach the screen apart from its frame")
