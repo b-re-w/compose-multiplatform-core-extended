@@ -40,8 +40,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The desktop jars are the same whatever builds them, and the tests draw with Skia's
+          # Linux build, so this asks for no Mac.
           - platform: jvm
-            runs-on: macos-latest
+            runs-on: ubuntu-latest
             compose: desktop
             test: true
           - platform: iosSimulatorArm64
@@ -112,6 +114,13 @@ jobs:
       - name: Select the Xcode the build uses (Intel)
         if: matrix.runs-on == 'macos-15-intel'
         uses: ./.github/actions/setup-xcode
+
+      # What skiko's Linux library is linked against; the tests load it to draw.
+      - name: The GL, X11 and fontconfig libraries
+        if: matrix.platform == 'jvm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libx11-6 libfontconfig1
 
       - name: The version line
         run: scripts/check-version.sh

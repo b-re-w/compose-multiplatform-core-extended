@@ -29,7 +29,7 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".github", "workflows"))
 
-ARM64_BUDGET = 19
+ARM64_BUDGET = 18
 # The Xcode both macOS images carry, and setup-xcode selects (macos-15-intel and macos-15 arm64).
 XCODE = "26.3"
 INTEL = "macos-15-intel"
