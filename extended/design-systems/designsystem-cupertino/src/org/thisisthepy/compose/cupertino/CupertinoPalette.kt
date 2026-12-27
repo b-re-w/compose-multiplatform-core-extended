@@ -28,8 +28,6 @@ import androidx.compose.ui.graphics.Color
 internal data class CupertinoPalette(
     /** System blue, the tint a control takes unless the app says otherwise. */
     val accent: Color,
-    /** System blue held down, one step darker in light and one lighter in dark. */
-    val accentPressed: Color,
     /** What reads on top of [accent]. White in both schemes: system blue is dark enough. */
     val onAccent: Color,
     /** System indigo, the second tint. */
@@ -47,12 +45,8 @@ internal data class CupertinoPalette(
     val labelSecondary: Color,
     /** Separator, opaque form. */
     val separator: Color,
-    /** System grey 4, the fainter rule. */
+    /** System grey 5, the fainter rule. */
     val separatorFaint: Color,
-    /** Tertiary system fill, the grey a neutral button is filled with. */
-    val fill: Color,
-    /** That fill while the button is held. */
-    val fillPressed: Color,
     /** System red. */
     val danger: Color,
     val onDanger: Color,
@@ -74,13 +68,10 @@ internal data class CupertinoPalette(
     val onAccentSecondaryContainer: Color,
     val accentTertiaryContainer: Color,
     val onAccentTertiaryContainer: Color,
-    /** The shadow a raised Cupertino surface casts: wide, soft, and never a tint. */
-    val shadow: Color,
 ) {
     companion object {
         val Light = CupertinoPalette(
             accent = Color(0xFF007AFF),
-            accentPressed = Color(0xFF0062CC),
             onAccent = Color(0xFFFFFFFF),
             accentSecondary = Color(0xFF5856D6),
             onAccentSecondary = Color(0xFFFFFFFF),
@@ -91,11 +82,9 @@ internal data class CupertinoPalette(
             surfaceVariant = Color(0xFFE9E9EB),
             canvas = Color(0xFFF2F2F7),
             label = Color(0xFF000000),
-            labelSecondary = Color(0xFF636366),
+            labelSecondary = Color(0xFF3C3C43),
             separator = Color(0xFFC6C6C8),
-            separatorFaint = Color(0xFFD1D1D6),
-            fill = Color(0xFFE5E5EA),
-            fillPressed = Color(0xFFD1D1D6),
+            separatorFaint = Color(0xFFE5E5EA),
             danger = Color(0xFFFF3B30),
             onDanger = Color(0xFFFFFFFF),
             accentTertiary = Color(0xFFAF52DE),
@@ -106,12 +95,10 @@ internal data class CupertinoPalette(
             onAccentSecondaryContainer = Color(0xFF2A1B70),
             accentTertiaryContainer = Color(0xFFF3DDFB),
             onAccentTertiaryContainer = Color(0xFF3D0B52),
-            shadow = Color(0x33000000),
         )
 
         val Dark = CupertinoPalette(
             accent = Color(0xFF0A84FF),
-            accentPressed = Color(0xFF409CFF),
             onAccent = Color(0xFFFFFFFF),
             accentSecondary = Color(0xFF5E5CE6),
             onAccentSecondary = Color(0xFFFFFFFF),
@@ -119,11 +106,9 @@ internal data class CupertinoPalette(
             surfaceVariant = Color(0xFF2C2C2E),
             canvas = Color(0xFF000000),
             label = Color(0xFFFFFFFF),
-            labelSecondary = Color(0xFF98989F),
+            labelSecondary = Color(0xFFEBEBF5),
             separator = Color(0xFF38383A),
             separatorFaint = Color(0xFF48484A),
-            fill = Color(0xFF3A3A3C),
-            fillPressed = Color(0xFF48484A),
             danger = Color(0xFFFF453A),
             onDanger = Color(0xFFFFFFFF),
             accentTertiary = Color(0xFFBF5AF2),
@@ -134,7 +119,6 @@ internal data class CupertinoPalette(
             onAccentSecondaryContainer = Color(0xFFDEDCFF),
             accentTertiaryContainer = Color(0xFF3F1A52),
             onAccentTertiaryContainer = Color(0xFFF1D9FA),
-            shadow = Color(0x99000000),
         )
     }
 }

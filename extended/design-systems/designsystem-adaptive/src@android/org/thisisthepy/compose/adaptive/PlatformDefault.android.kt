@@ -1,5 +1,5 @@
 package org.thisisthepy.compose.adaptive
 
-import org.thisisthepy.compose.designsystem.DesignSystemId
+import org.thisisthepy.compose.designsystem.HostPlatform
 
-actual fun platformDefaultDesignSystemId(): DesignSystemId = DesignSystemId.Material3
+actual fun hostPlatform(): HostPlatform = HostPlatform.Android

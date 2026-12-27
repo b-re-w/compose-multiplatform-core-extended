@@ -1,16 +1,27 @@
 package org.thisisthepy.compose.material3
 
+import androidx.compose.foundation.background
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import org.thisisthepy.compose.designsystem.ButtonStyle
 import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
+import org.thisisthepy.compose.designsystem.MaterialRole
+import org.thisisthepy.compose.designsystem.PressLook
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.SurfaceMaterial
+import org.thisisthepy.compose.designsystem.SystemTheme
 import org.thisisthepy.compose.designsystem.TypeRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -111,32 +122,26 @@ class Material3DesignSystemTest {
     }
 
     @Test
-    fun fr13_raising_a_surface_tints_it_toward_primary_and_casts_a_shadow() {
-        val base = light.color(ColorRole.Surface)
-        val flat = light.elevation(0.dp, base)
-        val raised = light.elevation(8.dp, base)
-        assertEquals(base, flat.surface, "a surface at zero height must not be tinted")
-        assertNotEquals(base, raised.surface, "Material raises by tinting, and this surface was left alone")
-        assertEquals(8.dp, raised.shadowElevation)
-        assertEquals(Color.Black, raised.shadowColor)
+    fun fr13_raising_a_surface_tints_it_and_casts_a_shadow() {
+        for (system in listOf(light, dark)) {
+            assertEquals<Modifier>(Modifier, system.raise(0.dp), "a surface at zero height must not be touched")
+            val shadow = Modifier.shadow(8.dp, RectangleShape)
+            assertEquals(shadow, system.raise(8.dp, tinted = false), "a background of its own is not painted over")
+            assertNotEquals(shadow, system.raise(8.dp), "Material raises by tinting, and this surface was left alone")
+        }
     }
 
     @Test
     fun fr13_the_tint_deepens_as_the_surface_rises() {
-        val base = light.color(ColorRole.Surface)
-        val low = light.elevation(1.dp, base).surface
-        val high = light.elevation(12.dp, base).surface
-        assertNotEquals(low, high)
-        assertTrue(
-            distance(base, high) > distance(base, low),
-            "12dp should be tinted further from the base than 1dp",
-        )
-    }
-
-    @Test
-    fun fr14_material_never_draws_a_lit_top_edge() {
-        assertNull(light.elevation(8.dp, light.color(ColorRole.Surface)).strokeTop)
-        assertNull(dark.elevation(24.dp, dark.color(ColorRole.Surface)).strokeTop)
+        val primary = light.color(ColorRole.Primary)
+        val surface = light.color(ColorRole.Surface)
+        for ((height, tone) in listOf(1.dp to 1f / 24f, 3.dp to 3f / 24f)) {
+            assertEquals(
+                Modifier.shadow(height, RectangleShape).background(lerp(surface, primary, tone), RectangleShape),
+                light.raise(height),
+                "the tone of a surface at $height",
+            )
+        }
     }
 
     @Test
@@ -159,21 +164,20 @@ class Material3DesignSystemTest {
     }
 
     @Test
-    fun fr14_only_the_outlined_variant_carries_a_border() {
-        assertNull(light.button(ButtonVariant.Filled).border)
-        assertNull(light.button(ButtonVariant.Tonal).border)
-        assertNull(light.button(ButtonVariant.Text).border)
-        val outlined = light.button(ButtonVariant.Outlined)
-        assertNotEquals(null, outlined.border)
-        assertEquals(1.dp, outlined.borderWidth)
+    fun fr14_only_the_outlined_variant_carries_a_border_and_none_is_lit_along_its_top() {
+        for (variant in ButtonVariant.entries) {
+            val style = light.button(variant)
+            assertEquals(if (variant == ButtonVariant.Outlined) 1.dp else 0.dp, style.borderWidth, "$variant")
+            assertNull(style.topHighlight, "$variant borrowed Fluent's lit edge")
+        }
+        assertEquals(light.color(ColorRole.Outline), light.button(ButtonVariant.Outlined).borderColor)
     }
 
     @Test
     fun fr14_every_material_button_ripples_and_is_fully_rounded() {
+        assertTrue(light.rules.press(SystemTheme(light)) is PressLook.Ripple, "a ripple is how Material reports a press")
         for (variant in ButtonVariant.entries) {
-            val style = light.button(variant)
-            assertTrue(style.ripple, "$variant should ripple, that is how Material reports a press")
-            assertEquals(ShapeRole.Full, style.shape)
+            assertEquals(light.shape(ShapeRole.Full), light.button(variant).shape, "$variant")
         }
     }
 
@@ -181,22 +185,27 @@ class Material3DesignSystemTest {
     fun fr14_pressing_changes_the_container_and_leaves_the_label_alone() {
         val filled = light.button(ButtonVariant.Filled)
         assertNotEquals(filled.container, filled.pressedContainer)
-        assertEquals(filled.content, filled.pressedContent)
+        assertEquals(1f, filled.pressedContentAlpha)
     }
 
     @Test
     fun fr14_material_surfaces_are_opaque_fills_rather_than_glass() {
-        val material = light.material(ColorRole.Surface)
-        assertTrue(material is SurfaceMaterial.Opaque)
-        assertEquals(light.color(ColorRole.Surface), material.color)
+        for (system in listOf(light, dark)) {
+            for (role in MaterialRole.entries) {
+                val material = system.material(role)
+                assertTrue(material is SurfaceMaterial.Opaque, "$role is glass")
+                assertEquals(1f, material.color.alpha, "$role is see-through")
+                assertNotEquals(system.color(ColorRole.Surface), material.color, "$role is the page itself")
+            }
+        }
     }
 
     @Test
     fun fr14_motion_has_a_duration_and_an_easing_in_both_schemes() {
         for (system in listOf(light, dark)) {
-            assertTrue(system.motion.pressMillis > 0)
-            assertTrue(system.motion.releaseMillis > 0)
-            assertNotEquals(0f, system.motion.easing.transform(0.5f))
+            assertTrue(system.rules.motion.pressMillis > 0)
+            assertTrue(system.rules.motion.releaseMillis > 0)
+            assertNotEquals(0f, system.rules.motion.easing.transform(0.5f))
         }
     }
 
@@ -210,9 +219,8 @@ class Material3DesignSystemTest {
                     "container" to style.container,
                     "pressed container" to style.pressedContainer,
                     "ink" to style.content,
-                    "pressed ink" to style.pressedContent,
-                    "line" to style.border,
-                    "pressed line" to style.pressedBorder,
+                    "line" to style.borderColor,
+                    "pressed line" to style.pressedBorderColor,
                 )
                 for ((name, paint) in paints) {
                     assertNotEquals(
@@ -228,9 +236,9 @@ class Material3DesignSystemTest {
 
 internal fun Color.relativeLightness(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
 
-private fun distance(a: Color, b: Color): Float {
-    val dr = a.red - b.red
-    val dg = a.green - b.green
-    val db = a.blue - b.blue
-    return dr * dr + dg * dg + db * db
-}
+internal fun DesignSystem.button(variant: ButtonVariant): ButtonStyle = rules.button(variant, SystemTheme(this))
+
+private fun DesignSystem.raise(height: Dp, tinted: Boolean = true): Modifier =
+    rules.elevation(Modifier, height, RectangleShape, SystemTheme(this), tinted)
+
+private fun DesignSystem.material(role: MaterialRole): SurfaceMaterial = rules.material(role, SystemTheme(this))

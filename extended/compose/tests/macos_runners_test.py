@@ -16,9 +16,10 @@ So:
 
 Reads ci.yml's `uses: ./.github/workflows/<file>` jobs and each called workflow's jobs, with
 `runs-on` taken from the job or, through `matrix.<key>`, from the matrix and its include
-entries. Needs PyYAML.
+entries. Include entries a `plan` job chooses from are read from its CELLS, every one of them. Needs PyYAML.
 """
 
+import json
 import os
 import re
 import sys
@@ -29,7 +30,7 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".github", "workflows"))
 
-ARM64_BUDGET = 19
+ARM64_BUDGET = 18
 # The Xcode both macOS images carry, and setup-xcode selects (macos-15-intel and macos-15 arm64).
 XCODE = "26.3"
 INTEL = "macos-15-intel"
@@ -39,6 +40,8 @@ COMPILE_ONLY = {
     ("compose-publish-dry-run.yml", "compose-native-publish", None),
     # The device slice is linked, never run.
     ("design-systems.yml", "build", "iosArm64"),
+    # A Windows klib is compiled on macOS, never run there.
+    ("design-systems.yml", "build", "mingwX64"),
     # Publishes the design systems to the local repository the bundle reads; runs nothing. The
     # ext.1 release waited eleven attempts for an arm64 runner here (47101633613).
     ("extended-publish.yml", "design-systems", None),
@@ -49,7 +52,7 @@ COMPILE_ONLY = {
 }
 
 
-def runners(job):
+def runners(job, workflow=None):
     """(label, platform) for each cell of a job; platform is the matrix's `platform`, if any."""
     runs_on = job.get("runs-on", "")
     if not isinstance(runs_on, str):
@@ -61,7 +64,10 @@ def runners(job):
     cells = []
     for value in matrix.get(key.group(1), []) or []:
         cells.append((str(value), None))
-    for include in matrix.get("include", []) or []:
+    includes = matrix.get("include", []) or []
+    if isinstance(includes, str):
+        includes = json.loads(workflow["jobs"]["plan"]["env"]["CELLS"])
+    for include in includes:
         if key.group(1) in include:
             cells.append((str(include[key.group(1)]), include.get("platform")))
     return cells
@@ -79,7 +85,7 @@ def macos_cells(workflows=WORKFLOWS):
         with open(os.path.join(workflows, called.group(1)), encoding="utf-8") as f:
             workflow = yaml.safe_load(f)
         for job_id, inner in (workflow.get("jobs") or {}).items():
-            for label, platform in runners(inner):
+            for label, platform in runners(inner, workflow):
                 if "macos" in label:
                     cells.append((called.group(1), job_id, platform, label))
     return cells
