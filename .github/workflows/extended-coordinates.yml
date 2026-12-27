@@ -27,6 +27,7 @@ jobs:
             extended/skiko
             extended/publish-local-all.sh
             extended/dev-version.sh
+            extended/released-version.sh
             extended/tests
             extended/window/scripts
             buildSrc-fork/repos.gradle
@@ -72,6 +73,9 @@ jobs:
 
       - name: A --dev publish rewrites every version outside Gradle, and puts it back (dev-version.sh)
         run: extended/tests/dev-version.test.sh
+
+      - name: Only the tagged commit takes a release's number (released-version.sh)
+        run: extended/tests/released-version.test.sh
 
       - name: republish-skiko-mingw.py
         run: extended/skiko/tests/republish-skiko-mingw.test.sh

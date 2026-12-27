@@ -3,10 +3,10 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
-## Unreleased
+## 1.13.0-rc01-ext.3 (2026-12-28)
 
-The version line is `1.13.0-rc01-ext.3` from here: the design systems below do not fit code written
-against `1.13.0-rc01-ext.2`.
+This version is published to local Maven repositories only, not to Maven Central. The design systems
+below do not fit code written against `1.13.0-rc01-ext.2`.
 
 ### Compose modules (`org.thisisthepy.compose`)
 
@@ -295,6 +295,12 @@ against `1.13.0-rc01-ext.2`.
 
 ### Publishing
 
+- **Changed.** `extended/publish-local-all.sh` publishes a version only from the commit tagged with
+  it, because any other build would replace that release in the local repository, or be taken for
+  it, under the same number. `--dev` publishes it as `<version>-dev`. The "Extended publish local"
+  workflow chooses `--dev` by itself then.
+- **Changed.** Pushing a release tag no longer starts the upload to Maven Central. A dispatch that
+  names the tag does.
 - **Fix.** Releases on Maven Central carry Kotlin/JS again (#325). 1.11.1-ext.6 left `js` out
   (`CENTRAL_SKIP_TARGETS`), so a Kotlin/JS consumer of the fork got "No matching variant", and
   the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose

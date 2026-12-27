@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Fails when a workflow that publishes can be started by a branch push or another automatic event.
+"""Fails when a workflow that publishes can be started by a push or another automatic event.
 
 Usage: check_publish_triggers.py <workflows dir>
 
 Every upload of this fork's artifacts costs the namespace on Maven Central part of its monthly
 file and size allowance, and a version there can never be replaced. So a publish starts only
-from a release tag or from a person: `push` limited to `tags`/`tags-ignore`, `workflow_dispatch`,
-`workflow_call` and `release`. A push to a branch, a pull request, a schedule, a merge queue or
-another workflow's run never starts one.
+from a person: `workflow_dispatch`, and `workflow_call` from a workflow that is held to the same.
+A push never starts one, a pushed release tag included: the tag marks which commit a release is,
+and a release may stay in local repositories. Neither does a GitHub release, a pull request, a
+schedule, a merge queue or another workflow's run.
 
 A workflow publishes when it runs one of the upload paths (PUBLISHING below), or calls a
 workflow of this directory that does (`uses: ./.github/workflows/<file>`). The `on:` block is
@@ -31,8 +32,7 @@ PUBLISHING = (
     re.compile(r"\bpublishAllPublicationsTo(?!MavenLocal)\w+Repository\b"),
     re.compile(r"\bmaven\.pkg\.github\.com\b"),
 )
-ALLOWED_EVENTS = {"workflow_dispatch", "workflow_call", "release"}
-TAG_FILTERS = {"tags", "tags-ignore"}
+ALLOWED_EVENTS = {"workflow_dispatch", "workflow_call"}
 CALL = re.compile(r"^\s*(?:-\s*)?uses:\s*['\"]?\./\.github/workflows/([^'\"\s@]+)", re.M)
 
 
@@ -138,14 +138,12 @@ def check(directory):
         for event, filters in triggers(texts[name]).items():
             if event in ALLOWED_EVENTS:
                 continue
-            if event == "push" and filters and filters <= TAG_FILTERS:
-                continue
             if event == "push":
-                why = "a push to a branch starts it" if not filters else \
-                    f"its push filters ({', '.join(sorted(filters))}) let a branch push start it"
+                why = "a push starts it" if not filters else \
+                    f"a push starts it (filters: {', '.join(sorted(filters))})"
             else:
                 why = f"the {event} event starts it"
-            problems.append(f"{name}: publishes, and {why}; publish from a tag or a dispatch only")
+            problems.append(f"{name}: publishes, and {why}; publish from a dispatch only")
     return found, problems
 
 
