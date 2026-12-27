@@ -15,6 +15,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** An icon of any size can be given to an X11 window (#493). It is sent at 256 pixels a
+  side at most, where it went to the server at full size for every window, and one of 2048 pixels
+  was longer than a request may be, which ends the process. `X11Window.setIcon(rgba, width,
+  height)` is new on Kotlin/Native; the GraalVM window's call stays as it was.
+
 - **Fix.** On macOS a drag read after its button came up still says the button was held, and a move
   read after a later press says none was (#483). The scene was told what the system had down when
   the event was read, so it made a release or a press of its own in the wrong place.
