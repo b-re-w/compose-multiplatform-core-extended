@@ -1,11 +1,16 @@
+@file:OptIn(InternalComposeUiApi::class)
+
 package org.thisisthepy.compose.liquidglass
 
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.PathMeasure
+import androidx.compose.ui.platform.registerSkikoComposeImplementation
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.abs
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import org.thisisthepy.compose.designsystem.HostPlatform
@@ -14,6 +19,11 @@ import org.thisisthepy.compose.designsystem.WidthClass
 
 /** Measured on a real path, so it runs where the drawing library is loaded: the JVM. */
 class SidebarCornerTest {
+
+    // Every Compose window and off-screen scene does this for an application. This test draws
+    // a path with neither.
+    @BeforeTest
+    fun registerSkia() = registerSkikoComposeImplementation()
 
     /**
      * The sidebar's corner, traced the way the reference was: how far in the outline is at
