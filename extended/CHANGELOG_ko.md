@@ -16,7 +16,7 @@
 
 - **수정.** Kotlin/Native macOS 창이 창 위로 끌고 온 파일, 창을 나간 파일, 놓은 파일을 다른 창처럼
   알립니다 (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`, #489). 지금까지는 놓은 파일을 받기만 하고
-  알리지 않았습니다.
+  알리지 않았습니다. 파일은 파일마다 하나씩 실린 파일 주소(URL)로 읽습니다.
 
 - **추가.** `COMPOSE_WINDOW_POINTER_LOG=1` 이면 Kotlin/Native macOS 창이 마우스 사건마다 표준 오류에 한
   줄을 적습니다. AppKit 이 보낸 것, 시스템에서 눌려 있는 단추, 장면에 준 것을 적습니다. 자리와 단추,

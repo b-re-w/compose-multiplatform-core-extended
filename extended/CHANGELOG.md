@@ -17,7 +17,7 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 - **Fix.** A Kotlin/Native macOS window reports files dragged over it, leaving it and dropped on it
   (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`), as the other windows do (#489). It took the
-  drop and told nobody.
+  drop and told nobody. The files are read as file URLs, one for each file.
 
 - **Fix.** On macOS a drag read after its button came up still says the button was held, and a move
   read after a later press says none was (#483). The scene was told what the system had down when

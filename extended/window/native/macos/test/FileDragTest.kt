@@ -4,7 +4,6 @@ package org.thisisthepy.compose.window.macos
 
 import androidx.compose.ui.geometry.Offset
 import org.thisisthepy.compose.window.WindowEvent
-import platform.AppKit.NSFilenamesPboardType
 import platform.AppKit.NSPasteboard
 import platform.Foundation.NSURL
 import kotlin.test.AfterTest
@@ -91,15 +90,6 @@ class FileDragTest {
         val paths = listOf("/tmp/a b.txt", "/tmp/c#1 100%.txt")
         board.clearContents()
         assertTrue(board.writeObjects(paths.map { NSURL.fileURLWithPath(it) }), "the URLs were not written")
-        assertTrue(FileDrop.carriesFiles(board), "types: ${board.types}")
-        assertEquals(paths, FileDrop.paths(board), "types: ${board.types}")
-    }
-
-    @Test
-    fun the_paths_are_read_from_a_drag_of_the_older_list_of_names() = onABoard { board ->
-        val paths = listOf("/tmp/a b.txt", "/tmp/c.txt")
-        board.declareTypes(listOf(NSFilenamesPboardType), owner = null)
-        assertTrue(board.setPropertyList(paths, forType = NSFilenamesPboardType), "the list was not written")
         assertTrue(FileDrop.carriesFiles(board), "types: ${board.types}")
         assertEquals(paths, FileDrop.paths(board), "types: ${board.types}")
     }
