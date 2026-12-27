@@ -5,8 +5,9 @@ package org.thisisthepy.compose.window.macos
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import org.thisisthepy.compose.window.WindowEvent
-import platform.AppKit.NSFilenamesPboardType
 import platform.AppKit.NSPasteboard
+import platform.AppKit.NSPasteboardTypeFileURL
+import platform.AppKit.NSPasteboardURLReadingFileURLsOnlyKey
 import platform.Foundation.NSURL
 
 /**
@@ -31,25 +32,20 @@ object FileDrop {
 
     /** True where what is being dragged is files rather than text or anything else. */
     fun carriesFiles(pasteboard: NSPasteboard): Boolean =
-        pasteboard.types?.contains(NSFilenamesPboardType) == true
+        pasteboard.types?.contains(NSPasteboardTypeFileURL) == true
 
     /**
      * Reads the paths out of a drag.
      *
-     * A path the platform cannot give as text is dropped and the rest are kept: one
-     * unreadable name must not lose the other nine.
+     * They are read as file URLs, one for each item, which is how AppKit has files carried since
+     * it deprecated the single list of names (`NSFilenamesPboardType`). A URL that has no path is
+     * dropped and the rest are kept: one unreadable name must not lose the other nine.
      */
-    fun paths(pasteboard: NSPasteboard): List<String> {
-        val items = pasteboard.propertyListForType(NSFilenamesPboardType) as? List<*>
-            ?: return emptyList()
-        return items.mapNotNull { entry ->
-            when (entry) {
-                is String -> entry
-                is NSURL -> entry.path
-                else -> null
-            }
-        }.filter { it.isNotEmpty() }
-    }
+    fun paths(pasteboard: NSPasteboard): List<String> =
+        pasteboard.readObjectsForClasses(
+            listOf(NSURL.`class`()),
+            options = mapOf(NSPasteboardURLReadingFileURLsOnlyKey to true),
+        ).orEmpty().mapNotNull { (it as? NSURL)?.path }.filter { it.isNotEmpty() }
 }
 
 /**

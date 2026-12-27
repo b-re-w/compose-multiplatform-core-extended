@@ -6,7 +6,7 @@ import androidx.compose.ui.geometry.Offset
 import org.thisisthepy.compose.window.WindowEvent
 import platform.AppKit.NSFilenamesPboardType
 import platform.AppKit.NSPasteboard
-import platform.AppKit.NSPasteboardTypeString
+import platform.Foundation.NSURL
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -86,18 +86,41 @@ class FileDragTest {
     }
 
     @Test
-    fun the_paths_are_read_from_the_pasteboard_of_a_drag() {
+    fun the_paths_are_read_from_a_drag_of_file_urls() = onABoard { board ->
+        // One item for each file, which is how AppKit asks a source to write them.
+        val paths = listOf("/tmp/a b.txt", "/tmp/c#1 100%.txt")
+        board.clearContents()
+        assertTrue(board.writeObjects(paths.map { NSURL.fileURLWithPath(it) }), "the URLs were not written")
+        assertTrue(FileDrop.carriesFiles(board), "types: ${board.types}")
+        assertEquals(paths, FileDrop.paths(board), "types: ${board.types}")
+    }
+
+    @Test
+    fun the_paths_are_read_from_a_drag_of_the_older_list_of_names() = onABoard { board ->
+        val paths = listOf("/tmp/a b.txt", "/tmp/c.txt")
+        board.declareTypes(listOf(NSFilenamesPboardType), owner = null)
+        assertTrue(board.setPropertyList(paths, forType = NSFilenamesPboardType), "the list was not written")
+        assertTrue(FileDrop.carriesFiles(board), "types: ${board.types}")
+        assertEquals(paths, FileDrop.paths(board), "types: ${board.types}")
+    }
+
+    @Test
+    fun a_drag_of_text_or_of_a_web_address_carries_no_files() = onABoard { board ->
+        board.clearContents()
+        assertTrue(board.writeObjects(listOf("text")))
+        assertFalse(FileDrop.carriesFiles(board), "types: ${board.types}")
+        assertEquals(emptyList(), FileDrop.paths(board))
+
+        board.clearContents()
+        assertTrue(board.writeObjects(listOf(NSURL(string = "https://example.com/a.txt"))))
+        assertFalse(FileDrop.carriesFiles(board), "types: ${board.types}")
+        assertEquals(emptyList(), FileDrop.paths(board))
+    }
+
+    private fun onABoard(check: (NSPasteboard) -> Unit) {
         val board = NSPasteboard.pasteboardWithUniqueName()
         try {
-            board.declareTypes(listOf(NSFilenamesPboardType), owner = null)
-            board.setPropertyList(listOf("/tmp/a b.txt", "/tmp/c.txt"), forType = NSFilenamesPboardType)
-            assertTrue(FileDrop.carriesFiles(board))
-            assertEquals(listOf("/tmp/a b.txt", "/tmp/c.txt"), FileDrop.paths(board))
-
-            board.declareTypes(listOf(NSPasteboardTypeString), owner = null)
-            board.setString("text", forType = NSPasteboardTypeString)
-            assertFalse(FileDrop.carriesFiles(board))
-            assertEquals(emptyList(), FileDrop.paths(board))
+            check(board)
         } finally {
             board.releaseGlobally()
         }

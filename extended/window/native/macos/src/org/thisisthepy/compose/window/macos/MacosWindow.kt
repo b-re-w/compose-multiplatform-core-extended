@@ -55,8 +55,8 @@ import platform.AppKit.NSDraggingDestinationProtocol
 import platform.AppKit.NSDraggingInfoProtocol
 import platform.AppKit.NSEvent
 import platform.AppKit.NSEventModifierFlagControl
-import platform.AppKit.NSFilenamesPboardType
 import platform.AppKit.NSMenu
+import platform.AppKit.NSPasteboardTypeFileURL
 import platform.AppKit.NSTextInputClientProtocol
 import platform.AppKit.NSToolbar
 import platform.AppKit.NSTrackingActiveAlways
@@ -1082,7 +1082,7 @@ class MacosWindow(
         dispatch_async(dispatch_get_main_queue()) {
             remeasureCaption(0)
         }
-        view.registerForDraggedTypes(listOf(NSFilenamesPboardType))
+        view.registerForDraggedTypes(listOf(NSPasteboardTypeFileURL))
         measureCaption()
         WindowSteps.finished(WindowStep.WindowShown)
     }
