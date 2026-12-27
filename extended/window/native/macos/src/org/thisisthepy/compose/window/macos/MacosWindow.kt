@@ -526,22 +526,27 @@ class MacosWindow(
         NSDraggingDestinationProtocol {
         private var tracking: NSTrackingArea? = null
 
-        // A drag over a native view is that view's: the scene takes files only outside them.
+        private val files = FileDragEvents { onEvent?.invoke(it) }
+
+        // Where the files are in the scene, or null for a drag the scene does not take: one of
+        // something else, or one over a native view, which is that view's.
+        private fun filesAt(sender: NSDraggingInfoProtocol): Offset? =
+            if (slots?.covers(sender.draggingLocation) == true) null
+            else if (!FileDrop.carriesFiles(sender.draggingPasteboard)) null
+            else scenePoint(this, sender.draggingLocation, this.window?.backingScaleFactor ?: 1.0)
+
         override fun draggingEntered(sender: NSDraggingInfoProtocol): NSDragOperation =
-            if (slots?.covers(sender.draggingLocation) == true) NSDragOperationNone
-            else if (FileDrop.carriesFiles(sender.draggingPasteboard)) NSDragOperationCopy
-            else NSDragOperationNone
+            if (files.over(filesAt(sender))) NSDragOperationCopy else NSDragOperationNone
 
         override fun draggingUpdated(sender: NSDraggingInfoProtocol): NSDragOperation =
             draggingEntered(sender)
 
-        override fun performDragOperation(sender: NSDraggingInfoProtocol): Boolean {
-            if (slots?.covers(sender.draggingLocation) == true) return false
-            val paths = FileDrop.paths(sender.draggingPasteboard)
-            if (paths.isEmpty()) return false
-            FileDrop.dropped.value = paths
-            return true
+        override fun draggingExited(sender: NSDraggingInfoProtocol?) {
+            files.over(null)
         }
+
+        override fun performDragOperation(sender: NSDraggingInfoProtocol): Boolean =
+            files.dropped(filesAt(sender), FileDrop.paths(sender.draggingPasteboard))
 
         override fun insertText(string: Any, replacementRange: CValue<NSRange>) {
             marked = ""
