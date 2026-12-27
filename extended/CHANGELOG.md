@@ -15,6 +15,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Fix.** A macOS window that closes as the application's loop ends leaves the screen (#491). AppKit
+  fades it out and only the run loop draws the fade, so it stayed for as long as the process went
+  on. An application that runs in `NSApplication.run()` calls the new `MacosApplicationLoop.run()`
+  instead.
 - **Fix.** A Kotlin/Native macOS window reports files dragged over it, leaving it and dropped on it
   (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`), as the other windows do (#489). It took the
   drop and told nobody. The files are read as file URLs, one for each file.

@@ -12,13 +12,19 @@ import platform.AppKit.NSWindow
 import platform.AppKit.NSWindowStyleMaskTitled
 import platform.Foundation.NSAppleEventDescriptor
 import platform.Foundation.NSAppleEventSendNoReply
+import platform.Foundation.NSDate
+import platform.Foundation.NSDefaultRunLoopMode
 import platform.Foundation.NSMakeRect
+import platform.Foundation.NSOperationQueue
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSRunLoopCommonModes
 import platform.Foundation.NSTimer
+import platform.Foundation.dateWithTimeIntervalSinceNow
+import platform.Foundation.runMode
 import platform.posix._exit
 import platform.posix.atexit
 import platform.posix.getpid
+import platform.posix.usleep
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -74,7 +80,7 @@ class ApplicationQuitTest {
                 MacosApplicationLoop.end()
             },
         )
-        app.run()
+        MacosApplicationLoop.run()
         insideRun = false
         timers.forEach { it.invalidate() }
         return !gaveUp
@@ -128,6 +134,64 @@ class ApplicationQuitTest {
     fun fr53_ending_the_loop_is_not_a_quit() {
         assertTrue(runUntilQuit { MacosApplicationLoop.end() })
         assertFalse(MacosApplicationLoop.quitRequested, "the last window closing asked nobody to quit")
+    }
+
+    private fun shownWindow(): NSWindow = NSWindow(
+        contentRect = NSMakeRect(20.0, 20.0, 120.0, 60.0),
+        styleMask = NSWindowStyleMaskTitled,
+        backing = NSBackingStoreBuffered,
+        defer = false,
+    ).also {
+        it.releasedWhenClosed = false
+        it.orderFront(null)
+    }
+
+    @Test
+    fun fr53_a_window_that_closes_as_the_loop_ends_is_off_the_screen() {
+        val before = windowsOnScreen()
+        val window = shownWindow()
+        var shown = 0
+        var queued = false
+        val ended = runUntilQuit {
+            shown = windowsOnScreen()
+            window.orderOut(null)
+            NSOperationQueue.mainQueue.addOperationWithBlock {
+                queued = true
+                window.close()
+            }
+            MacosApplicationLoop.end()
+        }
+        assertTrue(ended)
+        assertEquals(before + 1, shown, "the window server shows the window while the loop runs")
+        assertEquals(0, windowsOnScreen(), "and no longer once the loop has returned")
+        assertTrue(queued, "what the closing window left for the main queue is done")
+    }
+
+    @Test
+    fun fr53_a_window_open_at_a_quit_is_off_the_screen_when_the_loop_returns() {
+        val window = shownWindow()
+        try {
+            assertTrue(runUntilQuit(::sendQuitEvent))
+            assertEquals(0, windowsOnScreen())
+        } finally {
+            window.close()
+        }
+    }
+
+    /** An application that pumps its loop by hand closes its window outside any loop. */
+    @Test
+    fun fr53_a_closed_window_is_off_the_screen_with_no_loop_running() {
+        val before = windowsOnScreen()
+        val window = MacosWindow(name = "closing", width = 200, height = 120)
+        window.initWindow()
+        repeat(10) {
+            NSRunLoop.mainRunLoop.runMode(NSDefaultRunLoopMode, beforeDate = NSDate.dateWithTimeIntervalSinceNow(0.02))
+        }
+        assertEquals(before + 1, windowsOnScreen())
+        window.close()
+        // No run loop from here on: the window server only has to hear what was sent.
+        usleep(300_000u)
+        assertEquals(before, windowsOnScreen())
     }
 
     @Test

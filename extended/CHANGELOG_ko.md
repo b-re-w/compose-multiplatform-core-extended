@@ -14,6 +14,9 @@
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
+- **수정.** 앱의 실행 고리가 끝날 때 닫히는 macOS 창이 화면에서 사라집니다 (#491). AppKit은 닫히는 창을
+  서서히 지우는데 그 일을 실행 고리가 하므로, 지금까지는 프로세스가 끝날 때까지 창이 남았습니다.
+  `NSApplication.run()`을 쓰는 앱은 새 `MacosApplicationLoop.run()`을 부릅니다.
 - **수정.** Kotlin/Native macOS 창이 창 위로 끌고 온 파일, 창을 나간 파일, 놓은 파일을 다른 창처럼
   알립니다 (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`, #489). 지금까지는 놓은 파일을 받기만 하고
   알리지 않았습니다. 파일은 파일마다 하나씩 실린 파일 주소(URL)로 읽습니다.
