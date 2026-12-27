@@ -389,7 +389,8 @@ the Compose libraries and every other library line, the window modules, skiko-aw
 Gradle plugin, so a consumer pins one set. `N` counts this fork's releases on that Compose. The
 upstream version each artifact's sources are is in its POM's description. A local build that is
 not a release passes `-Pextended.publication.dev=true` and publishes `-ext.<N>-dev`. A version
-without the suffix is refused. `extended/publish-local-all.sh` publishes all of it locally.
+without the suffix is refused. `extended/publish-local-all.sh` publishes all of it locally, and
+refuses the number of a release that was made from another commit unless it is given `--dev`.
 
 skiko keeps JetBrains' group, because every Compose module asks for it there, except for the
 patched skiko-awt, which is this fork's `org.thisisthepy.compose.skiko:skiko-awt`. Each variant of

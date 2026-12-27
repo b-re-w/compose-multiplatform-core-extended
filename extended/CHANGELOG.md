@@ -295,6 +295,10 @@ against `1.13.0-rc01-ext.2`.
 
 ### Publishing
 
+- **Changed.** `extended/publish-local-all.sh` stops when the version it would publish is a release
+  made from another commit, because the build would replace that release in the local repository
+  under the same number. `--dev` publishes it as `<version>-dev`. The "Extended publish local"
+  workflow chooses `--dev` by itself then, so it keeps working after a release.
 - **Fix.** Releases on Maven Central carry Kotlin/JS again (#325). 1.11.1-ext.6 left `js` out
   (`CENTRAL_SKIP_TARGETS`), so a Kotlin/JS consumer of the fork got "No matching variant", and
   the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose

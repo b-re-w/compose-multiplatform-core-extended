@@ -354,7 +354,8 @@ runtime 은 그 버전의 `androidx.compose.runtime` 에서만 와야 하고, �
 쪽은 한 벌만 고정합니다. `N` 은 그 Compose 에 대한 이 포크의 릴리스 횟수입니다. 각 아티팩트의 소스가
 어느 업스트림 버전인지는 POM 의 description 에 있습니다. 릴리스가 아닌 로컬 빌드는
 `-Pextended.publication.dev=true` 를 주고 `-ext.<N>-dev` 로 배포합니다. 접미사가 없는 버전은
-거부합니다. `extended/publish-local-all.sh` 가 이 모두를 로컬에 배포합니다.
+거부합니다. `extended/publish-local-all.sh` 가 이 모두를 로컬에 배포합니다. 다른 커밋에서 이미
+릴리스한 번호이면 `--dev` 를 주지 않는 한 배포하지 않습니다.
 
 skiko 는 JetBrains 그룹을 유지합니다. 모든 Compose 모듈이 skiko 를 그 그룹으로 찾기 때문입니다. 다만
 패치한 skiko-awt 는 이 포크의 `org.thisisthepy.compose.skiko:skiko-awt` 입니다. 그 메타데이터의 각 variant 는
