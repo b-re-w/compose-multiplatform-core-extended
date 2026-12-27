@@ -41,9 +41,9 @@
 # name the version in their own files, with those files reading -dev until the run ends
 # (dev-version.sh). Each host of a three-host run passes it.
 #
-# Without --dev this stops when the version is a release made from another commit
-# (released-version.sh): what it published would replace that release in the local repository
-# under the same number.
+# Without --dev this publishes only from the commit tagged v<version> (released-version.sh). What
+# any other commit published would replace that release in the local repository, or be taken for
+# it, under the same number.
 #
 # Needs what each step needs: a JDK 21 in JAVA_HOME (the Compose build and the plugin), git,
 # python3, on macOS the MSVC runtime and Windows SDK headers as xwin lays them out (XWIN_DIR, for
@@ -109,11 +109,11 @@ base="$version"
 if [[ $dev -eq 1 ]]; then
     version="$base-dev"
 else
-    standing="$("$here/released-version.sh" "$base")" || die "whether $base is released is not known" \
+    standing="$("$here/released-version.sh" "$base")" || die "which commit $base is, is not known" \
         "Pass --dev to publish this build as $base-dev."
-    [[ "$standing" == free ]] || die "$base is a release, made from another commit than this one" \
-        "Published here under that number, this build would replace it in $HOME/.m2/repository." \
-        "Pass --dev to publish it as $base-dev, or raise the version line in gradle.properties."
+    [[ "$standing" == release ]] || die "this commit is not the one tagged v$base" \
+        "Published under that number, it would stand in for the release in $HOME/.m2/repository." \
+        "Check the tagged commit out, or pass --dev to publish this one as $base-dev."
 fi
 
 os="$(uname -s)"

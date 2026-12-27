@@ -33,30 +33,36 @@ says() { "$clone/extended/released-version.sh" "$1" 2>/dev/null || echo "exit $?
 expect() { [[ "$2" == "$3" ]] || fail "$1: expected '$2', got '$3'"; }
 
 echo "released-version.sh"
-expect "a release made from another commit" released "$(says 9.0-ext.1)"
-expect "an annotated release made from another commit" released "$(says 9.0-ext.2)"
-expect "a number no release has" free "$(says 9.0-ext.3)"
-expect "a number that begins like a release's" free "$(says 9.0-ext.10)"
+expect "a release made from another commit" dev "$(says 9.0-ext.1)"
+expect "an annotated release made from another commit" dev "$(says 9.0-ext.2)"
+expect "a number no release has" dev "$(says 9.0-ext.3)"
+expect "a number that begins like a release's" dev "$(says 9.0-ext.10)"
 git -C "$clone" checkout -q HEAD~1
-expect "the release's own commit" free "$(says 9.0-ext.1)"
-expect "the annotated release's own commit" free "$(says 9.0-ext.2)"
+expect "the release's own commit" release "$(says 9.0-ext.1)"
+expect "the annotated release's own commit" release "$(says 9.0-ext.2)"
 git -C "$clone" checkout -q -
 
 # With nobody to ask, the clone's own tag answers, and without one there is no answer.
 export EXTENDED_RELEASES_REPOSITORY="$work/nowhere"
 expect "no repository and no tag" "exit 1" "$(says 9.0-ext.1)"
 git -C "$clone" fetch -q "$origin" refs/tags/v9.0-ext.1:refs/tags/v9.0-ext.1
-expect "no repository and the clone's own tag" released "$(says 9.0-ext.1)"
+expect "no repository and the clone's own tag" dev "$(says 9.0-ext.1)"
 
 echo "publish-local-all.sh"
 export EXTENDED_RELEASES_REPOSITORY="$origin"
 # It stops at the first thing after the check that is missing here, so nothing is ever built: the
 # message says how far it came.
 publish() { JAVA_HOME="$work" XWIN_DIR="$work" bash "$clone/extended/publish-local-all.sh" "$work/out" "$@" 2>&1 || true; }
-[[ "$(publish --targets desktop)" == *"9.0-ext.1 is a release, made from another commit"* ]] ||
-    fail "a released number is published from another commit"
+refused="this commit is not the one tagged v9.0-ext.1"
+[[ "$(publish --targets desktop)" == *"$refused"* ]] || fail "a released number is published from another commit"
 [[ ! -e "$work/out" ]] || fail "it made its work directory before refusing"
-[[ "$(publish --targets desktop --dev)" != *"is a release"* ]] || fail "--dev is refused"
+[[ "$(publish --targets desktop --dev)" != *"$refused"* ]] || fail "--dev is refused"
+git -C "$clone" checkout -q HEAD~1
+[[ "$(publish --targets desktop)" != *"$refused"* ]] || fail "the tagged commit is refused"
+git -C "$clone" checkout -q -
+sed "s/9\.0-ext\.1/9.0-ext.4/" "$clone/gradle.properties" > "$work/raised" && cp "$work/raised" "$clone/gradle.properties"
+[[ "$(publish --targets desktop)" == *"this commit is not the one tagged v9.0-ext.4"* ]] ||
+    fail "a number that has no tag yet is published"
 
 if [[ $failures -gt 0 ]]; then
     echo "$failures failure(s)" >&2

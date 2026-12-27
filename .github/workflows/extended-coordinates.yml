@@ -74,7 +74,7 @@ jobs:
       - name: A --dev publish rewrites every version outside Gradle, and puts it back (dev-version.sh)
         run: extended/tests/dev-version.test.sh
 
-      - name: A build never takes the number of a release made from another commit (released-version.sh)
+      - name: Only the tagged commit takes a release's number (released-version.sh)
         run: extended/tests/released-version.test.sh
 
       - name: republish-skiko-mingw.py
