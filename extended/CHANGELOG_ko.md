@@ -25,6 +25,65 @@
   같은 방식으로 옮겼습니다. `ButtonStyle` 은 역할이 아니라 `Shape` 를 가지고, 테두리가 없으면 null 이
   아니라 너비가 0 입니다. 물결 효과는 `rules.press(theme)` 이고, `rules.elevation` 은 `Modifier` 를
   돌려줍니다.
+
+  옛 이름과 새 이름입니다. `1.13.0-rc01-ext.2` jar 의 공개 API 와 이 버전의 공개 API 를 비교해 만들었습니다.
+  이 표는 `DesignSystem` 인터페이스와 `ext.2` 에 있던 여섯 시스템(Material 3, Cupertino, Fluent, GNOME,
+  Breeze, Deepin)에 똑같이 맞습니다. 여섯의 멤버가 모두 같았고 같은 방식으로 바뀌었습니다. `theme` 은
+  `DesignTheme` 이고 `SystemTheme(system)` 으로 만듭니다.
+
+  | `ext.2` | `ext.3` | |
+  |---|---|---|
+  | `id` | `id` | 그대로 |
+  | `isDark` | `isDark` | 그대로 |
+  | `color(ColorRole)` | `color(ColorRole)` | 그대로 |
+  | `type(TypeRole)` | `type(TypeRole)` | 그대로 |
+  | `shape(ShapeRole)` | `shape(ShapeRole)` | 그대로 |
+  | `space(SpaceRole)` | `space(SpaceRole)` | 그대로 |
+  | 없음 | `rules` | 새 이름 |
+  | `button(ButtonVariant)` | `rules.button(ButtonVariant, theme)` | 옮김. `ButtonStyle` 의 필드가 다름 |
+  | `badge()` | `rules.badge(theme)` | 옮김. `BadgeStyle` 의 필드가 다름 |
+  | `codeEditor()` | `rules.codeEditor(theme)` | 옮김. `CodeEditorStyle` 의 필드가 다름 |
+  | `splitPane(WidthClass)` | `rules.splitPane(WidthClass, theme)` | 옮김. `SplitPaneStyle` 의 필드가 다름 |
+  | `motion` | `rules.motion` | 옮김. `Motion` 의 필드가 늘어남 |
+  | `elevation(Dp, Color)` | `rules.elevation(Modifier, Dp, Shape, theme)` | 옮김. `ElevationStyle` 이 아니라 `Modifier` 를 돌려줌 |
+  | `material(ColorRole)` | `rules.material(MaterialRole, theme)` | 옮김. `Thin`, `Regular`, `Thick`, `Chrome` 을 받음 |
+  | `control(ControlKind)`, `progress(Boolean)`, `divider()` | `rules.controls(theme)` | `ControlsStyle` 하나로 옮김 |
+  | `field()` | `rules.field(theme)` | 옮김 |
+  | `scroll()` | `rules.scroll(theme)` | 옮김 |
+  | `icons()` | `rules.icon(IconRole, theme)` | 옮김. 아이콘마다 물음 |
+  | `picker(PickerKind)` | `rules.pickers` | 옮김 |
+  | `overlay(OverlayKind)` | `rules.container(ContainerRole, theme)`, `rules.sheet(WidthClass, theme)`, `rules.overlayMotion(OverlayKind, theme)` | 나눔 |
+  | `navigation(NavigationKind)` | `rules.navigation(WidthClass, theme)`, `rules.tabs(theme)` | 나눔 |
+
+  동반 객체의 이름과 서명은 바뀌지 않았습니다.
+
+  | 시스템 | `Companion`, `Light`, `Dark` | `of(isDark)` |
+  |---|---|---|
+  | `Material3DesignSystem` | 그대로 | 전에도 없음 |
+  | `CupertinoDesignSystem` | 그대로 | 전에도 없음 |
+  | `FluentDesignSystem` | 그대로 | 전에도 없음 |
+  | `GnomeDesignSystem` | 그대로 | 그대로 |
+  | `BreezeDesignSystem` | 그대로 | 그대로 |
+  | `DeepinDesignSystem` | 그대로 | 그대로 |
+  | `LiquidGlassDesignSystem` | 새 이름 | 새 이름 |
+
+  `cupertino.shape(ShapeRole.Medium)` 은 전처럼 부릅니다. 재질은 아래처럼 부릅니다. 재질이 따로 없던 역할은
+  전처럼 `cupertino.color(role)` 입니다.
+
+  ```kotlin
+  // ext.2
+  cupertino.material(ColorRole.Surface)
+  // ext.3: Surface 와 SurfaceContainer 는 Thick 이나 Chrome, SurfaceVariant 는 Thin 이나 Regular
+  cupertino.rules.material(MaterialRole.Thick, SystemTheme(cupertino))
+  ```
+
+  없어진 이름: `LocalDesignSystem`(이제 `LocalDesignTheme`), `ElevationStyle`, `ControlKind`,
+  `ControlStyle`, `NavigationKind`, `OverlayStyle`, `OverlayPresentation`, `OverscrollBehaviour`,
+  `PickerKind`, `PickerPresentation`, `PickerStyle`, `SplitHandleStyle`(이제 `SplitHandle`),
+  `TabIndicator`, `TitleAlignment`, `IconRole.Remove`, `IconRole.Copy`, `IconRole.Paste`, Cupertino 의
+  `CupertinoSurface`, `cupertinoInsetSurface`, `cupertinoShadow` 와 `CupertinoDesignSystem` 의 상수,
+  Fluent 의 `fluentSurface`.
+
 - **추가.** `ComponentRules` 가 컨테이너, 시트, 내비게이션, 탭, 칩, 플로팅 액션, 메시지, 입력란, 선택기,
   캡션, 메뉴, 오버레이 움직임도 답하고, `ControlWidgets` 가 컨트롤을 그립니다. Liquid Glass 는 별도의
   시스템 `LiquidGlassDesignSystem` 이며, Cupertino 대신 macOS 와 iOS 의 기본값입니다. 웹의 기본값은

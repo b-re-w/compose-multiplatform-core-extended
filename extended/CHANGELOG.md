@@ -26,6 +26,65 @@ against `1.13.0-rc01-ext.2`.
   motion, badge, split pane and code editor moved the same way. `ButtonStyle` names a `Shape`
   rather than a role, a missing border is a width of zero rather than null, and a ripple is
   `rules.press(theme)`. `rules.elevation` returns a `Modifier`.
+
+  Old and new names, compared from the public API of the `1.13.0-rc01-ext.2` jars and of this
+  version. The table holds for the `DesignSystem` interface and for all six systems that `ext.2`
+  had (Material 3, Cupertino, Fluent, GNOME, Breeze, Deepin): their members were the same and
+  changed the same way. `theme` is a `DesignTheme`, and `SystemTheme(system)` makes one.
+
+  | `ext.2` | `ext.3` | |
+  |---|---|---|
+  | `id` | `id` | unchanged |
+  | `isDark` | `isDark` | unchanged |
+  | `color(ColorRole)` | `color(ColorRole)` | unchanged |
+  | `type(TypeRole)` | `type(TypeRole)` | unchanged |
+  | `shape(ShapeRole)` | `shape(ShapeRole)` | unchanged |
+  | `space(SpaceRole)` | `space(SpaceRole)` | unchanged |
+  | none | `rules` | new |
+  | `button(ButtonVariant)` | `rules.button(ButtonVariant, theme)` | moved; `ButtonStyle` has other fields |
+  | `badge()` | `rules.badge(theme)` | moved; `BadgeStyle` has other fields |
+  | `codeEditor()` | `rules.codeEditor(theme)` | moved; `CodeEditorStyle` has other fields |
+  | `splitPane(WidthClass)` | `rules.splitPane(WidthClass, theme)` | moved; `SplitPaneStyle` has other fields |
+  | `motion` | `rules.motion` | moved; `Motion` has more fields |
+  | `elevation(Dp, Color)` | `rules.elevation(Modifier, Dp, Shape, theme)` | moved; returns a `Modifier`, not an `ElevationStyle` |
+  | `material(ColorRole)` | `rules.material(MaterialRole, theme)` | moved; takes `Thin`, `Regular`, `Thick` or `Chrome` |
+  | `control(ControlKind)`, `progress(Boolean)`, `divider()` | `rules.controls(theme)` | moved into one `ControlsStyle` |
+  | `field()` | `rules.field(theme)` | moved |
+  | `scroll()` | `rules.scroll(theme)` | moved |
+  | `icons()` | `rules.icon(IconRole, theme)` | moved; asked for each icon |
+  | `picker(PickerKind)` | `rules.pickers` | moved |
+  | `overlay(OverlayKind)` | `rules.container(ContainerRole, theme)`, `rules.sheet(WidthClass, theme)`, `rules.overlayMotion(OverlayKind, theme)` | split |
+  | `navigation(NavigationKind)` | `rules.navigation(WidthClass, theme)`, `rules.tabs(theme)` | split |
+
+  The companion objects keep their names and signatures:
+
+  | System | `Companion`, `Light`, `Dark` | `of(isDark)` |
+  |---|---|---|
+  | `Material3DesignSystem` | unchanged | none, as before |
+  | `CupertinoDesignSystem` | unchanged | none, as before |
+  | `FluentDesignSystem` | unchanged | none, as before |
+  | `GnomeDesignSystem` | unchanged | unchanged |
+  | `BreezeDesignSystem` | unchanged | unchanged |
+  | `DeepinDesignSystem` | unchanged | unchanged |
+  | `LiquidGlassDesignSystem` | new | new |
+
+  `cupertino.shape(ShapeRole.Medium)` is called as before. The material is called like this, and a
+  role that names no material of its own is still `cupertino.color(role)`:
+
+  ```kotlin
+  // ext.2
+  cupertino.material(ColorRole.Surface)
+  // ext.3: Thick and Chrome for what Surface and SurfaceContainer were, Thin and Regular for SurfaceVariant
+  cupertino.rules.material(MaterialRole.Thick, SystemTheme(cupertino))
+  ```
+
+  Also gone: `LocalDesignSystem` (now `LocalDesignTheme`), `ElevationStyle`, `ControlKind`,
+  `ControlStyle`, `NavigationKind`, `OverlayStyle`, `OverlayPresentation`, `OverscrollBehaviour`,
+  `PickerKind`, `PickerPresentation`, `PickerStyle`, `SplitHandleStyle` (now `SplitHandle`),
+  `TabIndicator`, `TitleAlignment`, `IconRole.Remove`, `IconRole.Copy`, `IconRole.Paste`,
+  Cupertino's `CupertinoSurface`, `cupertinoInsetSurface`, `cupertinoShadow` and the constants of
+  `CupertinoDesignSystem`, and Fluent's `fluentSurface`.
+
 - **Added.** `ComponentRules` also answers containers, sheets, navigation, tabs, chips, the floating
   action, messages, fields, pickers, captions, menus and overlay motion, and `ControlWidgets` draws
   the controls. Liquid Glass is a system of its own, `LiquidGlassDesignSystem`, and is the default
