@@ -5,8 +5,27 @@
 
 ## 미출시
 
-여기서부터 버전은 `1.13.0-rc01-ext.3` 입니다. 아래 디자인 시스템의 변경이 `1.13.0-rc01-ext.2` 에 맞춘
-코드와 호환되지 않기 때문입니다.
+### 창 모듈 (`org.thisisthepy.compose.window`)
+
+- **추가.** 목록은 보이지 않는 줄까지 세어 몇 줄인지, 항목은 자기가 몇 번째인지 화면 낭독기에 알립니다(#506).
+  `AccessibleElement` 에 `rowCount` 와 `rowIndex` 가 생겼고, `CollectionInfo` 와 `CollectionItemInfo` 에서
+  채웁니다. macOS 는 `AXRowCount` 와 `AXIndex` 로, Windows 는 Grid 패턴의 줄 수와 집합 안의 위치와 크기로,
+  Linux 는 객체 속성 `rowcount`, `posinset`, `setsize` 로 알립니다. 줄과 칸이 여럿인 격자는 수를 알리지 않습니다.
+- **변경.** 투명을 요청하지 않은 Kotlin/Native macOS 창에는 `NSVisualEffectView` 가 없습니다(#507). 전에는 모든 창의
+  콘텐츠 뷰가 그 뷰였고, 꺼진 채 그림에 가려져 있었습니다. 이제 콘텐츠 뷰는 보통 뷰이고, 투명한 창은 그 안의 맨
+  아래에 효과 뷰를 둡니다. 콘텐츠 뷰를 `NSVisualEffectView` 로 여기는 코드는 그 자리에서 찾아야 합니다.
+- **수정.** 제목 막대가 더 높을 때도 캡션 버튼은 Windows 의 버튼처럼 위쪽 32 dp 만 차지하고, 그 아래의 띠는 창을
+  옮깁니다. 최대화 버튼의 Snap Layouts 자리가 띠만큼 높았습니다(compose-rust#1413).
+
+### 디자인 시스템
+
+- **추가.** `CaptionStyle.buttonsAtTop` 은 캡션이 버튼보다 높을 때 버튼을 위에 붙인다는 뜻입니다. Fluent 에서
+  참입니다(compose-rust#1413).
+
+## 1.13.0-rc01-ext.3 (2026-12-28)
+
+이 버전은 로컬 Maven 저장소에만 배포하고 Maven Central 에는 올리지 않습니다. 아래 디자인 시스템의
+변경은 `1.13.0-rc01-ext.2` 에 맞춘 코드와 호환되지 않습니다.
 
 ### Compose 모듈 (`org.thisisthepy.compose`)
 
@@ -171,6 +190,12 @@
 
 ### 배포
 
+- **변경.** `extended/publish-local-all.sh` 는 그 번호의 태그가 붙은 커밋에서만 그 번호로 배포합니다.
+  다른 커밋의 빌드는 로컬 저장소의 릴리스를 같은 번호로 덮어쓰거나 릴리스로 오인되기 때문입니다.
+  `--dev` 를 주면 `<version>-dev` 로 배포합니다. "Extended publish local" 워크플로는 이때 스스로
+  `--dev` 를 고릅니다.
+- **변경.** 릴리스 태그를 올려도 Maven Central 업로드가 시작되지 않습니다. 그 태그를 지정한 수동
+  실행만 업로드합니다.
 - **고친 것.** Maven Central 릴리스에 Kotlin/JS 를 다시 담습니다(#325). 1.11.1-ext.6 은 `js` 를 뺐으므로
   (`CENTRAL_SKIP_TARGETS`) Kotlin/JS 소비자는 "No matching variant" 를 받았고, Gradle 플러그인의 JS 통합
   테스트 12개가 실패했습니다. 이 포크는 업스트림 Compose Multiplatform 을 그대로 대신하므로, 업스트림이

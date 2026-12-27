@@ -5,8 +5,32 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ## Unreleased
 
-The version line is `1.13.0-rc01-ext.3` from here: the design systems below do not fit code written
-against `1.13.0-rc01-ext.2`.
+### Window modules (`org.thisisthepy.compose.window`)
+
+- **Added.** A list tells a reader how many rows it has, those out of sight included, and an item
+  which one it is (#506). `AccessibleElement` has `rowCount` and `rowIndex`, filled from
+  `CollectionInfo` and `CollectionItemInfo`. macOS reports them as `AXRowCount` and `AXIndex`,
+  Windows as the Grid pattern's row count and as position in set and size of set, Linux as the
+  object attributes `rowcount`, `posinset` and `setsize`. A grid of several rows and columns gives
+  no count.
+- **Change.** A Kotlin/Native macOS window that did not ask to be transparent has no
+  `NSVisualEffectView` (#507). Every window had one as its content view, switched off and covered
+  by the drawing. The content view is now a plain view, and a transparent window has the effect
+  view as the lowest view in it. Code that takes the content view for an `NSVisualEffectView` has
+  to look for it there.
+- **Fixed.** The caption buttons answer for the top 32 dp of a taller title bar only, as Windows' own
+  do, and the strip below them moves the window. The maximise button's Snap Layouts area was as
+  tall as the strip (compose-rust#1413).
+
+### Design systems
+
+- **Added.** `CaptionStyle.buttonsAtTop`, true for Fluent, says that the buttons sit at the top of a
+  caption taller than they are (compose-rust#1413).
+
+## 1.13.0-rc01-ext.3 (2026-12-28)
+
+This version is published to local Maven repositories only, not to Maven Central. The design systems
+below do not fit code written against `1.13.0-rc01-ext.2`.
 
 ### Compose modules (`org.thisisthepy.compose`)
 
@@ -96,17 +120,6 @@ against `1.13.0-rc01-ext.2`.
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
-- **Added.** A list tells a reader how many rows it has, those out of sight included, and an item
-  which one it is (#506). `AccessibleElement` has `rowCount` and `rowIndex`, filled from
-  `CollectionInfo` and `CollectionItemInfo`. macOS reports them as `AXRowCount` and `AXIndex`,
-  Windows as the Grid pattern's row count and as position in set and size of set, Linux as the
-  object attributes `rowcount`, `posinset` and `setsize`. A grid of several rows and columns gives
-  no count.
-- **Change.** A Kotlin/Native macOS window that did not ask to be transparent has no
-  `NSVisualEffectView` (#507). Every window had one as its content view, switched off and covered
-  by the drawing. The content view is now a plain view, and a transparent window has the effect
-  view as the lowest view in it. Code that takes the content view for an `NSVisualEffectView` has
-  to look for it there.
 - **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
   surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
   so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
@@ -306,6 +319,12 @@ against `1.13.0-rc01-ext.2`.
 
 ### Publishing
 
+- **Changed.** `extended/publish-local-all.sh` publishes a version only from the commit tagged with
+  it, because any other build would replace that release in the local repository, or be taken for
+  it, under the same number. `--dev` publishes it as `<version>-dev`. The "Extended publish local"
+  workflow chooses `--dev` by itself then.
+- **Changed.** Pushing a release tag no longer starts the upload to Maven Central. A dispatch that
+  names the tag does.
 - **Fix.** Releases on Maven Central carry Kotlin/JS again (#325). 1.11.1-ext.6 left `js` out
   (`CENTRAL_SKIP_TARGETS`), so a Kotlin/JS consumer of the fork got "No matching variant", and
   the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose
