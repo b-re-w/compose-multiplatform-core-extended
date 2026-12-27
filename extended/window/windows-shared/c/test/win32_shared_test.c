@@ -40,7 +40,9 @@
 _Static_assert(sizeof(struct dxc_event) == 136, "struct dxc_event is 136 bytes");
 _Static_assert(offsetof(struct dxc_event, text) == 28, "dxc_event text starts at 28");
 _Static_assert(offsetof(struct dxc_event, time_millis) == 128, "dxc_event time_millis starts at 128");
-_Static_assert(sizeof(struct dxc_element) == 504, "struct dxc_element is 504 bytes");
+_Static_assert(sizeof(struct dxc_element) == 512, "struct dxc_element is 512 bytes");
+_Static_assert(offsetof(struct dxc_element, row_count) == 504, "dxc_element row_count starts at 504");
+_Static_assert(offsetof(struct dxc_element, row_index) == 508, "dxc_element row_index starts at 508");
 _Static_assert(offsetof(struct dxc_element, role) == 0, "dxc_element role starts at 0");
 _Static_assert(offsetof(struct dxc_element, x) == 4, "dxc_element x starts at 4");
 _Static_assert(offsetof(struct dxc_element, y) == 8, "dxc_element y starts at 8");
@@ -2359,6 +2361,7 @@ static struct dxc_element uia_element(int32_t id, int32_t parent, int32_t role, 
     el.states = states;
     el.actions = actions;
     el.active_option_id = -1;
+    el.row_count = el.row_index = -1;
     return el;
 }
 
@@ -2463,6 +2466,36 @@ static void issue419_uia_the_combobox_gives_the_active_option_by_id(void) {
     CHECK(dxc_uia_active_option(els, 5, 0) == -1);
 }
 
+static const struct dxc_element *uia_test_element(const void *elements, int32_t index) {
+    return &((const struct dxc_element *)elements)[index];
+}
+
+// A list says how many rows it has as a grid, and a row which one it is of how many, by the
+// nearest counted list around it.
+static void nfr8_uia_a_list_and_its_rows_give_the_count(void) {
+    struct dxc_element els[6];
+    els[0] = uia_element(1, -1, DXC_ROLE_LIST, "Files", 0, 0, DXC_STATE_ENABLED, 0);
+    els[0].row_count = 1000;
+    els[1] = uia_element(2, 1, DXC_ROLE_GROUP, "", 0, 0, DXC_STATE_ENABLED, 0);
+    els[2] = uia_element(3, 2, DXC_ROLE_LIST_ITEM, "f500", 0, 0, DXC_STATE_ENABLED, 0);
+    els[2].row_index = 500;
+    els[3] = uia_element(4, 1, DXC_ROLE_LIST_ITEM, "past the end", 0, 0, DXC_STATE_ENABLED, 0);
+    els[3].row_index = 1000;
+    els[4] = uia_element(5, -1, DXC_ROLE_LIST, "Unknown", 0, 0, DXC_STATE_ENABLED, 0);
+    els[5] = uia_element(6, 5, DXC_ROLE_LIST_ITEM, "u", 0, 0, DXC_STATE_ENABLED, 0);
+    els[5].row_index = 0;
+    struct dxc_uia_links links[6];
+    dxc_uia_link(els, 6, links);
+    CHECK(dxc_uia_patterns(&els[0]) & DXC_UIA_GRID);
+    CHECK(!(dxc_uia_patterns(&els[4]) & DXC_UIA_GRID));
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 2) == 1000);
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 0) == -1);
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 3) == -1);
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 5) == -1);
+    CHECK(dxc_uia_row(uia_test_element, els, links, 6, 0, 500) == 2);
+    CHECK(dxc_uia_row(uia_test_element, els, links, 6, 0, 0) == -1);
+}
+
 // Expand and Collapse use the control's own action, then a press that would change the state.
 static void nfr8_uia_expand_and_collapse_become_actions(void) {
     struct dxc_element row = uia_element(1, -1, DXC_ROLE_OUTLINE_ROW, "r", 0, 0,
@@ -2515,7 +2548,7 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     if (!open_test_window(&window, "uia")) return;
     dxc_native_window_select(window.window);
 
-    struct dxc_element els[8];
+    struct dxc_element els[10];
     els[0] = uia_element(7, -1, DXC_ROLE_BUTTON, "Save", 10, 10, DXC_STATE_ENABLED | DXC_STATE_FOCUSABLE,
                          DXC_ACTION_PRESS | DXC_ACTION_FOCUS);
     strncpy_s(els[0].hint, sizeof els[0].hint, "Saves the file", _TRUNCATE);
@@ -2541,7 +2574,12 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     els[7].range_min = 0;
     els[7].range_max = 1;
     els[7].range_value = 0.5f;
-    dxc_native_set_accessibility(els, 8, window.window);
+    // A list of 1,000 rows of which one is built, inside Details.
+    els[8] = uia_element(16, 10, DXC_ROLE_LIST, "Files", 110, 70, DXC_STATE_ENABLED, 0);
+    els[8].row_count = 1000;
+    els[9] = uia_element(17, 16, DXC_ROLE_LIST_ITEM, "f500", 110, 70, DXC_STATE_ENABLED, 0);
+    els[9].row_index = 500;
+    dxc_native_set_accessibility(els, 10, window.window);
     pump_all();
 
     struct uia_probe probe;
@@ -2579,6 +2617,10 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     // Save, Wrap, Name, Details, Delete and Volume; Inside and Focused are in Details.
     CHECK(probe.root_children == 6);
     CHECK(probe.focused_ok);
+    CHECK(probe.list_rows == 1000);
+    CHECK(probe.list_built_row_ok);
+    CHECK(probe.list_unbuilt_row_empty);
+    CHECK(probe.item_position == 501 && probe.item_set_size == 1000);
 
     // What the scene is asked, in the order the reader asked it. UI Automation itself also
     // focuses an element before it invokes it or sets its value, where the element can take
@@ -2908,6 +2950,7 @@ int main(int argc, char **argv) {
     nfr8_uia_states_read_as_uia_states();
     nfr8_uia_expand_and_collapse_become_actions();
     issue419_uia_the_combobox_gives_the_active_option_by_id();
+    nfr8_uia_a_list_and_its_rows_give_the_count();
     nfr8_uia_runtime_ids_follow_the_scene_id();
     nfr8_uia_focus_and_hit_test();
     // No GPU on a runner: the window takes WARP on its own (dxc_adapter_choice).

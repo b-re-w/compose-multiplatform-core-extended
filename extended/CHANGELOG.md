@@ -96,6 +96,12 @@ against `1.13.0-rc01-ext.2`.
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Added.** A list tells a reader how many rows it has, those out of sight included, and an item
+  which one it is (#506). `AccessibleElement` has `rowCount` and `rowIndex`, filled from
+  `CollectionInfo` and `CollectionItemInfo`. macOS reports them as `AXRowCount` and `AXIndex`,
+  Windows as the Grid pattern's row count and as position in set and size of set, Linux as the
+  object attributes `rowcount`, `posinset` and `setsize`. A grid of several rows and columns gives
+  no count.
 - **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
   surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
   so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
