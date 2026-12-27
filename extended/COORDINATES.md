@@ -144,9 +144,9 @@ each module's directory named as its artifact.
   klibs do not answer to (see "What it costs").
 
 Every module is published for `jvm`, `android`, `iosArm64`, `iosSimulatorArm64`, `macosArm64`,
-`linuxX64` and `wasmJs`, Amper's way: the root `<artifact>` and one component per target,
+`linuxX64`, `linuxArm64`, `mingwX64` and `wasmJs`, Amper's way: the root `<artifact>` and one component per target,
 `<artifact>-jvm`, `-android` (an aar), `-iosarm64`, `-iossimulatorarm64`, `-macosarm64`,
-`-linuxx64` and `-wasmjs`. A consumer names the root. `extended/publish/check_targets.py
+`-linuxx64`, `-linuxarm64`, `-mingwx64` and `-wasmjs`. A consumer names the root. `extended/publish/check_targets.py
 --amper-project extended/design-systems` reads the platforms from each module.yaml and fails
 the publish workflow when one of them is missing from the bundle.
 
@@ -160,6 +160,7 @@ the publish workflow when one of them is missing from the bundle.
 | `designsystem-gnome/` | GNOME 50 (Adwaita) | `org.thisisthepy.compose.designsystem:designsystem-gnome:1.13.0-rc01-ext.2` |
 | `designsystem-breeze/` | KDE Breeze | `org.thisisthepy.compose.designsystem:designsystem-breeze:1.13.0-rc01-ext.2` |
 | `designsystem-deepin/` | Deepin (DDE) | `org.thisisthepy.compose.designsystem:designsystem-deepin:1.13.0-rc01-ext.2` |
+| `designsystem-adaptive/` | the layer above them: picks a system for the platform | `org.thisisthepy.compose.designsystem:designsystem-adaptive:1.13.0-rc01-ext.2` |
 
 ## What is not renamed, and why
 

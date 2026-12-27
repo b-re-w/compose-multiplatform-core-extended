@@ -145,6 +145,7 @@ env:
     org.thisisthepy.compose.designsystem:designsystem-gnome
     org.thisisthepy.compose.designsystem:designsystem-breeze
     org.thisisthepy.compose.designsystem:designsystem-deepin
+    org.thisisthepy.compose.designsystem:designsystem-adaptive
 
 jobs:
   plan:

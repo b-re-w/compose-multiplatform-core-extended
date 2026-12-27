@@ -64,6 +64,17 @@ jobs:
             runs-on: ubuntu-latest
             compose: linuxX64
             test: false
+          # Compiled, not run: the runner is x86_64.
+          - platform: linuxArm64
+            runs-on: ubuntu-latest
+            compose: linuxArm64
+            test: false
+          # Compiled, not run: a Windows program cannot run where Compose for mingwX64 is
+          # published, which is macOS (.github/actions/fork-compose builds skiko for it there).
+          - platform: mingwX64
+            runs-on: macos-15-intel
+            compose: mingwX64
+            test: false
           # Compiled, not run: a browser test loads skiko's wasm module, which arrives
           # truncated on this runner. Built one module at a time, because every module's
           # wasm test app unpacks skiko's runtime into the same directory, and two of them

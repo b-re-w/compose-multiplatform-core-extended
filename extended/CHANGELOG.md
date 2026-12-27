@@ -13,6 +13,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   Compose's caches still hold the font, and it takes the settings of a variable font
   (compose-rust#1042).
 
+### Design systems (`org.thisisthepy.compose.designsystem`)
+
+- **Added.** Every module is published for Linux arm64 (`linuxArm64`) and Windows (`mingwX64`) as
+  well (compose-rust#39). `designsystem-adaptive` picks Fluent on Windows.
+
 ### Window modules (`org.thisisthepy.compose.window`)
 
 - **Fix.** On macOS a drag read after its button came up still says the button was held, and a move

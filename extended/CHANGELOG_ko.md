@@ -12,6 +12,11 @@
   typeface 를 읽을 때마다 데이터를 요청하고 직접 보관하지 않으므로, Compose 의 캐시에 글꼴이 남아
   있어도 파일을 놓아줄 수 있습니다. 가변 글꼴 설정도 받습니다 (compose-rust#1042).
 
+### 디자인 시스템 (`org.thisisthepy.compose.designsystem`)
+
+- **추가.** 모든 모듈을 Linux arm64(`linuxArm64`)와 Windows(`mingwX64`)로도 냅니다 (compose-rust#39).
+  `designsystem-adaptive` 는 Windows 에서 Fluent 를 고릅니다.
+
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
 - **추가.** `COMPOSE_WINDOW_POINTER_LOG=1` 이면 Kotlin/Native macOS 창이 마우스 사건마다 표준 오류에 한
