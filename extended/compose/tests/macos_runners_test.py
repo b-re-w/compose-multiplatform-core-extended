@@ -16,9 +16,10 @@ So:
 
 Reads ci.yml's `uses: ./.github/workflows/<file>` jobs and each called workflow's jobs, with
 `runs-on` taken from the job or, through `matrix.<key>`, from the matrix and its include
-entries. Needs PyYAML.
+entries. Include entries a `plan` job chooses from are read from its CELLS, every one of them. Needs PyYAML.
 """
 
+import json
 import os
 import re
 import sys
@@ -51,7 +52,7 @@ COMPILE_ONLY = {
 }
 
 
-def runners(job):
+def runners(job, workflow=None):
     """(label, platform) for each cell of a job; platform is the matrix's `platform`, if any."""
     runs_on = job.get("runs-on", "")
     if not isinstance(runs_on, str):
@@ -63,7 +64,10 @@ def runners(job):
     cells = []
     for value in matrix.get(key.group(1), []) or []:
         cells.append((str(value), None))
-    for include in matrix.get("include", []) or []:
+    includes = matrix.get("include", []) or []
+    if isinstance(includes, str):
+        includes = json.loads(workflow["jobs"]["plan"]["env"]["CELLS"])
+    for include in includes:
         if key.group(1) in include:
             cells.append((str(include[key.group(1)]), include.get("platform")))
     return cells
@@ -81,7 +85,7 @@ def macos_cells(workflows=WORKFLOWS):
         with open(os.path.join(workflows, called.group(1)), encoding="utf-8") as f:
             workflow = yaml.safe_load(f)
         for job_id, inner in (workflow.get("jobs") or {}).items():
-            for label, platform in runners(inner):
+            for label, platform in runners(inner, workflow):
                 if "macos" in label:
                     cells.append((called.group(1), job_id, platform, label))
     return cells
