@@ -116,6 +116,10 @@ judged_log j20348 20348
 expect_out 1 "faults judged at handoffs, build 20348" handoff_judged_faults "$dir/j20348"
 expect_out 1 "handoff frames in back, build 20348" handoff_judged_in "$dir/j20348" 'left-half|back'
 expect_out 1 "handoff frames in maximise and restore, build 20348" handoff_judged_in "$dir/j20348" 'maximise|restore'
+expect_out 1 "the fault the handoff judge did not see" handoff_unseen_faults "$dir/j20348"
+expect_out 0 "no fault unseen" handoff_unseen_faults "$dir/b20348-0" "$dir/b20348-1"
+{ cat "$dir/b20348-0"; grep FAULT "$dir/j20348" | tail -1; } > "$dir/restore-only"
+count 1 "a restore whose old picture is larger than the window" 1 restore-only
 judged_log j26100 26100
 expect_out 0 "faults judged at handoffs, build 26100" handoff_judged_faults "$dir/j26100"
 expect_out 0 "handoff frames, build 26100" handoff_judged_in "$dir/j26100" 'maximise|restore|left-half|back'

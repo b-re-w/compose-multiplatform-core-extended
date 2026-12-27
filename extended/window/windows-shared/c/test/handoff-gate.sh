@@ -78,15 +78,32 @@ handoff_total() {
     awk '{h += $1; f += $2; w += $3} END {print h + 0, f + 0, w + 0}'
 }
 
+# handoff_unseen_faults <log>...
+#   Prints how many strip faults (probe: FAULT frame N) the handoff judge did not call wrong. It
+#   reads where the picture ends, so it cannot see an old picture larger than the window, which a
+#   restore shows: 3 such frames in run 52026442684 and 8 in 52030644246 (#459).
+handoff_unseen_faults() {
+  local log text total=0 unseen
+  for log in "$@"; do
+    text=$(tr -d '\r' < "$log")
+    unseen=$(comm -23 \
+      <(sed -nE 's/^probe: FAULT frame ([0-9]+) .*/\1/p' <<<"$text" | sort -u) \
+      <(sed -nE 's/^probe: HANDOFF frame ([0-9]+) .*/\1/p' <<<"$text" | sort -u) | grep -c . || true)
+    total=$((total + unseen))
+  done
+  echo "$total"
+}
+
 # handoff_count <runs> <log>...
 #   For counting how often a handoff goes wrong, not for the gate's limits: prints the total and
-#   returns 0 only when all <runs> runs were judged and no frame at a handoff was wrong, on every
-#   Windows build alike.
+#   returns 0 only when all <runs> runs were judged, no frame at a handoff was wrong and no strip
+#   fault was left unseen by the judge, on every Windows build alike.
 handoff_count() {
-  local runs=$1 judged handoffs frames wrong
+  local runs=$1 judged handoffs frames wrong unseen
   shift
   judged=$(cat "$@" | grep -c 'probe: handoff judge:' || true)
   read -r handoffs frames wrong <<<"$(handoff_total "$@")"
-  echo "handoff count: $judged of $runs runs judged, $handoffs handoffs, $frames frames at them, $wrong wrong"
-  [ "$judged" -eq "$runs" ] && [ "$frames" -gt 0 ] && [ "$wrong" -eq 0 ]
+  unseen=$(handoff_unseen_faults "$@")
+  echo "handoff count: $judged of $runs runs judged, $handoffs handoffs, $frames frames at them, $wrong wrong, $unseen more with their strips off"
+  [ "$judged" -eq "$runs" ] && [ "$frames" -gt 0 ] && [ "$wrong" -eq 0 ] && [ "$unseen" -eq 0 ]
 }
