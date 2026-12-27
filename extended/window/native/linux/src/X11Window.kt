@@ -718,6 +718,21 @@ class X11Window : WindowPlatform {
         XFlush(display)
     }
 
+    /**
+     * Gives the window the picture task bars and window switchers show for it: [width] by
+     * [height] pixels, eight bits each of red, green, blue and alpha, the colour already
+     * multiplied by the alpha, row after row with no padding. The picture may have any size; it
+     * is worn at 256 pixels a side at most. Answers false, and changes nothing, where [rgba] is
+     * not that many pixels or the window is not open.
+     */
+    fun setIcon(rgba: ByteArray, width: Int, height: Int): Boolean {
+        val display = display ?: return false
+        if (width <= 0 || height <= 0 || rgba.size.toLong() != width.toLong() * height * 4) return false
+        return rgba.usePinned { pixels ->
+            dxc_x11_set_icon(display, window, pixels.addressOf(0).reinterpret(), width, height) != 0
+        }
+    }
+
     /** Writes both legacy Latin-1 WM_NAME and UTF-8 _NET_WM_NAME. */
     private fun setWindowTitle(display: CPointer<Display>, window: Window, title: String) {
         XStoreName(display, window, title)
