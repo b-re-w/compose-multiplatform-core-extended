@@ -342,13 +342,29 @@ class MacosWindow(
     }
 
     /**
-     * Empties Skia's GPU cache if the window has drawn nothing for [IdleGpuPurge.IDLE_PURGE_SECONDS].
-     * Asked on every pump turn, which the loop takes anyway; it draws nothing and asks for
-     * nothing, so an idle window stays idle.
+     * Gives back what a window that has drawn nothing for [IdleGpuPurge.IDLE_PURGE_SECONDS] need
+     * not hold. Asked on every pump turn, which the loop takes anyway.
+     *
+     * The first time after a new size, the drawable is fitted to the window
+     * ([MetalSurface.fitToWindow]), which takes one frame. Skia's GPU cache waits for the next
+     * rest, because that frame fills it again. With the drawable already fitted the cache is
+     * emptied, and that draws nothing and asks for nothing, so an idle window stays idle.
+     *
+     * Never while the pointer holds an edge: a hand that rests there has not finished, and its
+     * next move would take a rounded drawable again.
      */
     internal fun purgeIfIdle() {
-        if (closed) return
-        if (idlePurge.shouldPurge(uptimeNanos())) metal.purgeGpuResources()
+        if (closed || view.inLiveResize) return
+        val now = uptimeNanos()
+        if (!idlePurge.shouldPurge(now)) return
+        if (metal.fitToWindow()) {
+            // Counted as drawing here and not left to the frame: one that shows a caret's blink
+            // as well does not count, and the cache would then be kept.
+            idlePurge.frameDrawn(now)
+            requestFrame()
+        } else {
+            metal.purgeGpuResources()
+        }
     }
 
     fun measure(): WindowMeasurement {

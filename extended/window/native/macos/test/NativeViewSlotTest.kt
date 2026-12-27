@@ -179,6 +179,14 @@ class NativeViewSlotTest {
                 else -> '?'
             }
         }
+
+        /** Its red, green and blue, for a failure to say what stood there instead. */
+        fun colourAt(x: Int, y: Int): String {
+            val ix = (left + x * scale).toInt()
+            val iy = (top + y * scale).toInt()
+            if (ix !in 0 until width || iy !in 0 until height) return "outside the image"
+            return (0..2).joinToString(" ") { (pixels[(iy * width + ix) * 4 + it].toInt() and 0xFF).toString() }
+        }
     }
 
     private fun Fixture.image(saveTo: String? = null): Image? {
@@ -722,6 +730,7 @@ class NativeViewSlotTest {
                 check(begun.elapsedNow().inWholeSeconds < 20) { "the web view did not load" }
                 turn(0.05)
             }
+            val loadedAfter = begun.elapsedNow().inWholeMilliseconds
             assertTrue(f.views.attach(2, web.handle), "the web view's handle is a view a slot takes")
             f.views.setFrameAndVisibleRegion(
                 2, f.px(SLOT_X), f.px(SLOT_Y), f.px(SLOT_W), f.px(SLOT_H),
@@ -731,7 +740,10 @@ class NativeViewSlotTest {
             f.views.setVisible(2, true)
             turn(0.5)
             val image = f.image() ?: return@withSlot println("native view: no image of the window to look at")
-            assertEquals('V', image.at(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10), "the page")
+            assertEquals(
+                'V', image.at(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10),
+                "the page, loaded after $loadedAfter ms, is ${image.colourAt(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10)}",
+            )
             assertEquals('S', image.at(SLOT_X + 40, SLOT_Y + 30), "the scene through the hole")
             assertEquals('S', image.at(SLOT_X + SLOT_W + 4, SLOT_Y + 20), "the scene beside the view")
         } finally {

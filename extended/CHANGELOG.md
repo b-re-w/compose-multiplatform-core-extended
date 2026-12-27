@@ -15,6 +15,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
+  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
+  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
+  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
+  cache is emptied at the next rest.
 - **Fix.** A macOS window that closes as the application's loop ends leaves the screen (#491). AppKit
   fades it out and only the run loop draws the fade, so it stayed for as long as the process went
   on. An application that runs in `NSApplication.run()` calls the new `MacosApplicationLoop.run()`

@@ -132,6 +132,38 @@ class MetalSurfaceTest {
     }
 
     /**
+     * A window that has stopped changing size gets a drawable of exactly its size, once, and
+     * keeps it through frames of that size; the next new size or density is rounded up again.
+     */
+    @Test
+    fun nfr9_a_drawable_fits_the_window_at_rest_and_is_rounded_up_for_the_next_size() {
+        val surface = MetalSurface()
+        fun drawable() = surface.layer.drawableSize.useContents { width to height }
+        try {
+            assertFalse(surface.fitToWindow(), "a window with no size yet has nothing to fit")
+            surface.resize(1440.0, 900.0, 1.0)
+            assertEquals(1536.0 to 1024.0, drawable(), "rounded up until it is at rest")
+            assertTrue(surface.fitToWindow(), "a new size, so a frame is owed")
+            assertEquals(1440.0 to 900.0, drawable())
+            assertFalse(surface.fitToWindow(), "already fitted, so no frame is owed")
+
+            surface.resize(1440.0, 900.0, 1.0)
+            assertEquals(1440.0 to 900.0, drawable(), "a frame of the same size keeps it")
+            var drawn = 0 to 0
+            assertTrue(surface.draw { _, w, h -> drawn = w to h }, "a fitted layer hands out a drawable")
+            assertEquals(1440 to 900, drawn)
+
+            surface.resize(1441.0, 900.0, 1.0)
+            assertEquals(1536.0 to 1024.0, drawable(), "one pixel more is a window changing size")
+            surface.fitToWindow()
+            surface.resize(720.5, 450.0, 2.0)
+            assertEquals(1536.0 to 1024.0, drawable(), "the same pixels at another density are a new size too")
+        } finally {
+            surface.close()
+        }
+    }
+
+    /**
      * The frame sits in the bottom left corner of a larger drawable, where the window
      * server holds the window's layers, whichever way up the layers above it count.
      */
