@@ -5,6 +5,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ## Unreleased
 
+The version line is `1.13.0-rc01-ext.3` from here: the design systems below do not fit code written
+against `1.13.0-rc01-ext.2`.
+
 ### Compose modules (`org.thisisthepy.compose`)
 
 - **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,

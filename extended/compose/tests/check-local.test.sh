@@ -99,7 +99,7 @@ python3 -I "$compose/check-local.py" "$work/older-only" >/dev/null 2>&1 && fail 
 
 # A --dev run publishes at <version>-dev and nothing at the version gradle.properties names, so
 # the check passes only when it is told the version (fork run 49153834374: "nothing is published
-# under ... at 1.13.0-rc01-ext.2" after a complete -dev publish). publish-local-all.sh tells it.
+# under ... at 1.13.0-rc01-ext.3" after a complete -dev publish). publish-local-all.sh tells it.
 dev_only="$work/dev-only"
 module "$dev_only" org/thisisthepy/compose/ui ui "$current-dev" ""
 python3 -I "$compose/check-local.py" --version "$current-dev" "$dev_only" >/dev/null || fail "a repository holding only the -dev version fails when that version is the one checked"

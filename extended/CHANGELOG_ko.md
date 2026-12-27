@@ -5,6 +5,9 @@
 
 ## 미출시
 
+여기서부터 버전은 `1.13.0-rc01-ext.3` 입니다. 아래 디자인 시스템의 변경이 `1.13.0-rc01-ext.2` 에 맞춘
+코드와 호환되지 않기 때문입니다.
+
 ### Compose 모듈 (`org.thisisthepy.compose`)
 
 - **변경.** Skia 데이터로 만드는 글꼴은 이제 ui-skiko 의 `SkiaDataFont(identity, getData, weight,
