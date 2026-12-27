@@ -423,8 +423,8 @@ static void caption_zones(void) {
 }
 
 // FR-19.7: the caption strip is as tall as the window was configured (a Normal title bar is
-// taller than Simple's 32). A point below 32 but inside the taller strip is still caption, and
-// over the buttons still a button; 0 is the 32 point default.
+// taller than Simple's 32). A point below 32 but inside the taller strip is still caption, under
+// the buttons too, which stay 32 at the top of it; 0 is the 32 point default.
 static void fr19_7_caption_height_is_the_configured_one(void) {
     const int32_t dpis[] = {96, 144, 192};
     for (int i = 0; i < 3; i++) {
@@ -433,7 +433,18 @@ static void fr19_7_caption_height_is_the_configured_one(void) {
         int32_t button = dxc_caption_scale(46, dpi);
         int32_t low = dxc_caption_scale(40, dpi);
         CHECK(dxc_caption_zone_at(width / 2, low, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CAPTION);
-        CHECK(dxc_caption_zone_at(width - button * 3 / 2, low, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_MAXIMISE);
+        // The buttons are 32 at the top of the strip, however tall it is: just above their
+        // bottom edge each is a button, and from there down the strip moves the window.
+        int32_t buttons = dxc_caption_scale(32, dpi);
+        CHECK(dxc_caption_zone_at(width - button / 2, buttons - 1, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CLOSE);
+        CHECK(dxc_caption_zone_at(width - button * 3 / 2, buttons - 1, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_MAXIMISE);
+        CHECK(dxc_caption_zone_at(width - button * 5 / 2, buttons - 1, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_MINIMISE);
+        for (int32_t from_right = button / 2; from_right < button * 3; from_right += button) {
+            CHECK(dxc_caption_zone_at(width - from_right, buttons, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CAPTION);
+            CHECK(dxc_caption_zone_at(width - from_right, low, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CAPTION);
+        }
+        // A maximised window's top right corner is close, in the taller strip as well.
+        CHECK(dxc_caption_zone_at(width - 1, 0, width, dpi, 44, 8, 1, 1) == DXC_CAPTION_ZONE_CLOSE);
         CHECK(dxc_caption_zone_at(width / 2, low, width, dpi, 0, 8, 1, 0) == DXC_CAPTION_ZONE_CLIENT);
         CHECK(dxc_caption_zone_at(width / 2, low, width, dpi, 32, 8, 1, 0) == DXC_CAPTION_ZONE_CLIENT);
         CHECK(dxc_caption_zone_at(width / 2, dxc_caption_scale(44, dpi), width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CLIENT);
