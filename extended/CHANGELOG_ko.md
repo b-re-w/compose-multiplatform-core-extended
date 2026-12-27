@@ -17,6 +17,13 @@
 - **수정.** 앱의 실행 고리가 끝날 때 닫히는 macOS 창이 화면에서 사라집니다 (#491). AppKit은 닫히는 창을
   서서히 지우는데 그 일을 실행 고리가 하므로, 지금까지는 프로세스가 끝날 때까지 창이 남았습니다.
   `NSApplication.run()`을 쓰는 앱은 새 `MacosApplicationLoop.run()`을 부릅니다.
+- **수정.** Kotlin/Native macOS 창이 창 위로 끌고 온 파일, 창을 나간 파일, 놓은 파일을 다른 창처럼
+  알립니다 (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`, #489). 지금까지는 놓은 파일을 받기만 하고
+  알리지 않았습니다. 파일은 파일마다 하나씩 실린 파일 주소(URL)로 읽습니다.
+- **수정.** X11 창에 어떤 크기의 아이콘이든 줄 수 있습니다 (#493). 한 변을 256픽셀까지로 줄여 보냅니다.
+  전에는 창마다 원래 크기로 서버에 보냈고, 2048픽셀 아이콘은 요청 하나의 한도를 넘어 프로세스가 끝나게
+  됩니다. Kotlin/Native에는 `X11Window.setIcon(rgba, width, height)`가 새로 생겼고, GraalVM 창의 호출은
+  그대로입니다.
 
 - **추가.** `COMPOSE_WINDOW_POINTER_LOG=1` 이면 Kotlin/Native macOS 창이 마우스 사건마다 표준 오류에 한
   줄을 적습니다. AppKit 이 보낸 것, 시스템에서 눌려 있는 단추, 장면에 준 것을 적습니다. 자리와 단추,

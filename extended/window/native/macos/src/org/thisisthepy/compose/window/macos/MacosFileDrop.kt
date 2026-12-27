@@ -4,8 +4,10 @@ package org.thisisthepy.compose.window.macos
 
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
-import platform.AppKit.NSFilenamesPboardType
+import org.thisisthepy.compose.window.WindowEvent
 import platform.AppKit.NSPasteboard
+import platform.AppKit.NSPasteboardTypeFileURL
+import platform.AppKit.NSPasteboardURLReadingFileURLsOnlyKey
 import platform.Foundation.NSURL
 
 /**
@@ -30,23 +32,61 @@ object FileDrop {
 
     /** True where what is being dragged is files rather than text or anything else. */
     fun carriesFiles(pasteboard: NSPasteboard): Boolean =
-        pasteboard.types?.contains(NSFilenamesPboardType) == true
+        pasteboard.types?.contains(NSPasteboardTypeFileURL) == true
 
     /**
      * Reads the paths out of a drag.
      *
-     * A path the platform cannot give as text is dropped and the rest are kept: one
-     * unreadable name must not lose the other nine.
+     * They are read as file URLs, one for each item, which is how AppKit has files carried since
+     * it deprecated the single list of names (`NSFilenamesPboardType`). A URL that has no path is
+     * dropped and the rest are kept: one unreadable name must not lose the other nine.
      */
-    fun paths(pasteboard: NSPasteboard): List<String> {
-        val items = pasteboard.propertyListForType(NSFilenamesPboardType) as? List<*>
-            ?: return emptyList()
-        return items.mapNotNull { entry ->
-            when (entry) {
-                is String -> entry
-                is NSURL -> entry.path
-                else -> null
-            }
-        }.filter { it.isNotEmpty() }
+    fun paths(pasteboard: NSPasteboard): List<String> =
+        pasteboard.readObjectsForClasses(
+            listOf(NSURL.`class`()),
+            options = mapOf(NSPasteboardURLReadingFileURLsOnlyKey to true),
+        ).orEmpty().mapNotNull { (it as? NSURL)?.path }.filter { it.isNotEmpty() }
+}
+
+/**
+ * Tells the window's owner about files dragged over it, as [WindowEvent.FILES_ENTERED],
+ * [WindowEvent.FILES_DROPPED] and [WindowEvent.FILES_EXITED], the events the other platforms'
+ * windows send, and keeps [FileDrop] alongside.
+ *
+ * Every entry ends in one drop or one exit. AppKit repeats itself while the files stand still
+ * over the window, and those repeats are not sent.
+ */
+internal class FileDragEvents(private val report: (WindowEvent) -> Unit) {
+    private var last: Offset? = null
+
+    /** The files are at [at] in the scene, or no longer over it when null. Whether it takes them. */
+    fun over(at: Offset?): Boolean {
+        if (at == last) return at != null
+        last = at
+        FileDrop.hovering.value = at
+        if (at == null) send(WindowEvent.FILES_EXITED, Offset.Zero) else send(WindowEvent.FILES_ENTERED, at)
+        return at != null
     }
+
+    /** The files were let go at [at]. Whether the scene took them. */
+    fun dropped(at: Offset?, paths: List<String>): Boolean {
+        if (at == null || paths.isEmpty()) {
+            over(null)
+            return false
+        }
+        last = null
+        FileDrop.hovering.value = null
+        FileDrop.dropped.value = paths
+        // NUL is the one byte no path may contain.
+        send(WindowEvent.FILES_DROPPED, at, paths.joinToString("\u0000"))
+        return true
+    }
+
+    private fun send(kind: Int, at: Offset, text: String = "") = report(
+        WindowEvent(
+            kind = kind,
+            x = at.x, y = at.y, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
+            text = text,
+        ),
+    )
 }
