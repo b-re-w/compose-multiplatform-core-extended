@@ -45,9 +45,24 @@
 // compositor, Server 2025 included) the commit is issued 8 ms before DWM's next composition
 // (its last composition plus its refresh period, DwmGetCompositionTimingInfo), waited for at
 // most one refresh period; below it, or where the build cannot be read, right after the
-// DwmFlush. On a real screen (the Windows 11 ARM VM, build 26100, 2026-12-11) the old picture
+// DwmFlush, unless that returned near DWM's tick (next). On a real screen (the Windows 11 ARM VM,
+// build 26100, 2026-12-11) the old picture
 // in the new rectangle was seen for one recorded frame (about 27 ms) at a left-half snap by
 // keyboard with the commit issued right after the DwmFlush.
+//
+// Below build 22000 what decides is when the DwmFlush returned. When it returns next to DWM's
+// tick (the time its frame statistics give for a frame), DWM starts its next composition at that
+// tick: a commit issued then can miss that composition while the window's size, about 1 ms after
+// it, is still in it, and the old picture of the redirection surface shows in the new rectangle
+// for one frame. Two runs of the states probe on windows-2022, 1092 times back to the visual each,
+// with the faults the handoff judge does not see (an old picture larger than the window) counted:
+// - the commit right after the DwmFlush (52026442684): 9 wrong of the 139 whose DwmFlush returned
+//   from 2 ms before a tick to 0.35 ms after it, 0 of the other 953;
+// - the commit held until 1.5 ms past the tick (52030644246): 27 of 158, 0 of the other 934. The
+//   held commits fell into the composition itself. Commits at the same 1.5 to 2 ms past a tick
+//   whose DwmFlush had returned after it: 0 of 76.
+// So a DwmFlush that returned near a tick is followed by another, which lets that composition go by,
+// at most DXC_ROUTE_FLUSH_AGAIN_MAX times.
 //
 // Both handoffs show the same picture at the same size on either side, so a composition that
 // falls between the two changes of a handoff shows nothing wrong:
@@ -231,6 +246,34 @@ static double dxc_route_commit_wait_ms(double now, double composed, double perio
     double from = next - lead;
     if (from < now) from += period;
     return from - now;
+}
+
+/** How near DWM's tick a DwmFlush may not have returned, in ms before and after it (the header comment). */
+#define DXC_ROUTE_TICK_BEFORE_MS 2.5
+#define DXC_ROUTE_TICK_AFTER_MS 1.0
+/** How many more times DWM is waited for when its DwmFlush keeps returning near a tick. */
+#define DXC_ROUTE_FLUSH_AGAIN_MAX 2
+
+/**
+ * How far [now] is past the nearest tick of DWM's, in ms, negative before it. [last] and [next]
+ * are the frames DWM's statistics name (all ms). [last] can be still to come, and [next] one or
+ * more periods after it; [rate_period], the period of the composition rate, tells how many.
+ * Zero return, and [past] left alone, without the times or the rate.
+ */
+static int dxc_route_past_tick_ms(double now, double last, double next, double rate_period, double *past) {
+    if (rate_period <= 0.0 || next <= last) return 0;
+    int periods = (int)((next - last) / rate_period + 0.5);
+    double period = (next - last) / (periods > 0 ? periods : 1);
+    double tick = last;
+    while (tick - period / 2.0 > now) tick -= period;
+    while (tick + period / 2.0 <= now) tick += period;
+    *past = now - tick;
+    return 1;
+}
+
+/** Whether a DwmFlush that returned this far past a tick is followed by another before the commit. */
+static int dxc_route_flush_again(double past, int again) {
+    return again < DXC_ROUTE_FLUSH_AGAIN_MAX && past >= -DXC_ROUTE_TICK_BEFORE_MS && past < DXC_ROUTE_TICK_AFTER_MS;
 }
 
 /**

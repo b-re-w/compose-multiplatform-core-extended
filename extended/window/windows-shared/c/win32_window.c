@@ -3975,11 +3975,19 @@ static double dxc_drag_step_wait(void) {
     return wait;
 }
 
+// Each DwmFlush before the last ahead commit: when it returned, and how far past DWM's tick. Kept
+// for DXC_REPORT_LATENCY and printed with the ahead times.
+static struct {
+    double at, past;
+} dxc_ahead_flush[DXC_ROUTE_FLUSH_AGAIN_MAX + 1];
+static int dxc_ahead_flushes;
+
 /**
  * Waits, after the ahead DwmFlush, until the ahead commit's lead before DWM's next composition
  * (dxc_route_commit_lead_ms by this Windows build, dxc_route_commit_wait_ms from
- * DwmGetCompositionTimingInfo); at most one refresh period, nothing where there is no lead or
- * no timing.
+ * DwmGetCompositionTimingInfo); at most one refresh period. Where the build needs no lead, DWM is
+ * waited for again when the DwmFlush returned near its tick (dxc_route_flush_again). Nothing
+ * without the timing.
  */
 static void dxc_commit_lead_wait(void) {
     static int looked_up;
@@ -3992,7 +4000,22 @@ static void dxc_commit_lead_wait(void) {
                 lead, (unsigned)build);
     }
     double composed, period;
-    if (lead <= 0.0 || !dxc_composition_times(&composed, &period)) return;
+    if (lead <= 0.0) {
+        double last, next, past;
+        dxc_ahead_flushes = 0;
+        for (int again = 0;; again++) {
+            double at = dxc_now_ms();
+            if (!dxc_dcomp_frame_times(dxc_comp, &last, &next, &period) ||
+                !dxc_route_past_tick_ms(at, last, next, period, &past)) {
+                return;
+            }
+            dxc_ahead_flush[again].at = at;
+            dxc_ahead_flush[again].past = past;
+            dxc_ahead_flushes = again + 1;
+            if (!dxc_route_flush_again(past, again) || !dxc_dwm_flush()) return;
+        }
+    }
+    if (!dxc_composition_times(&composed, &period)) return;
     double now = dxc_now_ms();
     dxc_spin_until(now, dxc_route_commit_wait_ms(now, composed, period, lead));
 }
@@ -4009,7 +4032,8 @@ static int dxc_ahead_marked;
 static void dxc_ahead_mark(int mark) {
     if (!dxc_report_latency || (mark == DXC_AHEAD_SIZED && !dxc_ahead_marked)) return;
     dxc_ahead_marks[mark].at = dxc_now_ms();
-    if (!dxc_dcomp_frame_times(dxc_comp, &dxc_ahead_marks[mark].last, &dxc_ahead_marks[mark].next)) {
+    double period;
+    if (!dxc_dcomp_frame_times(dxc_comp, &dxc_ahead_marks[mark].last, &dxc_ahead_marks[mark].next, &period)) {
         dxc_ahead_marks[mark].last = dxc_ahead_marks[mark].next = 0.0;
     }
     dxc_ahead_marked = mark == DXC_AHEAD_COMMITTED;
@@ -4021,6 +4045,12 @@ static void dxc_ahead_mark(int mark) {
                 dxc_ahead_marks[i].last, dxc_ahead_marks[i].next);
     }
     fprintf(stderr, " ms\n");
+    if (dxc_ahead_flushes == 0) return;
+    fprintf(stderr, "compose-rust: route: ahead flushes %d:", dxc_ahead_flushes);
+    for (int i = 0; i < dxc_ahead_flushes; i++) {
+        fprintf(stderr, "%s returned %.2f, %.2f past a tick", i > 0 ? ";" : "", dxc_ahead_flush[i].at, dxc_ahead_flush[i].past);
+    }
+    fprintf(stderr, " (ms)\n");
 }
 
 // The handoffs between the visual and the redirection surface since the window opened, for the

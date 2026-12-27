@@ -211,6 +211,34 @@ static void route_commit_wait(void) {
     }
 }
 
+static int route_near(double value, double expected) {
+    return value > expected - 0.001 && value < expected + 0.001;
+}
+
+/** A DwmFlush that returned near DWM's tick is followed by another before the commit (#459). */
+static void route_flush_again(void) {
+    double period = 15.625, past = 7.0;
+    // Handoffs measured wrong (runs 52026442684 and 52030644246): the DwmFlush returned from 1.9 ms
+    // before a tick to 0.34 after it, with [last] behind or ahead and [next] one or two periods on.
+    CHECK(dxc_route_past_tick_ms(98.09, 100.0, 115.625, period, &past) && route_near(past, -1.91));
+    CHECK(dxc_route_flush_again(past, 0));
+    CHECK(dxc_route_past_tick_ms(100.34, 100.0, 131.25, period, &past) && route_near(past, 0.34));
+    CHECK(dxc_route_flush_again(past, 0));
+    CHECK(dxc_route_past_tick_ms(100.3, 115.625, 131.25, period, &past) && route_near(past, 0.3));
+    CHECK(dxc_route_past_tick_ms(131.25, 100.0, 115.625, period, &past) && route_near(past, 0.0));
+    // Clear of it: the commit follows at once, the middle of two periods included.
+    CHECK(!dxc_route_flush_again(-2.6, 0) && !dxc_route_flush_again(1.0, 0) && !dxc_route_flush_again(7.8, 0));
+    CHECK(dxc_route_past_tick_ms(108.0, 100.0, 131.25, period, &past) && !dxc_route_flush_again(past, 0));
+    // The rate only counts the periods: DWM's 60 Hz over a 64 Hz tick finds the same tick.
+    CHECK(dxc_route_past_tick_ms(100.15, 115.625, 146.875, 16.667, &past) && route_near(past, 0.15));
+    // No times or no rate: nothing to go by.
+    CHECK(!dxc_route_past_tick_ms(100.0, 0.0, 0.0, period, &past));
+    CHECK(!dxc_route_past_tick_ms(100.0, 100.0, 115.625, 0.0, &past));
+    // However it keeps returning, DWM is waited for a bounded number of times more.
+    CHECK(dxc_route_flush_again(0.0, DXC_ROUTE_FLUSH_AGAIN_MAX - 1));
+    CHECK(!dxc_route_flush_again(0.0, DXC_ROUTE_FLUSH_AGAIN_MAX));
+}
+
 /** A drag step does not take its size just before a composition its copy cannot make. */
 static void route_step_wait(void) {
     // Composed at 100, period 16: next at 116. Right after it there is time enough.
@@ -235,6 +263,7 @@ static void route_step_wait(void) {
 static void route_tests(void) {
     route_commit_lead_by_build();
     route_commit_wait();
+    route_flush_again();
     route_step_wait();
     route_maximise_and_restore();
     route_snap_and_back();

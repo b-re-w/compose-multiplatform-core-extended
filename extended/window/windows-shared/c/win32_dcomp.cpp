@@ -329,7 +329,7 @@ extern "C" void dxc_dcomp_wait(dxc_dcomp *comp) {
     }
 }
 
-extern "C" int dxc_dcomp_frame_times(dxc_dcomp *comp, double *last, double *next) {
+extern "C" int dxc_dcomp_frame_times(dxc_dcomp *comp, double *last, double *next, double *period) {
     if (comp == nullptr || comp->device == nullptr) {
         return 0;
     }
@@ -340,6 +340,8 @@ extern "C" int dxc_dcomp_frame_times(dxc_dcomp *comp, double *last, double *next
     double unit = 1000.0 / static_cast<double>(frames.timeFrequency.QuadPart);
     *last = static_cast<double>(frames.lastFrameTime.QuadPart) * unit;
     *next = static_cast<double>(frames.nextEstimatedFrameTime.QuadPart) * unit;
+    const DXGI_RATIONAL &rate = frames.currentCompositionRate;
+    *period = rate.Numerator != 0 ? 1000.0 * rate.Denominator / rate.Numerator : 0.0;
     return 1;
 }
 

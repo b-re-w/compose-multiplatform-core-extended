@@ -75,9 +75,10 @@ void dxc_dcomp_wait(dxc_dcomp *comp);
 
 /**
  * The compositor's last frame and the next one it expects (IDCompositionDevice::
- * GetFrameStatistics), in ms on the clock QueryPerformanceCounter gives. Zero without them.
+ * GetFrameStatistics), in ms on the clock QueryPerformanceCounter gives, and the period of its
+ * composition rate, 0 when it has none. Zero without them.
  */
-int dxc_dcomp_frame_times(dxc_dcomp *comp, double *last, double *next);
+int dxc_dcomp_frame_times(dxc_dcomp *comp, double *last, double *next, double *period);
 
 /** Lets go of the surface, the visual, the target and the device, and of comp itself. */
 void dxc_dcomp_release(dxc_dcomp *comp);
