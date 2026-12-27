@@ -3,6 +3,18 @@
 `compose/` 아래의 upstream 변경 기록은 upstream 의 것입니다. 이 문서는 이 포크가 더한 모듈의 변경을 적습니다.
 영어판은 [CHANGELOG.md](CHANGELOG.md) 입니다.
 
+## 미출시
+
+### Windows 창
+
+- **수정.** 제목 막대가 더 높을 때도 캡션 버튼은 Windows 의 버튼처럼 위쪽 32 dp 만 차지하고, 그 아래의 띠는 창을
+  옮깁니다. 최대화 버튼의 Snap Layouts 자리가 띠만큼 높았습니다(compose-rust#1413).
+
+### 디자인 시스템
+
+- **추가.** `CaptionStyle.buttonsAtTop` 은 캡션이 버튼보다 높을 때 버튼을 위에 붙인다는 뜻입니다. Fluent 에서
+  참입니다(compose-rust#1413).
+
 ## 1.13.0-rc01-ext.3 (2026-12-28)
 
 이 버전은 로컬 Maven 저장소에만 배포하고 Maven Central 에는 올리지 않습니다. 아래 디자인 시스템의

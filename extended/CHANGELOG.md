@@ -3,6 +3,19 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
+## Unreleased
+
+### Windows window
+
+- **Fixed.** The caption buttons answer for the top 32 dp of a taller title bar only, as Windows' own
+  do, and the strip below them moves the window. The maximise button's Snap Layouts area was as
+  tall as the strip (compose-rust#1413).
+
+### Design systems
+
+- **Added.** `CaptionStyle.buttonsAtTop`, true for Fluent, says that the buttons sit at the top of a
+  caption taller than they are (compose-rust#1413).
+
 ## 1.13.0-rc01-ext.3 (2026-12-28)
 
 This version is published to local Maven repositories only, not to Maven Central. The design systems
