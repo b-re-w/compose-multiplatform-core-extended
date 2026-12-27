@@ -41,7 +41,9 @@ thisisthepy/compose-multiplatform-extended all publish as `<Compose Multiplatfor
 today `1.13.0-rc01-ext.3`.
 
 - `N` counts this fork's releases on that Compose, from 1. A release raises it everywhere in
-  one commit, and the commit is tagged.
+  one commit, and the merge that brings it into `extended` is tagged. The tag alone uploads nothing.
+- `1.13.0-rc01-ext.3` is published to local repositories only. The latest version on Maven Central
+  is `1.13.0-rc01-ext.2`.
 - A local build that is not a release passes `-Pextended.publication.dev=true` and publishes
   `-ext.<N>-dev`, so it can never shadow the release of the same number in a local repository.
 - A version without the suffix is refused when the build is configured.
@@ -54,12 +56,11 @@ today `1.13.0-rc01-ext.3`.
   Material 3 is still an alpha to every check that asks.
 
 `extended/publish-local-all.sh` publishes all of it to the local Maven repository at that
-version, the plugin included. It refuses to when that version is a release made from another
-commit, because the build would replace the release in the local repository under the same number:
-such a build is published with `--dev`, or after the version line is raised. The "Extended publish
-local" workflow passes `--dev` by itself in that case, so it goes on working between a release and
-the next raise. `extended/released-version.sh <version>` says which case it is, from the tags of
-the fork's own repository.
+version, the plugin included. It does so only from the commit tagged `v<version>`, because any other
+build would replace the release in the local repository, or be taken for it, under the same number:
+such a build is published with `--dev`. The "Extended publish local" workflow passes `--dev` by
+itself then. `extended/released-version.sh <version>` says which case it is, from the tags of the
+fork's own repository.
 
 ## Every artifact
 

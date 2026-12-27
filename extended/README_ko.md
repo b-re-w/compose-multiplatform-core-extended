@@ -354,8 +354,8 @@ runtime 은 그 버전의 `androidx.compose.runtime` 에서만 와야 하고, �
 쪽은 한 벌만 고정합니다. `N` 은 그 Compose 에 대한 이 포크의 릴리스 횟수입니다. 각 아티팩트의 소스가
 어느 업스트림 버전인지는 POM 의 description 에 있습니다. 릴리스가 아닌 로컬 빌드는
 `-Pextended.publication.dev=true` 를 주고 `-ext.<N>-dev` 로 배포합니다. 접미사가 없는 버전은
-거부합니다. `extended/publish-local-all.sh` 가 이 모두를 로컬에 배포합니다. 다른 커밋에서 이미
-릴리스한 번호이면 `--dev` 를 주지 않는 한 배포하지 않습니다.
+거부합니다. `extended/publish-local-all.sh` 가 이 모두를 로컬에 배포합니다. 그 번호로는 태그
+`v<version>` 이 붙은 커밋만 배포하고, 다른 커밋은 `--dev` 를 주어야 합니다.
 
 skiko 는 JetBrains 그룹을 유지합니다. 모든 Compose 모듈이 skiko 를 그 그룹으로 찾기 때문입니다. 다만
 패치한 skiko-awt 는 이 포크의 `org.thisisthepy.compose.skiko:skiko-awt` 입니다. 그 메타데이터의 각 variant 는
@@ -394,9 +394,9 @@ kotlin {
 
 ## GitHub Packages 의 개발 빌드
 
-2026-11-14 부터 `extended` 에 병합해도 아무것도 배포하지 않습니다. `extended-publish.yml` 은 릴리스
-태그나 수동 실행(dispatch)으로만 시작하고, 업로드하는 워크플로가 브랜치 푸시, 풀 리퀘스트, 일정으로
-시작될 수 있으면 `extended/publish/check_publish_triggers.py` 가 실행을 실패시킵니다. 그 전에 배포한
+2026-11-14 부터 `extended` 에 병합해도 아무것도 배포하지 않고, 태그를 올려도 마찬가지입니다.
+`extended-publish.yml` 은 수동 실행(dispatch)으로만 시작하고, 업로드하는 워크플로가 푸시, 풀 리퀘스트,
+일정으로 시작될 수 있으면 `extended/publish/check_publish_triggers.py` 가 실행을 실패시킵니다. 그 전에 배포한
 `<version>-dev.<commit>` 빌드는
 <https://github.com/orgs/thisisthepy/packages?repo_name=compose-multiplatform-core-extended> 에 남아
 있습니다(GitHub Packages 는 공개 패키지라도 다운로드마다 `read:packages` 토큰을 요구합니다). 로컬
@@ -404,9 +404,10 @@ kotlin {
 
 ## Maven Central 릴리스
 
-릴리스는 `.github/workflows/extended-publish.yml` 이 Maven Central 로 냅니다. 릴리스가 되는 병합
-커밋에 태그 `v<version>` 을 달거나, 그 태그를 지정해 수동 실행하면 서명해서 Sonatype Central Portal 로
+릴리스는 태그 `v<version>` 이 붙은 병합 커밋입니다. 태그만으로는 아무것도 올리지 않습니다. 그 태그를
+지정해 `.github/workflows/extended-publish.yml` 을 수동 실행하면 서명해서 Sonatype Central Portal 로
 올리고, 수동 실행에서 `AUTOMATIC` 을 고르지 않는 한 누군가 Publish 를 누를 때까지 그곳에서 기다립니다.
+`1.13.0-rc01-ext.3` 은 로컬 저장소에만 배포하므로, 위의 설치 예시는 `1.13.0-rc01-ext.2` 를 가리킵니다.
 태그 없는 수동 실행(그리고 `suites: extended_publish` 로 실행한 CI)은 시험 실행입니다. 같은 번들을 그
 실행만을 위해 만든 키로 서명하고 Central 과 같은 기준으로 검사하며, 어디에도 올리지 않습니다.
 

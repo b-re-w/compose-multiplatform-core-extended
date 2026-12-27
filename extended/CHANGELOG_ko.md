@@ -3,10 +3,10 @@
 `compose/` 아래의 upstream 변경 기록은 upstream 의 것입니다. 이 문서는 이 포크가 더한 모듈의 변경을 적습니다.
 영어판은 [CHANGELOG.md](CHANGELOG.md) 입니다.
 
-## 미출시
+## 1.13.0-rc01-ext.3 (2026-12-28)
 
-여기서부터 버전은 `1.13.0-rc01-ext.3` 입니다. 아래 디자인 시스템의 변경이 `1.13.0-rc01-ext.2` 에 맞춘
-코드와 호환되지 않기 때문입니다.
+이 버전은 로컬 Maven 저장소에만 배포하고 Maven Central 에는 올리지 않습니다. 아래 디자인 시스템의
+변경은 `1.13.0-rc01-ext.2` 에 맞춘 코드와 호환되지 않습니다.
 
 ### Compose 모듈 (`org.thisisthepy.compose`)
 
@@ -171,10 +171,12 @@
 
 ### 배포
 
-- **변경.** `extended/publish-local-all.sh` 는 배포할 번호가 다른 커밋에서 이미 릴리스한 번호이면
-  멈춥니다. 그대로 두면 로컬 저장소의 릴리스를 같은 번호로 덮어쓰기 때문입니다. `--dev` 를 주면
-  `<version>-dev` 로 배포합니다. "Extended publish local" 워크플로는 이때 스스로 `--dev` 를 고르므로
-  릴리스 뒤에도 계속 돕니다.
+- **변경.** `extended/publish-local-all.sh` 는 그 번호의 태그가 붙은 커밋에서만 그 번호로 배포합니다.
+  다른 커밋의 빌드는 로컬 저장소의 릴리스를 같은 번호로 덮어쓰거나 릴리스로 오인되기 때문입니다.
+  `--dev` 를 주면 `<version>-dev` 로 배포합니다. "Extended publish local" 워크플로는 이때 스스로
+  `--dev` 를 고릅니다.
+- **변경.** 릴리스 태그를 올려도 Maven Central 업로드가 시작되지 않습니다. 그 태그를 지정한 수동
+  실행만 업로드합니다.
 - **고친 것.** Maven Central 릴리스에 Kotlin/JS 를 다시 담습니다(#325). 1.11.1-ext.6 은 `js` 를 뺐으므로
   (`CENTRAL_SKIP_TARGETS`) Kotlin/JS 소비자는 "No matching variant" 를 받았고, Gradle 플러그인의 JS 통합
   테스트 12개가 실패했습니다. 이 포크는 업스트림 Compose Multiplatform 을 그대로 대신하므로, 업스트림이

@@ -389,8 +389,8 @@ the Compose libraries and every other library line, the window modules, skiko-aw
 Gradle plugin, so a consumer pins one set. `N` counts this fork's releases on that Compose. The
 upstream version each artifact's sources are is in its POM's description. A local build that is
 not a release passes `-Pextended.publication.dev=true` and publishes `-ext.<N>-dev`. A version
-without the suffix is refused. `extended/publish-local-all.sh` publishes all of it locally, and
-refuses the number of a release that was made from another commit unless it is given `--dev`.
+without the suffix is refused. `extended/publish-local-all.sh` publishes all of it locally. Only
+the commit tagged `v<version>` is published under that number; any other needs `--dev`.
 
 skiko keeps JetBrains' group, because every Compose module asks for it there, except for the
 patched skiko-awt, which is this fork's `org.thisisthepy.compose.skiko:skiko-awt`. Each variant of
@@ -432,9 +432,9 @@ the groups differ. Anything used with this fork has to be built against it.
 
 ## Dev builds on GitHub Packages
 
-Merges into `extended` no longer publish anything (2026-11-14): `extended-publish.yml` starts
-only from a release tag or a dispatch, and `extended/publish/check_publish_triggers.py` fails
-its run when any workflow that uploads could be started by a branch push, a pull request or a
+Merges into `extended` no longer publish anything (2026-11-14), and neither does a tag:
+`extended-publish.yml` starts only from a dispatch, and `extended/publish/check_publish_triggers.py`
+fails its run when any workflow that uploads could be started by a push, a pull request or a
 schedule. The `<version>-dev.<commit>` builds published before then stay at
 <https://github.com/orgs/thisisthepy/packages?repo_name=compose-multiplatform-core-extended>
 (GitHub Packages asks for a token with `read:packages` on every download, public packages
@@ -442,10 +442,11 @@ included). A local build is `extended/publish-local-all.sh`.
 
 ## Releases on Maven Central
 
-Releases go to Maven Central from `.github/workflows/extended-publish.yml`: a tag `v<version>`
-on the merge commit that makes the release, or a dispatch naming that tag, through the Sonatype
-Central Portal, signed, waiting there for someone to press Publish unless the dispatch asks for
-`AUTOMATIC`. A dispatch without a tag (and the dispatched CI, `suites: extended_publish`) is a
+A release is the merge commit tagged `v<version>`. The tag uploads nothing. A dispatch of
+`.github/workflows/extended-publish.yml` that names the tag sends the release to the Sonatype
+Central Portal, signed, where it waits for someone to press Publish unless the dispatch asks for
+`AUTOMATIC`. `1.13.0-rc01-ext.3` is published to local repositories only, so the install lines
+above name `1.13.0-rc01-ext.2`. A dispatch without a tag (and the dispatched CI, `suites: extended_publish`) is a
 dry run: the same bundle, signed with a key made for that run, checked the way Central checks
 it, and uploaded nowhere.
 
