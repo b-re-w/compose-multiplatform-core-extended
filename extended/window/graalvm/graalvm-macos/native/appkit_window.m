@@ -1818,8 +1818,12 @@ void dxc_native_window_close(
         if (window_pointer != NULL) {
             NSWindow *window = (__bridge_transfer NSWindow *)window_pointer;
             window.delegate = nil;
+            // The run loop draws a closing window's fade. This may be the last thing the
+            // application does with a loop, so the window goes at once and does not wait for one.
+            window.animationBehavior = NSWindowAnimationBehaviorNone;
             [window orderOut:nil];
             [window close];
+            [CATransaction flush];
         }
         if (view_pointer != NULL) {
             DxcView *view = (__bridge_transfer DxcView *)view_pointer;

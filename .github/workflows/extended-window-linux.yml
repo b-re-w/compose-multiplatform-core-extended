@@ -109,6 +109,13 @@ jobs:
         working-directory: extended/window
         run: xvfb-run -a -s "-screen 0 1280x800x24" ./build/x11_native_views_test
 
+      - name: The shared icon C, with a picture longer than a request (under a virtual display)
+        working-directory: extended/window
+        run: |
+          cc -std=c11 -O1 -Wall -Wextra -Werror -Ilinux-shared/c -o build/x11_icon_test \
+            linux-shared/c/test/x11_icon_test.c -lX11
+          xvfb-run -a -s "-screen 0 1280x800x24" ./build/x11_icon_test
+
       - name: Build x64
         working-directory: extended/window
         run: ./kotlin build -p linuxX64

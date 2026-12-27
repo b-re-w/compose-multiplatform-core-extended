@@ -20,6 +20,17 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
   holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
   cache is emptied at the next rest.
+- **Fix.** A macOS window that closes as the application's loop ends leaves the screen (#491). AppKit
+  fades it out and only the run loop draws the fade, so it stayed for as long as the process went
+  on. An application that runs in `NSApplication.run()` calls the new `MacosApplicationLoop.run()`
+  instead.
+- **Fix.** A Kotlin/Native macOS window reports files dragged over it, leaving it and dropped on it
+  (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`), as the other windows do (#489). It took the
+  drop and told nobody. The files are read as file URLs, one for each file.
+- **Fix.** An icon of any size can be given to an X11 window (#493). It is sent at 256 pixels a
+  side at most, where it went to the server at full size for every window, and one of 2048 pixels
+  was longer than a request may be, which ends the process. `X11Window.setIcon(rgba, width,
+  height)` is new on Kotlin/Native; the GraalVM window's call stays as it was.
 
 - **Fix.** On macOS a drag read after its button came up still says the button was held, and a move
   read after a later press says none was (#483). The scene was told what the system had down when
