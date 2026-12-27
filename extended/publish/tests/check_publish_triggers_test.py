@@ -5,7 +5,8 @@ Usage: python3 -I extended/publish/tests/check_publish_triggers_test.py
 
 The red one is the shape extended-publish.yml had from 2026-10-17 to 2026-11-14 (push on
 `branches: [extended]` beside the release tags, and pull_request): the checker fails it on both
-(checked against 0c2e8e4acf5^:.github/workflows/extended-publish.yml).
+(checked against 0c2e8e4acf5^:.github/workflows/extended-publish.yml). It had `push` on the release
+tags alone until 1.13.0-rc01-ext.3, and that is red too.
 """
 
 import os
@@ -49,7 +50,7 @@ class CheckPublishTriggersTest(unittest.TestCase):
     def problems(self):
         return cpt.check(self.work)[1]
 
-    def test_this_repository_publishes_from_tags_and_dispatches_only(self):
+    def test_this_repository_publishes_from_dispatches_only(self):
         found, problems = cpt.check(WORKFLOWS)
         self.assertEqual([], problems)
         self.assertIn("extended-publish.yml", found)
@@ -66,13 +67,10 @@ on:
 """ + UPLOAD)
         problems = self.problems()
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("publish.yml: publishes, and its push filters (branches, tags)", problems[0])
+        self.assertIn("publish.yml: publishes, and a push starts it (filters: branches, tags)", problems[0])
 
-    def test_a_tag_push_and_a_dispatch_pass(self):
+    def test_a_dispatch_passes(self):
         self.write("publish.yml", """on:
-  push:
-    tags:
-    - v*-ext.*   # a release
   workflow_dispatch:
     inputs:
       tag:
@@ -91,12 +89,17 @@ on:
                 self.assertEqual(1, len(problems), problems)
                 self.assertIn("push", problems[0])
 
-    def test_a_flow_mapping_of_tags_passes(self):
-        self.write("publish.yml", "on:\n  push: {tags: [v*-ext.*]}\n" + UPLOAD)
-        self.assertEqual([], self.problems())
+    def test_a_pushed_release_tag_fails(self):
+        for on in ("on:\n  push:\n    tags:\n    - v*-ext.*   # a release\n  workflow_dispatch: {}\n",
+                   "on:\n  push: {tags: [v*-ext.*]}\n"):
+            with self.subTest(on=on):
+                self.write("publish.yml", on + UPLOAD)
+                problems = self.problems()
+                self.assertEqual(1, len(problems), problems)
+                self.assertIn("a push starts it (filters: tags)", problems[0])
 
     def test_pull_requests_and_schedules_fail(self):
-        for event in ("pull_request", "pull_request_target", "schedule", "merge_group", "workflow_run"):
+        for event in ("pull_request", "pull_request_target", "schedule", "merge_group", "workflow_run", "release"):
             with self.subTest(event=event):
                 self.write("publish.yml", f"on:\n  {event}:\n    types: [opened]\n  workflow_dispatch: {{}}\n" + UPLOAD)
                 problems = self.problems()
@@ -119,7 +122,7 @@ jobs:
 """)
         problems = self.problems()
         self.assertEqual(1, len(problems), problems)
-        self.assertIn("ci.yml: publishes, and its push filters (branches)", problems[0])
+        self.assertIn("ci.yml: publishes, and a push starts it (filters: branches)", problems[0])
 
     def test_every_upload_path_counts_as_publishing(self):
         for step in ("python3 -I extended/publish/central_bundle.py put dev https://maven.pkg.github.com/o/r",
