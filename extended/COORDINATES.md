@@ -54,7 +54,12 @@ today `1.13.0-rc01-ext.2`.
   Material 3 is still an alpha to every check that asks.
 
 `extended/publish-local-all.sh` publishes all of it to the local Maven repository at that
-version, the plugin included.
+version, the plugin included. It refuses to when that version is a release made from another
+commit, because the build would replace the release in the local repository under the same number:
+such a build is published with `--dev`, or after the version line is raised. The "Extended publish
+local" workflow passes `--dev` by itself in that case, so it goes on working between a release and
+the next raise. `extended/released-version.sh <version>` says which case it is, from the tags of
+the fork's own repository.
 
 ## Every artifact
 

@@ -41,6 +41,10 @@
 # name the version in their own files, with those files reading -dev until the run ends
 # (dev-version.sh). Each host of a three-host run passes it.
 #
+# Without --dev this stops when the version is a release made from another commit
+# (released-version.sh): what it published would replace that release in the local repository
+# under the same number.
+#
 # Needs what each step needs: a JDK 21 in JAVA_HOME (the Compose build and the plugin), git,
 # python3, on macOS the MSVC runtime and Windows SDK headers as xwin lays them out (XWIN_DIR, for
 # skiko's C++ half for mingwX64), on Linux the X11, GL, fontconfig and FreeType development
@@ -102,7 +106,15 @@ while IFS='=' read -r key value; do
         die "$key is $value, not the one version line $version" "Every line in gradle.properties publishes at the same version."
 done < <(grep '^jetbrains.publication.version\.' "$root/gradle.properties")
 base="$version"
-[[ $dev -eq 0 ]] || version="$base-dev"
+if [[ $dev -eq 1 ]]; then
+    version="$base-dev"
+else
+    standing="$("$here/released-version.sh" "$base")" || die "whether $base is released is not known" \
+        "Pass --dev to publish this build as $base-dev."
+    [[ "$standing" == free ]] || die "$base is a release, made from another commit than this one" \
+        "Published here under that number, this build would replace it in $HOME/.m2/repository." \
+        "Pass --dev to publish it as $base-dev, or raise the version line in gradle.properties."
+fi
 
 os="$(uname -s)"
 arch="$(uname -m)"
