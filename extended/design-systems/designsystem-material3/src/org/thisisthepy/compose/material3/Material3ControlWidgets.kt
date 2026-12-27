@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ProgressIndicatorDefaults
@@ -130,10 +129,6 @@ object Material3ControlWidgets : ControlWidgets {
         }
     }
 
-    // The slider with a thumb slot differs between the Material 3 that Android builds against
-    // and the desktop one, so it is reached through SliderWithThumb, which each has a copy of.
-    // The thumb's size is experimental in the Android one, which the opt-in is for.
-    @OptIn(ExperimentalMaterial3Api::class)
     @Composable
     override fun Slider(
         value: Float,

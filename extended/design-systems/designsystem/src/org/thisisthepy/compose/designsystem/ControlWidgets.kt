@@ -751,5 +751,5 @@ private const val RING_STROKE_SHARE = 0.15f
  * The stroke of a ring: the design system's [thickness], or less when the ring is small
  * enough that the system's would swallow it.
  */
-internal fun ringThickness(thickness: Dp, diameter: Dp?): Dp =
+fun ringThickness(thickness: Dp, diameter: Dp?): Dp =
     if (diameter == null) thickness else minOf(thickness, diameter * RING_STROKE_SHARE)
