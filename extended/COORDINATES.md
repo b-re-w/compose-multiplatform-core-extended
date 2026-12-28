@@ -62,6 +62,12 @@ such a build is published with `--dev`. The "Extended publish local" workflow pa
 itself then. `extended/released-version.sh <version>` says which case it is, from the tags of the
 fork's own repository.
 
+The plugin is built from the commit `PLUGIN_REVISION` names in that script. A run that publishes it
+fails when that commit is not the head of the plugin repository's `extended`, unless a reason is
+written: `PLUGIN_BEHIND_REASON` in the script, or for one run `PLUGIN_BEHIND` in the environment
+(`plugin_behind` in the workflows). `1.13.0-rc01-ext.3` went out with a plugin 176 commits old
+because nothing checked.
+
 `1.11.1-ext.1` and `1.11.1-ext.2` cannot be used from Gradle or Amper through a library's
 root (`org.thisisthepy.compose.runtime:runtime` and the like). Their POMs on Maven Central
 lack the `<!-- do_not_remove: published-with-gradle-metadata -->` comment, which is what

@@ -51,9 +51,12 @@
 # headers, and on Windows MSVC.
 set -euo pipefail
 
-# The plugin commit published with this fork's commit. Its aliases name the version above.
+# The plugin commit published with this fork's commit. Its aliases name the version above, which
+# step 4 passes to its build. It is the head of that repository's branch extended, or
+# PLUGIN_BEHIND_REASON says why not (plugin-revision.sh).
 PLUGIN_REPOSITORY="https://github.com/thisisthepy/compose-multiplatform-extended.git"
 PLUGIN_REVISION="2e84f61ebf3448a96ddd5a292163ae65c055d299"
+PLUGIN_BEHIND_REASON=""
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -150,6 +153,8 @@ case "$os" in
         window_modules=(common windows-shared windows-webview) ;;
     *) die "this script publishes from macOS, Linux or Windows (Git Bash); this is $os" ;;
 esac
+# Asked before the hours of building, on the host that publishes the plugin.
+if [[ $full_host -eq 1 ]]; then "$here/plugin-revision.sh"; fi
 mkdir -p "$work"
 
 # What the Compose build is told, and the version line the design systems are checked against.
