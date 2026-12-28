@@ -8,6 +8,7 @@
 #include <X11/Xresource.h>
 #include <X11/extensions/sync.h>
 #include "x11_buttons.h"
+#include "../../../linux-shared/c/x11_icon.h"
 #include <GL/gl.h>
 #include <GL/glx.h>
 #include <locale.h>
@@ -234,7 +235,7 @@ static float dxc_text_desktop_scale = 0.0f;
 
 // Atoms this file asks the server for once.
 static Atom dxc_a_clipboard, dxc_a_primary, dxc_a_utf8, dxc_a_targets, dxc_a_text,
-    dxc_a_property, dxc_a_net_wm_name, dxc_a_net_wm_icon, dxc_a_net_wm_state,
+    dxc_a_property, dxc_a_net_wm_name, dxc_a_net_wm_state,
     dxc_a_maximized_vert, dxc_a_maximized_horz, dxc_a_moveresize, dxc_a_active_window,
     dxc_a_motif_hints, dxc_a_incr;
 static Atom dxc_a_xdnd_aware, dxc_a_xdnd_enter, dxc_a_xdnd_position, dxc_a_xdnd_status,
@@ -1387,34 +1388,11 @@ int32_t dxc_native_ax_api_probe(int32_t *trusted, int32_t *windows) {
 
 /**
  * Gives the window the picture it named, from its pixels: eight bits each of red, green,
- * blue and alpha, the colour already multiplied by the alpha, row after row.
+ * blue and alpha, the colour already multiplied by the alpha, row after row. The picture may
+ * have any size; the window wears it at 256 pixels a side at most (x11_icon.h).
  */
 void dxc_native_set_icon(const uint8_t *rgba, int32_t width, int32_t height) {
-    if (dxc_display == NULL || dxc_window == None || rgba == NULL || width <= 0 || height <= 0) {
-        return;
-    }
-    size_t pixels = (size_t)width * (size_t)height;
-    // An array of long, whatever a long is: the width, the height, then one value a pixel
-    // with alpha in the top byte and the colour straight rather than multiplied.
-    unsigned long *data = (unsigned long *)malloc((pixels + 2) * sizeof *data);
-    if (data == NULL) return;
-    data[0] = (unsigned long)width;
-    data[1] = (unsigned long)height;
-    for (size_t index = 0; index < pixels; index++) {
-        unsigned long r = rgba[index * 4 + 0], g = rgba[index * 4 + 1];
-        unsigned long b = rgba[index * 4 + 2], a = rgba[index * 4 + 3];
-        if (a != 0 && a != 255) {
-            r = (r * 255 + a / 2) / a; g = (g * 255 + a / 2) / a; b = (b * 255 + a / 2) / a;
-            if (r > 255) r = 255;
-            if (g > 255) g = 255;
-            if (b > 255) b = 255;
-        }
-        data[index + 2] = (a << 24) | (r << 16) | (g << 8) | b;
-    }
-    XChangeProperty(dxc_display, dxc_window, dxc_a_net_wm_icon, XA_CARDINAL, 32, PropModeReplace,
-                    (unsigned char *)data, (int)(pixels + 2));
-    free(data);
-    XFlush(dxc_display);
+    dxc_x11_set_icon(dxc_display, dxc_window, rgba, width, height);
 }
 
 void dxc_native_set_draw_callback(void *callback, void *isolate_thread) {
@@ -1549,7 +1527,6 @@ int32_t dxc_native_window_open(const char *title, int32_t width, int32_t height,
     dxc_a_incr = XInternAtom(dxc_display, "INCR", False);
     dxc_a_property = XInternAtom(dxc_display, "DXC_SELECTION", False);
     dxc_a_net_wm_name = XInternAtom(dxc_display, "_NET_WM_NAME", False);
-    dxc_a_net_wm_icon = XInternAtom(dxc_display, "_NET_WM_ICON", False);
     dxc_a_net_wm_state = XInternAtom(dxc_display, "_NET_WM_STATE", False);
     dxc_a_maximized_vert = XInternAtom(dxc_display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
     dxc_a_maximized_horz = XInternAtom(dxc_display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);

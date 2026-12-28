@@ -41,6 +41,10 @@
 # name the version in their own files, with those files reading -dev until the run ends
 # (dev-version.sh). Each host of a three-host run passes it.
 #
+# Without --dev this publishes only from the commit tagged v<version> (released-version.sh). What
+# any other commit published would replace that release in the local repository, or be taken for
+# it, under the same number.
+#
 # Needs what each step needs: a JDK 21 in JAVA_HOME (the Compose build and the plugin), git,
 # python3, on macOS the MSVC runtime and Windows SDK headers as xwin lays them out (XWIN_DIR, for
 # skiko's C++ half for mingwX64), on Linux the X11, GL, fontconfig and FreeType development
@@ -102,7 +106,15 @@ while IFS='=' read -r key value; do
         die "$key is $value, not the one version line $version" "Every line in gradle.properties publishes at the same version."
 done < <(grep '^jetbrains.publication.version\.' "$root/gradle.properties")
 base="$version"
-[[ $dev -eq 0 ]] || version="$base-dev"
+if [[ $dev -eq 1 ]]; then
+    version="$base-dev"
+else
+    standing="$("$here/released-version.sh" "$base")" || die "which commit $base is, is not known" \
+        "Pass --dev to publish this build as $base-dev."
+    [[ "$standing" == release ]] || die "this commit is not the one tagged v$base" \
+        "Published under that number, it would stand in for the release in $HOME/.m2/repository." \
+        "Check the tagged commit out, or pass --dev to publish this one as $base-dev."
+fi
 
 os="$(uname -s)"
 arch="$(uname -m)"
@@ -218,7 +230,7 @@ if [[ $full_host -eq 1 ]]; then
     for target in $targets; do
         case "$target" in
             desktop) platforms="$platforms, jvm" ;;
-            macosArm64|linuxX64|mingwX64|iosArm64|iosSimulatorArm64|wasmJs) platforms="$platforms, $target" ;;
+            macosArm64|linuxX64|linuxArm64|mingwX64|iosArm64|iosSimulatorArm64|wasmJs) platforms="$platforms, $target" ;;
         esac
     done
     echo "==> 3b. the design systems: $platforms"

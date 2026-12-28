@@ -94,6 +94,15 @@ class MetalSurface {
     var heightInPixels = 0
         private set
 
+    /** The drawable's size in pixels: the window's, or that rounded up while it changes ([resize]). */
+    internal var drawableWidthInPixels = 0
+        private set
+    internal var drawableHeightInPixels = 0
+        private set
+
+    // Whether the drawable is the window's own size rather than that rounded up.
+    private var fitted = false
+
     /**
      * Something drawn over the frame, after it, at the frame's own size: the check that
      * what reaches the screen is what was drawn puts a pattern here. Null otherwise.
@@ -116,7 +125,8 @@ class MetalSurface {
      * hands each one to the window server, which gives it back only once the run loop turns
      * after the drag: one per event of a drag, 87 MB of them over a 50 event drag and 290
      * MB over 100 scripted sizes. Rounded up, a drag makes a new one only when it crosses a
-     * step.
+     * step. A window that has kept its size for a while has it fitted instead ([fitToWindow]),
+     * and the first new size or density after that rounds it up again.
      *
      * The bottom left, because that is the corner the window server holds a window's layers
      * at. During a drag of an edge it takes a step in pieces: the layer's new size reaches
@@ -129,20 +139,45 @@ class MetalSurface {
      * the same check showed no such image.
      */
     fun resize(widthInPoints: Double, heightInPoints: Double, scale: Double) {
+        val width = kotlin.math.round(widthInPoints * scale).toInt()
+        val height = kotlin.math.round(heightInPoints * scale).toInt()
+        if (width != widthInPixels || height != heightInPixels || scale != layer.contentsScale) fitted = false
         layer.contentsScale = scale
-        widthInPixels = kotlin.math.round(widthInPoints * scale).toInt()
-        heightInPixels = kotlin.math.round(heightInPoints * scale).toInt()
-        val width = roundUp(widthInPixels).toDouble()
-        val height = roundUp(heightInPixels).toDouble()
-        layer.drawableSize.useContents {
-            if (this.width != width || this.height != height) {
-                layer.drawableSize = CGSizeMake(width, height)
-            }
-        }
+        widthInPixels = width
+        heightInPixels = height
+        sizeDrawable()
         // Gravity is named for a y that grows upward, so the bottom of the screen is
         // "bottom" unless the layers above turn it over.
         val gravity = if (screenTopIsMaxY(layer)) kCAGravityBottomLeft else kCAGravityTopLeft
         if (layer.contentsGravity != gravity) layer.contentsGravity = gravity
+    }
+
+    /** Gives the layer the drawable size that goes with the window's; answers whether it is a new one. */
+    private fun sizeDrawable(): Boolean {
+        drawableWidthInPixels = if (fitted) widthInPixels else roundUp(widthInPixels)
+        drawableHeightInPixels = if (fitted) heightInPixels else roundUp(heightInPixels)
+        val width = drawableWidthInPixels.toDouble()
+        val height = drawableHeightInPixels.toDouble()
+        val same = layer.drawableSize.useContents { this.width == width && this.height == height }
+        if (!same) layer.drawableSize = CGSizeMake(width, height)
+        return !same
+    }
+
+    /**
+     * Makes the drawable exactly the window's size, for a window that has stopped changing it.
+     *
+     * The layer keeps three drawables for as long as it lives, and rounded up each is larger
+     * than the window: a 1440 by 900 one has three of 1536 by 1024, 18.0 MB where 14.8 would do.
+     *
+     * Answers whether the size changed. Then a frame is owed: the layer makes drawables of the
+     * new size as frames ask for them. Until that frame the last one stays on the screen, in
+     * its larger drawable at the same corner, and the new one shows the same pixels in the
+     * same place, so the change is not seen.
+     */
+    fun fitToWindow(): Boolean {
+        if (closed || widthInPixels <= 0 || heightInPixels <= 0) return false
+        fitted = true
+        return sizeDrawable()
     }
 
     /**

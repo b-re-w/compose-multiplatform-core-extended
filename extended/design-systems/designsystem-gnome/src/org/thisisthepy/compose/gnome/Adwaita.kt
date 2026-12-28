@@ -1,26 +1,19 @@
 package org.thisisthepy.compose.gnome
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.thisisthepy.compose.designsystem.BadgePlacement
-import org.thisisthepy.compose.designsystem.BadgeStyle
-import org.thisisthepy.compose.designsystem.ButtonStyle
-import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ComponentRules
 import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ElevationStyle
-import org.thisisthepy.compose.designsystem.Motion
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.TypeRole
@@ -41,7 +34,7 @@ import org.thisisthepy.compose.designsystem.TypeRole
  *
  * What makes an Adwaita screen recognisable, and what this file therefore does:
  *  - Flat surfaces. Raising something draws a hairline border and at most a faint shadow,
- *    never a tint shift, so [elevation] leaves the surface colour alone.
+ *    never a tint shift, so [GnomeRules.elevation] leaves the surface colour alone.
  *  - High contrast. Near white views against near black text in light, near white text on
  *    a dark grey window in dark.
  *  - Restrained accent. Blue appears on the one suggested action and nowhere else, so the
@@ -56,6 +49,8 @@ class GnomeDesignSystem private constructor(
 ) : DesignSystem {
 
     override val id: DesignSystemId = DesignSystemId.Gnome
+
+    override val rules: ComponentRules get() = GnomeRules
 
     override fun color(role: ColorRole): Color = if (isDark) darkColor(role) else lightColor(role)
 
@@ -98,7 +93,7 @@ class GnomeDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> Color(0xFF45164F)
         ColorRole.TertiaryContainer -> Color(0xFFCFE9ED)
         ColorRole.OnTertiaryContainer -> Color(0xFF0A3D45)
-        // Code colours: the same values the renderer's token table holds.
+        // Code colours: the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword -> Color(0xFFBA4100)
         ColorRole.SyntaxString -> Color(0xFF007778)
         ColorRole.SyntaxComment -> Color(0xFF6A6A6E)
@@ -157,7 +152,7 @@ class GnomeDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> Color(0xFFECD9F1)
         ColorRole.TertiaryContainer -> Color(0xFF134249)
         ColorRole.OnTertiaryContainer -> Color(0xFFCFE9ED)
-        // Code colours: the same values the renderer's token table holds.
+        // Code colours: the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword -> Color(0xFFFFA348)
         ColorRole.SyntaxString -> Color(0xFF5BC8AF)
         ColorRole.SyntaxComment -> Color(0xFF999898)
@@ -280,176 +275,7 @@ class GnomeDesignSystem private constructor(
         SpaceRole.Xxl -> 36.dp
     }
 
-    /**
-     * Adwaita separates layers with borders and keeps surfaces flat, so a raised surface
-     * keeps its own colour and gets only a shallow shadow. Half the requested dp, because
-     * a Material shadow at the same number reads as a floating card rather than a GTK
-     * popover.
-     */
-    override fun elevation(elevation: Dp, base: Color): ElevationStyle = ElevationStyle(
-        surface = base,
-        shadowElevation = elevation * 0.5f,
-        shadowColor = if (isDark) Color(0x80000000) else Color(0x33000000),
-    )
-
-    /**
-     * Adwaita spends its accent on one button per view. Tonal and outlined buttons are
-     * therefore grey, not tinted blue, which is the visible difference from a Material
-     * screen where every variant carries the accent hue.
-     */
-    override fun button(variant: ButtonVariant): ButtonStyle {
-        val accent = color(ColorRole.Primary)
-        val onAccent = color(ColorRole.OnPrimary)
-        val neutral = if (isDark) Color(0xFF383838) else Color(0xFFE6E3E1)
-        val neutralPressed = if (isDark) Color(0xFF4A4A4A) else Color(0xFFD2CECB)
-        val onNeutral = color(ColorRole.OnSurface)
-        return when (variant) {
-            ButtonVariant.Filled -> ButtonStyle(
-                container = accent,
-                content = onAccent,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Small,
-                pressedContainer = if (isDark) Color(0xFF1C71D8) else Color(0xFF1C71D8),
-                pressedContent = onAccent,
-                pressedBorder = null,
-                ripple = false,
-            )
-            ButtonVariant.Tonal -> ButtonStyle(
-                container = neutral,
-                content = onNeutral,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Small,
-                pressedContainer = neutralPressed,
-                pressedContent = onNeutral,
-                pressedBorder = null,
-                ripple = false,
-            )
-            ButtonVariant.Operator -> ButtonStyle(
-                container = neutral,
-                content = accent,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Small,
-                pressedContainer = neutralPressed,
-                pressedContent = accent,
-                pressedBorder = null,
-                ripple = false,
-            )
-            // The calculator's digit is the standard grey button as it stands.
-            ButtonVariant.Neutral -> ButtonStyle(
-                container = neutral,
-                content = onNeutral,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Small,
-                pressedContainer = neutralPressed,
-                pressedContent = onNeutral,
-                pressedBorder = null,
-                ripple = false,
-            )
-            // The function key beside it: the same grey one step towards the ink.
-            ButtonVariant.NeutralSecondary -> {
-                val deeper = lerp(neutral, onNeutral, NEUTRAL_STEP)
-                ButtonStyle(
-                    container = deeper,
-                    content = onNeutral,
-                    border = null,
-                    borderWidth = 0.dp,
-                    shape = ShapeRole.Small,
-                    pressedContainer = lerp(deeper, onNeutral, NEUTRAL_PRESS_MIX),
-                    pressedContent = onNeutral,
-                    pressedBorder = null,
-                    ripple = false,
-                )
-            }
-            ButtonVariant.Outlined -> ButtonStyle(
-                container = Color.Transparent,
-                content = onNeutral,
-                border = color(ColorRole.Outline),
-                borderWidth = 1.dp,
-                shape = ShapeRole.Small,
-                pressedContainer = neutralPressed,
-                pressedContent = onNeutral,
-                pressedBorder = color(ColorRole.Outline),
-                ripple = false,
-            )
-            ButtonVariant.Text -> ButtonStyle(
-                container = Color.Transparent,
-                content = onNeutral,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Small,
-                pressedContainer = neutral,
-                pressedContent = onNeutral,
-                pressedBorder = null,
-                ripple = false,
-            )
-        }
-    }
-
-    /**
-     * GTK state changes are a short ease, and nothing ripples: a pressed GTK button
-     * changes fill and stops.
-     */
-    override val motion: Motion = Motion(
-        pressMillis = 200,
-        releaseMillis = 200,
-        easing = CubicBezierEasing(0.25f, 0.46f, 0.45f, 0.94f),
-    )
-
-    /**
-     * `AdwOverlaySplitView`: two columns when there is room, and at a medium width the
-     * sidebar is laid over the content rather than squeezing it.
-     */
-    override fun splitPane(width: org.thisisthepy.compose.designsystem.WidthClass): org.thisisthepy.compose.designsystem.SplitPaneStyle =
-        super.splitPane(width).copy(
-            presentation = when (width) {
-                org.thisisthepy.compose.designsystem.WidthClass.Compact -> org.thisisthepy.compose.designsystem.SplitPanePresentation.Stacked
-                org.thisisthepy.compose.designsystem.WidthClass.Medium -> org.thisisthepy.compose.designsystem.SplitPanePresentation.Overlay
-                org.thisisthepy.compose.designsystem.WidthClass.Expanded -> org.thisisthepy.compose.designsystem.SplitPanePresentation.SideBySide
-            },
-            defaultWidth = 260.dp,
-            minWidth = 180.dp,
-            maxWidth = 360.dp,
-            keyStep = 6.dp,
-            grabWidth = 6.dp,
-            sideBackground = color(ColorRole.SurfaceContainer),
-        )
-
-    /**
-     * The count pill at the end of a libadwaita sidebar row: beside what it counts rather
-     * than on its corner, and written out in full.
-     */
-    override fun badge(): BadgeStyle = BadgeStyle(
-        placement = BadgePlacement.Trailing,
-        maxCount = null,
-        container = color(ColorRole.Error),
-        content = color(ColorRole.OnError),
-        height = 20.dp,
-        dotSize = 8.dp,
-        horizontalPadding = 7.dp,
-        shape = ShapeRole.Full,
-        labelSize = 12.sp,
-        ring = null,
-        ringWidth = 0.dp,
-    )
-
-    /** GtkSourceView under Adwaita: a light wash of the ink and the eight column tab it sets by default. */
-    override fun codeEditor(): org.thisisthepy.compose.designsystem.CodeEditorStyle = super.codeEditor().copy(
-        currentLine = color(ColorRole.OnSurface).copy(alpha = 0.05f),
-        lineNumber = color(ColorRole.OnSurface).copy(alpha = 0.45f),
-        tabWidth = 8,
-    )
-
     companion object {
-        /** How far a calculator's function key sits from its digit, towards the ink. */
-        private const val NEUTRAL_STEP = 0.08f
-
-        /** How much ink a pressed function key takes on. */
-        private const val NEUTRAL_PRESS_MIX = 0.1f
-
         val Light: GnomeDesignSystem = GnomeDesignSystem(isDark = false)
         val Dark: GnomeDesignSystem = GnomeDesignSystem(isDark = true)
 

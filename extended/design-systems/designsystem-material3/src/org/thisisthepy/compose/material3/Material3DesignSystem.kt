@@ -10,30 +10,20 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import org.thisisthepy.compose.designsystem.BadgePlacement
-import org.thisisthepy.compose.designsystem.BadgeStyle
-import org.thisisthepy.compose.designsystem.ButtonStyle
-import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ComponentRules
 import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ElevationStyle
-import org.thisisthepy.compose.designsystem.Motion
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.TypeRole
-import kotlin.math.ln
 
 /**
  * Material 3, resolved by delegating to androidx.compose.material3.
@@ -41,9 +31,7 @@ import kotlin.math.ln
  * Every value here comes out of a real [ColorScheme], [Typography] and [Shapes]. Nothing
  * is redrawn from foundation primitives: a hand written Material button is always a worse
  * Material button, and ripple, state layers, motion and accessibility semantics come free
- * from the library. Where this file does arithmetic (the elevation tint, the pressed state
- * layer) it is reproducing a documented Material rule over colours the caller supplied,
- * not inventing a look.
+ * from the library.
  *
  * Light and dark are two instances ([Light] and [Dark]) rather than one instance with a
  * flag, so a caller holding a design system never has to also carry the scheme it belongs
@@ -58,6 +46,8 @@ class Material3DesignSystem(
 ) : DesignSystem {
 
     override val id: DesignSystemId = DesignSystemId.Material3
+
+    override val rules: ComponentRules get() = Material3Rules
 
     override fun color(role: ColorRole): Color = when (role) {
         ColorRole.Primary -> colorScheme.primary
@@ -87,7 +77,7 @@ class Material3DesignSystem(
         ColorRole.OnSecondaryContainer -> colorScheme.onSecondaryContainer
         ColorRole.TertiaryContainer -> colorScheme.tertiaryContainer
         ColorRole.OnTertiaryContainer -> colorScheme.onTertiaryContainer
-        // Code colours, the same values the renderer's token table holds.
+        // Code colours, the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword,
         ColorRole.SyntaxString,
         ColorRole.SyntaxComment,
@@ -122,21 +112,19 @@ class Material3DesignSystem(
      * use, and notes the three roles Material has no name for.
      */
     override fun type(role: TypeRole): TextStyle = when (role) {
-        // displayLarge is 57sp, which Material reserves for a single short string on a
-        // large screen. displayMedium is the size its own samples use for a display.
-        TypeRole.Display -> typography.displayMedium
-        TypeRole.Headline -> typography.headlineMedium
+        TypeRole.Display -> typography.displayLarge
+        TypeRole.Headline -> typography.headlineLarge
         TypeRole.Title -> typography.titleLarge
         // No counterpart: Material has no "subtitle". titleMedium is the nearest, being
         // the step Material puts directly under titleLarge in list and dialog headers.
         TypeRole.Subtitle -> typography.titleMedium
         TypeRole.Body -> typography.bodyLarge
         // No counterpart: the Material scale carries no bold body step, because Material
-        // emphasises with colour and size rather than weight. Body at a heavier weight is
-        // the closest thing that still reads as the same paragraph.
-        TypeRole.BodyStrong -> typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold)
+        // emphasises with colour and size rather than weight. titleMedium is body's own size
+        // and line height at medium weight, which is the emphasis Material does set.
+        TypeRole.BodyStrong -> typography.titleMedium
         TypeRole.Label -> typography.labelLarge
-        TypeRole.Caption -> typography.labelSmall
+        TypeRole.Caption -> typography.bodySmall
         // No counterpart: Material's scale names no monospaced style, and font resources
         // do not cross this library's boundary, so this asks the platform for its generic
         // monospaced family at body metrics.
@@ -146,9 +134,12 @@ class Material3DesignSystem(
     override fun shape(role: ShapeRole): Shape = when (role) {
         ShapeRole.None -> RectangleShape
         ShapeRole.ExtraSmall -> shapes.extraSmall
-        ShapeRole.Small -> shapes.small
-        ShapeRole.Medium -> shapes.medium
-        ShapeRole.Large -> shapes.large
+        // Material has five steps and this ladder has four, so its small (8dp) has no role.
+        // Dropping that one keeps the two corners a reader recognises Material by: 12dp on a
+        // card and 28dp on a dialog or a sheet.
+        ShapeRole.Small -> shapes.medium
+        ShapeRole.Medium -> shapes.large
+        ShapeRole.Large -> shapes.extraLarge
         // Material's Shapes ends at extraLarge (28dp), which is a large radius and not a
         // pill. Fully rounded is what Material's own buttons and FABs clip to, and that
         // is CircleShape rather than a Shapes entry.
@@ -169,134 +160,6 @@ class Material3DesignSystem(
         SpaceRole.Xl -> 32.dp
         SpaceRole.Xxl -> 48.dp
     }
-
-    /**
-     * Material raises a surface by tinting it toward the primary colour and casting a
-     * shadow at the same height. Both happen; neither alone is Material.
-     */
-    override fun elevation(elevation: Dp, base: Color): ElevationStyle = ElevationStyle(
-        surface = colorScheme.surfaceTint
-            .copy(alpha = surfaceTintAlpha(elevation))
-            .compositeOver(base),
-        shadowElevation = elevation,
-        // Compose draws shadows in black and varies their spread with elevation. Material
-        // does not colour shadows.
-        shadowColor = Color.Black,
-        // Material has no lit top edge. Leaving this null is the statement, not an
-        // omission: drawing one would make this look like Fluent.
-        strokeTop = null,
-    )
-
-    override fun button(variant: ButtonVariant): ButtonStyle = when (variant) {
-        ButtonVariant.Filled -> buttonStyle(
-            container = colorScheme.primary,
-            content = colorScheme.onPrimary,
-            border = null,
-        )
-        ButtonVariant.Tonal -> buttonStyle(
-            container = colorScheme.secondaryContainer,
-            content = colorScheme.onSecondaryContainer,
-            border = null,
-        )
-        ButtonVariant.Outlined -> buttonStyle(
-            container = Color.Transparent,
-            content = colorScheme.primary,
-            border = colorScheme.outline,
-        )
-        ButtonVariant.Text -> buttonStyle(
-            container = Color.Transparent,
-            content = colorScheme.primary,
-            border = null,
-        )
-        ButtonVariant.Operator -> buttonStyle(
-            container = colorScheme.secondaryContainer,
-            content = colorScheme.primary,
-            border = null,
-        )
-        // The neutral tiers carry no accent anywhere: the pressed layer is the tier's own
-        // ink, which buttonStyle already derives from the content colour.
-        ButtonVariant.Neutral -> buttonStyle(
-            container = colorScheme.surfaceVariant,
-            content = colorScheme.onSurfaceVariant,
-            border = null,
-        )
-        // A 12% layer of the body ink over the digit tier: outlineVariant equals
-        // surfaceVariant in the dark scheme, so it cannot separate the two tiers.
-        ButtonVariant.NeutralSecondary -> buttonStyle(
-            container = colorScheme.onSurface.copy(alpha = 0.12f).compositeOver(colorScheme.surfaceVariant),
-            content = colorScheme.onSurface,
-            border = null,
-        )
-    }
-
-    /**
-     * A pressed Material button darkens by laying its content colour over its container
-     * at the pressed state layer opacity. The container changes, the content does not,
-     * and the ripple runs on top of both.
-     */
-    private fun buttonStyle(container: Color, content: Color, border: Color?): ButtonStyle =
-        ButtonStyle(
-            container = container,
-            content = content,
-            border = border,
-            borderWidth = if (border == null) 0.dp else 1.dp,
-            // Material buttons are fully rounded, not merely large cornered.
-            shape = ShapeRole.Full,
-            pressedContainer = content.copy(alpha = PRESSED_STATE_LAYER).compositeOver(container),
-            pressedContent = content,
-            pressedBorder = border,
-            ripple = true,
-        )
-
-    /**
-     * Material's standard easing and the 100ms step its state changes run at. Material 3
-     * also publishes an expressive motion scheme, which Compose still marks experimental,
-     * so this stays on the value that will not move under a version bump.
-     */
-    override val motion: Motion = Motion(
-        pressMillis = 100,
-        releaseMillis = 100,
-        easing = StandardEasing,
-    )
-
-    /** The list-detail panes: no line, Material's pill drag handle in the gap, a 360 list. */
-    override fun splitPane(width: org.thisisthepy.compose.designsystem.WidthClass): org.thisisthepy.compose.designsystem.SplitPaneStyle =
-        super.splitPane(width).copy(
-            defaultWidth = 360.dp,
-            minWidth = 240.dp,
-            maxWidth = 412.dp,
-            collapseDistance = 64.dp,
-            keyStep = 16.dp,
-            lineWidth = 0.dp,
-            lineColor = Color.Transparent,
-            handle = org.thisisthepy.compose.designsystem.SplitHandleStyle(4.dp, 48.dp, color(ColorRole.Outline), ShapeRole.Full),
-            grabWidth = 24.dp,
-            sideBackground = color(ColorRole.SurfaceContainer),
-        )
-
-    /**
-     * Material's `Badge`: a small error capsule over the top end corner, a six dp dot, and
-     * a count written out to 999 before it becomes `999+`.
-     */
-    override fun badge(): BadgeStyle = BadgeStyle(
-        placement = BadgePlacement.Overlap,
-        maxCount = 999,
-        container = color(ColorRole.Error),
-        content = color(ColorRole.OnError),
-        height = 16.dp,
-        dotSize = 6.dp,
-        horizontalPadding = 4.dp,
-        shape = ShapeRole.Full,
-        labelSize = 11.sp,
-        ring = null,
-        ringWidth = 0.dp,
-    )
-
-    /** Material's surfaces put to the job: a container-toned gutter and a 38 percent suggestion. */
-    override fun codeEditor(): org.thisisthepy.compose.designsystem.CodeEditorStyle = super.codeEditor().copy(
-        gutter = color(ColorRole.SurfaceContainer),
-        ghostTextAlpha = 0.38f,
-    )
 
     companion object {
 
@@ -335,29 +198,9 @@ fun materialDesignSystem(isDark: Boolean): Material3DesignSystem =
         isDark = isDark,
     )
 
-/** The state layer opacity Material applies to a pressed component. */
-private const val PRESSED_STATE_LAYER = 0.10f
-
 /**
- * Material's standard easing curve, the one its state changes and small transitions use.
- */
-private val StandardEasing = androidx.compose.animation.core.CubicBezierEasing(0.2f, 0f, 0f, 1f)
-
-/**
- * How strongly Material tints a surface at a given height.
- *
- * This is Material 3's published elevation overlay curve. It lives here rather than being
- * called on the colour scheme because the contract hands in an arbitrary base colour,
- * while the library's own helper always tints its surface colour.
- */
-private fun surfaceTintAlpha(elevation: Dp): Float {
-    if (elevation.value <= 0f) return 0f
-    return ((4.5f * ln(elevation.value + 1f)) + 2f) / 100f
-}
-
-/**
- * The code colours, derived from the base roles by the rule the renderer's tables follow,
- * because Material 3 publishes no code editor scheme. The same values as the renderer's token
+ * The code colours, derived from the base roles by the rule compose-rust's tables follow,
+ * because Material 3 publishes no code editor scheme. The same values as compose-rust's token
  * table, so a code block reads the same through either.
  */
 private val LIGHT_CODE: Map<ColorRole, Color> = mapOf(

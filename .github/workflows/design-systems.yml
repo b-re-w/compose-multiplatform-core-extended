@@ -10,7 +10,12 @@
 name: Design systems
 
 on:
-  workflow_call: {}
+  workflow_call:
+    inputs:
+      platforms:
+        description: '"all", or a comma separated list, for example "jvm,macosArm64"'
+        type: string
+        default: all
 
 permissions:
   contents: read
@@ -32,60 +37,66 @@ env:
     -Dorg.gradle.internal.http.socketTimeout=120000
 
 jobs:
+  # Which platforms this run builds. A name that is not one of them fails, so a misspelt name
+  # does not turn into a green run that built nothing.
+  #
+  #   jvm          tested on Linux: the desktop jars are the same whatever builds them, and the
+  #                tests draw with Skia's Linux build, so this asks for no Mac.
+  #   iosArm64     linked, never run: running it needs a signed app on real hardware. So it
+  #                needs no arm64 Mac (extended/compose/tests/macos_runners_test.py).
+  #   linuxX64     compiled, not run: a Linux test binary links GL, fontconfig and FreeType,
+  #                which the runner does not have installed for this job.
+  #   linuxArm64   compiled, not run: the runner is x86_64.
+  #   mingwX64     compiled, not run: a Windows program cannot run where Compose for mingwX64 is
+  #                published, which is macOS (.github/actions/fork-compose builds skiko for it there).
+  #   wasmJs       compiled, not run: a browser test loads skiko's wasm module, which arrives
+  #                truncated on this runner. Built one module at a time, because every module's
+  #                wasm test app unpacks skiko's runtime into the same directory, and two of them
+  #                doing it at once fail with FileAlreadyExistsException.
+  #   android      the fork publishes no Android artifact: its roots send Android to androidx, and
+  #                any target's build writes them.
+  plan:
+    name: Choose the platforms
+    runs-on: ubuntu-latest
+    outputs:
+      cells: ${{ steps.choose.outputs.cells }}
+    env:
+      CELLS: |
+        [
+          {"platform": "jvm", "runs-on": "ubuntu-latest", "compose": "desktop", "test": true},
+          {"platform": "iosSimulatorArm64", "runs-on": "macos-latest", "compose": "iosSimulatorArm64", "test": true},
+          {"platform": "iosArm64", "runs-on": "macos-15-intel", "compose": "iosArm64", "test": false},
+          {"platform": "macosArm64", "runs-on": "macos-latest", "compose": "macosArm64", "test": true},
+          {"platform": "linuxX64", "runs-on": "ubuntu-latest", "compose": "linuxX64", "test": false},
+          {"platform": "linuxArm64", "runs-on": "ubuntu-latest", "compose": "linuxArm64", "test": false},
+          {"platform": "mingwX64", "runs-on": "macos-15-intel", "compose": "mingwX64", "test": false},
+          {"platform": "wasmJs", "runs-on": "ubuntu-latest", "compose": "wasmJs", "test": false, "one-module-at-a-time": true},
+          {"platform": "android", "runs-on": "ubuntu-latest", "compose": "desktop", "test": true}
+        ]
+    steps:
+      - id: choose
+        env:
+          ASKED: ${{ inputs.platforms }}
+        run: |
+          set -euo pipefail
+          asked="$(printf '%s' "${ASKED:-all}" | tr -d '[:space:]')"
+          cells="$(jq -c --arg asked "$asked" '
+            . as $all | ($asked | split(",")) as $names
+            | if $asked == "all" then $all
+              elif ($names - map(.platform)) != [] then
+                error("not a platform of the design systems: \($names - map(.platform) | join(" "))")
+              else map(select(.platform as $p | $names | index($p))) end' <<< "$CELLS")"
+          echo "cells=$cells" | tee -a "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
     name: Design systems (${{ matrix.platform }})
     runs-on: ${{ matrix.runs-on }}
     timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: jvm
-            runs-on: macos-latest
-            compose: desktop
-            test: true
-          - platform: iosSimulatorArm64
-            runs-on: macos-latest
-            compose: iosSimulatorArm64
-            test: true
-          # The device slice is linked, never run: running it needs a signed app on real
-          # hardware. So it needs no arm64 Mac (extended/compose/tests/macos_runners_test.py).
-          - platform: iosArm64
-            runs-on: macos-15-intel
-            compose: iosArm64
-            test: false
-          - platform: macosArm64
-            runs-on: macos-latest
-            compose: macosArm64
-            test: true
-          # Compiled, not run: a Linux test binary links GL, fontconfig and FreeType, which the
-          # runner does not have installed for this job.
-          - platform: linuxX64
-            runs-on: ubuntu-latest
-            compose: linuxX64
-            test: false
-          # Compiled, not run: a Windows executable is linked with MSVC, on Windows. Kotlin/Native
-          # compiles the klibs on a Mac, where skiko for mingwX64 is built too, after a first
-          # Compose target has fetched the toolchain it needs.
-          - platform: mingwX64
-            runs-on: macos-15-intel
-            compose: macosArm64 mingwX64
-            test: false
-          # Compiled, not run: a browser test loads skiko's wasm module, which arrives
-          # truncated on this runner. Built one module at a time, because every module's
-          # wasm test app unpacks skiko's runtime into the same directory, and two of them
-          # doing it at once fail with FileAlreadyExistsException.
-          - platform: wasmJs
-            runs-on: ubuntu-latest
-            compose: wasmJs
-            test: false
-            one-module-at-a-time: true
-          # The fork publishes no Android artifact: its roots send Android to androidx, and any
-          # target's build writes them.
-          - platform: android
-            runs-on: ubuntu-latest
-            compose: desktop
-            test: true
+        include: ${{ fromJSON(needs.plan.outputs.cells) }}
     defaults:
       run:
         working-directory: extended/design-systems
@@ -108,6 +119,13 @@ jobs:
       - name: Select the Xcode the build uses (Intel)
         if: matrix.runs-on == 'macos-15-intel'
         uses: ./.github/actions/setup-xcode
+
+      # What skiko's Linux library is linked against; the tests load it to draw.
+      - name: The GL, X11 and fontconfig libraries
+        if: matrix.platform == 'jvm'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgl1 libx11-6 libfontconfig1
 
       - name: The version line
         run: scripts/check-version.sh
@@ -139,6 +157,8 @@ jobs:
           done
 
       - name: Build
+        # A build that stops making progress otherwise holds its runner until the job's limit.
+        timeout-minutes: 90
         run: |
           if [ "${{ matrix.one-module-at-a-time }}" = true ]; then
             modules="$(sed -n 's/^  - \([a-z0-9-]*\)$/\1/p' project.yaml)"

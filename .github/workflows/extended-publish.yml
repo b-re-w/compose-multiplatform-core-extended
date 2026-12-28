@@ -4,7 +4,7 @@
 # - dry run (the CI workflow, or a manual run with no tag): builds the same, and checks both
 #   the dev bundle and the Central bundle, signed with a key made in the job and thrown away
 #   after. Nothing is uploaded; the Central bundle is kept as a workflow artifact.
-# - release (a tag v<version>, or a manual run naming one): the Central bundle, signed with
+# - release (a manual run naming the tag v<version>): the Central bundle, signed with
 #   the release key, uploaded to the Central Portal. The tag must sit on a merge commit on
 #   extended's first-parent line and name the version gradle.properties gives: merging into
 #   extended is the release, and that merge is the owner's.
@@ -34,7 +34,8 @@
 # Central requires, not .sha256 and .sha512, since Sonatype counts every file and byte a namespace
 # uploads each month, and a version on Central is never replaced. Only a release tag or a
 # dispatch starts this workflow (extended/publish/check_publish_triggers.py, run by the plan
-# job, fails it otherwise), and a dispatch without a tag uploads nothing.
+# job, fails it otherwise): pushing a tag marks the release and uploads nothing, because a release
+# may stay in local repositories. A dispatch without a tag uploads nothing either.
 #
 # Secrets a release reads (dry runs read none):
 #   MAVEN_GPG_PRIVATE_KEY   the signing key, ASCII armoured (gpg --armor --export-secret-keys)
@@ -45,9 +46,6 @@
 name: Extended publish
 
 on:
-  push:
-    tags:
-    - v*-ext.*
   workflow_dispatch:
     inputs:
       tag:
@@ -86,7 +84,7 @@ on:
         default: false
 
 concurrency:
-  group: ${{ github.event_name == 'push' && format('publish-{0}', github.ref) || (github.workflow == 'CI' && format('called-extended-publish-{0}', github.run_id) || 'dev-ci') }}
+  group: ${{ github.workflow == 'CI' && format('called-extended-publish-{0}', github.run_id) || 'dev-ci' }}
   cancel-in-progress: false
 
 permissions:
@@ -148,6 +146,7 @@ env:
     org.thisisthepy.compose.designsystem:designsystem-gnome
     org.thisisthepy.compose.designsystem:designsystem-breeze
     org.thisisthepy.compose.designsystem:designsystem-deepin
+    org.thisisthepy.compose.designsystem:designsystem-adaptive
 
 jobs:
   plan:
@@ -224,12 +223,11 @@ jobs:
             echo "skip=$CENTRAL_SKIP_TARGETS" >> "$GITHUB_OUTPUT"
           fi
           tag=""
-          if [[ "$EVENT" == push && "$GITHUB_REF" == refs/tags/* ]]; then
-            tag="${GITHUB_REF#refs/tags/}"
-          elif [[ "$EVENT" == push ]]; then
-            echo "::error::a push to $GITHUB_REF started this workflow; only a release tag or a dispatch publishes"
-            exit 1
-          elif [[ "$EVENT" == workflow_dispatch && -n "$INPUT_TAG" ]]; then
+          if [[ -n "$INPUT_TAG" ]]; then
+            if [[ "$EVENT" != workflow_dispatch ]]; then
+              echo "::error::a $EVENT event asked for $INPUT_TAG; only a person's dispatch publishes"
+              exit 1
+            fi
             tag="$INPUT_TAG"
           fi
           suffix="-dev.$(git rev-parse --short=10 "$GITHUB_SHA")"
@@ -782,7 +780,7 @@ jobs:
     if: needs.plan.outputs.release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    # Required reviewers can be set on this environment, so even a pushed tag waits for a
+    # This environment has a required reviewer, so a dispatch that names a tag waits for one more
     # person before anything reaches Central.
     environment: maven-central
     steps:

@@ -74,17 +74,54 @@ env:
     -Dorg.gradle.internal.http.connectionTimeout=120000
     -Dorg.gradle.internal.http.socketTimeout=120000
   XWIN_VERSION: 0.10.0
-  # With the dev input: what each host passes publish-local-all.sh, and the suffix the consumer
-  # and the Windows program add to gradle.properties' version.
-  PUBLISH_DEV_ARG: ${{ inputs.dev && '--dev' || '' }}
-  DEV_SUFFIX: ${{ inputs.dev && '-dev' || '' }}
 
 jobs:
+  # Only the commit tagged v<version> can carry that number, and publish-local-all.sh refuses any
+  # other. Every other commit is published as <version>-dev by itself, with or without the dev
+  # input. The other jobs take from here what they pass publish-local-all.sh
+  # (PUBLISH_DEV_ARG) and what they add to gradle.properties' version (DEV_SUFFIX).
+  plan:
+    name: Choose the version to publish as
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      arg: ${{ steps.choose.outputs.arg }}
+      suffix: ${{ steps.choose.outputs.suffix }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            extended
+            gradle.properties
+          sparse-checkout-cone-mode: false
+          filter: blob:none
+      - id: choose
+        env:
+          DEV: ${{ inputs.dev }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)"
+          # On a line of its own: a failure to ask stops the step here, and inside the test
+          # below it would read as the release.
+          standing="$(extended/released-version.sh "$version")"
+          arg=""
+          suffix=""
+          if [[ "$DEV" == true || "$standing" != release ]]; then
+            arg="--dev"
+            suffix="-dev"
+          fi
+          echo "publishing as $version$suffix"
+          { echo "arg=$arg"; echo "suffix=$suffix"; } >> "$GITHUB_OUTPUT"
+
   mac:
     name: Publish everything with a root (macOS)
+    needs: plan
     if: ${{ !inputs.mac_run }}
     runs-on: macos-latest
     timeout-minutes: 360
+    env:
+      PUBLISH_DEV_ARG: ${{ needs.plan.outputs.arg }}
+      DEV_SUFFIX: ${{ needs.plan.outputs.suffix }}
     defaults:
       run:
         shell: bash
@@ -130,9 +167,12 @@ jobs:
 
   linux:
     name: Add native/linux (Linux)
-    needs: mac
+    needs: [plan, mac]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
+    env:
+      PUBLISH_DEV_ARG: ${{ needs.plan.outputs.arg }}
+      DEV_SUFFIX: ${{ needs.plan.outputs.suffix }}
     defaults:
       run:
         shell: bash
@@ -190,9 +230,13 @@ jobs:
 
   windows:
     name: Add windows-shared (Windows)
+    needs: plan
     if: ${{ !inputs.mac_run }}
     runs-on: windows-2022
     timeout-minutes: 90
+    env:
+      PUBLISH_DEV_ARG: ${{ needs.plan.outputs.arg }}
+      DEV_SUFFIX: ${{ needs.plan.outputs.suffix }}
     defaults:
       run:
         shell: bash
@@ -228,12 +272,15 @@ jobs:
 
   consumer:
     name: A consumer resolves no JetBrains Compose (macOS)
-    needs: [mac, linux, windows]
+    needs: [plan, mac, linux, windows]
     if: >-
-      ${{ !cancelled() && (inputs.mac_run ||
+      ${{ !cancelled() && needs.plan.result == 'success' && (inputs.mac_run ||
       (needs.mac.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success')) }}
     runs-on: macos-latest
     timeout-minutes: 60
+    env:
+      PUBLISH_DEV_ARG: ${{ needs.plan.outputs.arg }}
+      DEV_SUFFIX: ${{ needs.plan.outputs.suffix }}
     defaults:
       run:
         shell: bash
@@ -289,10 +336,13 @@ jobs:
 
   windows-program:
     name: A Windows program links from the repository alone (Windows)
-    needs: mac
-    if: ${{ !cancelled() && (needs.mac.result == 'success' || inputs.mac_run) }}
+    needs: [plan, mac]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.mac.result == 'success' || inputs.mac_run) }}
     runs-on: windows-2022
     timeout-minutes: 90
+    env:
+      PUBLISH_DEV_ARG: ${{ needs.plan.outputs.arg }}
+      DEV_SUFFIX: ${{ needs.plan.outputs.suffix }}
     defaults:
       run:
         shell: bash

@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onSizeChanged
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.objcPtr
@@ -98,7 +99,8 @@ class NativeViewSlotTest {
         }
     }
 
-    private fun withSlot(body: (Fixture, SolidView) -> Unit) {
+    /** [laidOut] runs in the scene's layout, each time the content's size changed. */
+    private fun withSlot(laidOut: (MacosWindow) -> Unit = {}, body: (Fixture, SolidView) -> Unit) {
         val application = NSApplication.sharedApplication()
         application.setActivationPolicy(NSApplicationActivationPolicy.NSApplicationActivationPolicyRegular)
         application.finishLaunching()
@@ -106,7 +108,9 @@ class NativeViewSlotTest {
         val window = MacosWindow(name = "native view", width = 400, height = 320)
         val timer = NSTimer.timerWithTimeInterval(1.0 / 60.0, repeats = true) { _: NSTimer? -> window.pumpHost(0L) }
         try {
-            window.setContent { Box(Modifier.fillMaxSize().background(Color(0xFF00C000))) }
+            window.setContent {
+                Box(Modifier.fillMaxSize().background(Color(0xFF00C000)).onSizeChanged { laidOut(window) })
+            }
             val heard = ArrayList<WindowEvent>()
             val forward = window.onEvent
             window.onEvent = { event ->
@@ -174,6 +178,14 @@ class NativeViewSlotTest {
                 g > 140 && r < 80 && b < 80 -> 'S'
                 else -> '?'
             }
+        }
+
+        /** Its red, green and blue, for a failure to say what stood there instead. */
+        fun colourAt(x: Int, y: Int): String {
+            val ix = (left + x * scale).toInt()
+            val iy = (top + y * scale).toInt()
+            if (ix !in 0 until width || iy !in 0 until height) return "outside the image"
+            return (0..2).joinToString(" ") { (pixels[(iy * width + ix) * 4 + it].toInt() and 0xFF).toString() }
         }
     }
 
@@ -658,6 +670,41 @@ class NativeViewSlotTest {
     private fun WindowEvent.isFocusEvent() =
         kind == WindowEvent.NATIVE_VIEW_FOCUS_IN || kind == WindowEvent.NATIVE_VIEW_FOCUS_OUT
 
+    /**
+     * The window's height changes in one step, as a zoom or a tiling does. The scene lays out
+     * inside that resize and places the view there and then, and AppKit goes over the content
+     * view's other subviews after it: the view must still be where it was placed.
+     */
+    @Test
+    fun a_height_changed_in_one_step_leaves_the_view_where_the_scene_placed_it() {
+        var placings = 0
+        withSlot(
+            laidOut = { window ->
+                val scale = window.window.backingScaleFactor
+                fun px(points: Int) = (points * scale).toInt()
+                window.nativeViews.setFrame(1, px(SLOT_X), px(SLOT_Y), px(SLOT_W), px(SLOT_H))
+                placings++
+            },
+        ) { f, view ->
+            val content = f.window.window.contentView!!
+            fun height() = content.bounds.useContents { size.height }
+            val (left, bottom, width, start) = f.window.window.frame.useContents {
+                listOf(origin.x, origin.y, size.width, size.height)
+            }
+            for (step in listOf(-40.0, 20.0, 0.0)) {
+                val before = placings
+                val was = height()
+                f.window.window.setFrame(NSMakeRect(left, bottom - step, width, start + step), display = true)
+                assertTrue(height() != was, "$step: the height changed")
+                assertTrue(placings > before, "$step: the scene placed the view during the resize")
+                fun top() = view.superview!!.frame.useContents { height() - origin.y - size.height }
+                assertEquals(SLOT_Y.toDouble(), top(), 0.01, "$step: from the top, at once")
+                turn(0.2)
+                assertEquals(SLOT_Y.toDouble(), top(), 0.01, "$step: from the top, a while later")
+            }
+        }
+    }
+
     @Test
     fun a_web_view_is_placed_and_cut_by_a_hole_like_any_view() = withSlot { f, _ ->
         // The webview host's §9 placement probe (extended/window/docs/webview-host.md): a
@@ -683,6 +730,7 @@ class NativeViewSlotTest {
                 check(begun.elapsedNow().inWholeSeconds < 20) { "the web view did not load" }
                 turn(0.05)
             }
+            val loadedAfter = begun.elapsedNow().inWholeMilliseconds
             assertTrue(f.views.attach(2, web.handle), "the web view's handle is a view a slot takes")
             f.views.setFrameAndVisibleRegion(
                 2, f.px(SLOT_X), f.px(SLOT_Y), f.px(SLOT_W), f.px(SLOT_H),
@@ -692,7 +740,10 @@ class NativeViewSlotTest {
             f.views.setVisible(2, true)
             turn(0.5)
             val image = f.image() ?: return@withSlot println("native view: no image of the window to look at")
-            assertEquals('V', image.at(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10), "the page")
+            assertEquals(
+                'V', image.at(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10),
+                "the page, loaded after $loadedAfter ms, is ${image.colourAt(SLOT_X + SLOT_W - 10, SLOT_Y + SLOT_H - 10)}",
+            )
             assertEquals('S', image.at(SLOT_X + 40, SLOT_Y + 30), "the scene through the hole")
             assertEquals('S', image.at(SLOT_X + SLOT_W + 4, SLOT_Y + 20), "the scene beside the view")
         } finally {

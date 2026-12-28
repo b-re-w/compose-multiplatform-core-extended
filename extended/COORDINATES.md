@@ -41,7 +41,9 @@ thisisthepy/compose-multiplatform-extended all publish as `<Compose Multiplatfor
 today `1.13.0-ext.1`.
 
 - `N` counts this fork's releases on that Compose, from 1. A release raises it everywhere in
-  one commit, and the commit is tagged.
+  one commit, and the merge that brings it into `extended` is tagged. The tag alone uploads nothing.
+- `1.13.0-rc01-ext.3` was published to local repositories only. Maven Central goes from
+  `1.13.0-rc01-ext.2` to `1.13.0-ext.1`.
 - A local build that is not a release passes `-Pextended.publication.dev=true` and publishes
   `-ext.<N>-dev`, so it can never shadow the release of the same number in a local repository.
 - A version without the suffix is refused when the build is configured.
@@ -54,7 +56,11 @@ today `1.13.0-ext.1`.
   Material 3 is still an alpha to every check that asks.
 
 `extended/publish-local-all.sh` publishes all of it to the local Maven repository at that
-version, the plugin included.
+version, the plugin included. It does so only from the commit tagged `v<version>`, because any other
+build would replace the release in the local repository, or be taken for it, under the same number:
+such a build is published with `--dev`. The "Extended publish local" workflow passes `--dev` by
+itself then. `extended/released-version.sh <version>` says which case it is, from the tags of the
+fork's own repository.
 
 `1.11.1-ext.1` and `1.11.1-ext.2` cannot be used from Gradle or Amper through a library's
 root (`org.thisisthepy.compose.runtime:runtime` and the like). Their POMs on Maven Central
@@ -154,9 +160,9 @@ each module's directory named as its artifact.
   klibs do not answer to (see "What it costs").
 
 Every module is published for `jvm`, `android`, `iosArm64`, `iosSimulatorArm64`, `macosArm64`,
-`linuxX64` and `wasmJs`, Amper's way: the root `<artifact>` and one component per target,
+`linuxX64`, `linuxArm64`, `mingwX64` and `wasmJs`, Amper's way: the root `<artifact>` and one component per target,
 `<artifact>-jvm`, `-android` (an aar), `-iosarm64`, `-iossimulatorarm64`, `-macosarm64`,
-`-linuxx64` and `-wasmjs`. A consumer names the root. `extended/publish/check_targets.py
+`-linuxx64`, `-linuxarm64`, `-mingwx64` and `-wasmjs`. A consumer names the root. `extended/publish/check_targets.py
 --amper-project extended/design-systems` reads the platforms from each module.yaml and fails
 the publish workflow when one of them is missing from the bundle.
 
@@ -170,6 +176,7 @@ the publish workflow when one of them is missing from the bundle.
 | `designsystem-gnome/` | GNOME 50 (Adwaita) | `org.thisisthepy.compose.designsystem:designsystem-gnome:1.13.0-ext.1` |
 | `designsystem-breeze/` | KDE Breeze | `org.thisisthepy.compose.designsystem:designsystem-breeze:1.13.0-ext.1` |
 | `designsystem-deepin/` | Deepin (DDE) | `org.thisisthepy.compose.designsystem:designsystem-deepin:1.13.0-ext.1` |
+| `designsystem-adaptive/` | the layer above them: picks a system for the platform | `org.thisisthepy.compose.designsystem:designsystem-adaptive:1.13.0-ext.1` |
 
 ## What is not renamed, and why
 

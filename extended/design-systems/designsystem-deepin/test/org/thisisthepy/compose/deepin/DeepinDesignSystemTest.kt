@@ -1,10 +1,13 @@
 package org.thisisthepy.compose.deepin
 
+import org.thisisthepy.compose.designsystem.ButtonStyle
 import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
 import org.thisisthepy.compose.designsystem.DesignSystem
+import org.thisisthepy.compose.designsystem.PressLook
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
+import org.thisisthepy.compose.designsystem.SystemTheme
 import org.thisisthepy.compose.designsystem.TypeRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -63,13 +66,26 @@ class DeepinDesignSystemTest {
                     style.content.alpha > 0f,
                     "a $variant button would draw invisible text in the ${schemeName(system)} scheme",
                 )
-                val resting = listOf(style.container, style.content, style.border)
-                val pressed = listOf(style.pressedContainer, style.pressedContent, style.pressedBorder)
+                assertTrue(style.pressedContentAlpha > 0f, "a pressed $variant button loses its label")
+            }
+        }
+    }
+
+    /**
+     * What a press changes is two things: the colours of the button's own style, and the shrink
+     * and tint every pressed surface gets. A plain button here has no colours to change, so for
+     * it the second one is the whole answer, and this holds both.
+     */
+    @Test
+    fun fr14_pressing_any_button_can_be_seen() {
+        for (system in schemes) {
+            assertEquals(PressLook.ScaleAndTint, system.rules.press(SystemTheme(system)))
+            for (variant in ButtonVariant.entries - ButtonVariant.Text) {
+                val style = system.button(variant)
                 assertNotEquals(
-                    resting,
-                    pressed,
-                    "a $variant button looks the same pressed as it does at rest, so a click " +
-                        "would give no feedback",
+                    listOf(style.container, style.borderColor),
+                    listOf(style.pressedContainer, style.pressedBorderColor),
+                    "a $variant button keeps its colours while it is held in the ${schemeName(system)} scheme",
                 )
             }
         }
@@ -110,9 +126,8 @@ class DeepinDesignSystemTest {
                     "container" to style.container,
                     "pressed container" to style.pressedContainer,
                     "ink" to style.content,
-                    "pressed ink" to style.pressedContent,
-                    "line" to style.border,
-                    "pressed line" to style.pressedBorder,
+                    "line" to style.borderColor,
+                    "pressed line" to style.pressedBorderColor,
                 )
                 for ((name, paint) in paints) {
                     assertNotEquals(
@@ -127,3 +142,5 @@ class DeepinDesignSystemTest {
 
     private fun schemeName(system: DesignSystem): String = if (system.isDark) "dark" else "light"
 }
+
+private fun DesignSystem.button(variant: ButtonVariant): ButtonStyle = rules.button(variant, SystemTheme(this))

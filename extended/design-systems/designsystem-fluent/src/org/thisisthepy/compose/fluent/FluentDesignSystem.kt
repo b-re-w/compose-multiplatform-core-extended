@@ -1,27 +1,20 @@
 package org.thisisthepy.compose.fluent
 
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.thisisthepy.compose.designsystem.BadgePlacement
-import org.thisisthepy.compose.designsystem.BadgeStyle
-import org.thisisthepy.compose.designsystem.ButtonStyle
-import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ComponentRules
 import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ElevationStyle
-import org.thisisthepy.compose.designsystem.Motion
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.TypeRole
@@ -56,6 +49,8 @@ class FluentDesignSystem private constructor(
 
     override val id: DesignSystemId = DesignSystemId.Fluent
 
+    override val rules: ComponentRules get() = FluentRules
+
     override fun color(role: ColorRole): Color = when (role) {
         ColorRole.Primary -> palette.accent
         ColorRole.OnPrimary -> palette.onAccent
@@ -72,7 +67,7 @@ class FluentDesignSystem private constructor(
         ColorRole.Error -> palette.danger
         ColorRole.OnError -> palette.onDanger
         // A card sits on the solid background base, one layer lighter than the canvas.
-        ColorRole.SurfaceContainer -> palette.background1
+        ColorRole.SurfaceContainer -> palette.card
         ColorRole.Tertiary -> palette.accentTertiary
         ColorRole.OnTertiary -> palette.onAccentTertiary
         ColorRole.PrimaryContainer -> palette.accentContainer
@@ -81,7 +76,7 @@ class FluentDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> palette.onAccentSecondaryContainer
         ColorRole.TertiaryContainer -> palette.accentTertiaryContainer
         ColorRole.OnTertiaryContainer -> palette.onAccentTertiaryContainer
-        // Code colours, the same values the renderer's token table holds.
+        // Code colours, the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword,
         ColorRole.SyntaxString,
         ColorRole.SyntaxComment,
@@ -119,197 +114,52 @@ class FluentDesignSystem private constructor(
      * and the generic monospaced family and let the platform choose.
      */
     override fun type(role: TypeRole): TextStyle = when (role) {
-        TypeRole.Display -> style(68.sp, 92.sp, FontWeight.SemiBold)
-        // Fluent's LargeTitle.
-        TypeRole.Headline -> style(32.sp, 40.sp, FontWeight.SemiBold)
+        // LargeTitle. Fluent's Display step is 68sp, which fills a window with one word.
+        TypeRole.Display -> style(40.sp, 52.sp, FontWeight.SemiBold)
         // Title1.
-        TypeRole.Title -> style(24.sp, 32.sp, FontWeight.SemiBold)
+        TypeRole.Headline -> style(28.sp, 36.sp, FontWeight.SemiBold)
         // Title3.
-        TypeRole.Subtitle -> style(20.sp, 28.sp, FontWeight.SemiBold)
+        TypeRole.Title -> style(20.sp, 28.sp, FontWeight.SemiBold)
+        // Subtitle2.
+        TypeRole.Subtitle -> style(16.sp, 22.sp, FontWeight.SemiBold)
         // Body1, Fluent's default text, and the strong weight of the same step. Fluent
         // does carry a distinct bold body step, which is why this role exists at all.
         TypeRole.Body -> style(14.sp, 20.sp, FontWeight.Normal)
         TypeRole.BodyStrong -> style(14.sp, 20.sp, FontWeight.SemiBold)
-        // Caption1Strong, which is what Fluent labels a control with.
-        TypeRole.Label -> style(12.sp, 16.sp, FontWeight.SemiBold)
-        // Caption1.
+        // Caption1, both as a label and as a caption: Fluent tells them apart by colour.
+        TypeRole.Label -> style(12.sp, 16.sp, FontWeight.Normal)
         TypeRole.Caption -> style(12.sp, 16.sp, FontWeight.Normal)
-        // Fluent names no monospaced step in the ramp. Body1's metrics with a monospaced
-        // family keeps code inline with the text around it.
-        TypeRole.Mono -> style(14.sp, 20.sp, FontWeight.Normal, FontFamily.Monospace)
+        // Fluent names no monospaced step in the ramp. One size under Body1 is where a
+        // monospaced face looks as large as the text around it.
+        TypeRole.Mono -> style(13.sp, 18.sp, FontWeight.Normal, FontFamily.Monospace)
     }
 
     /**
-     * Fluent publishes four corner radii (2, 4, 6 and 8dp) plus circular, and this ladder
-     * has six steps, so one role has to sit between two published values. Small takes
-     * 4dp, the radius Fluent gives every standard control, because that is the one a
-     * button and a text field reach for and the one that has to be exact.
+     * Windows rounds a control at 4dp and a flyout, a card or a dialog at 8dp. Those two are
+     * Medium and Large, and the steps under them are for the parts inside a control.
      */
     override fun shape(role: ShapeRole): Shape = when (role) {
         ShapeRole.None -> RectangleShape
         ShapeRole.ExtraSmall -> RoundedCornerShape(2.dp)
-        ShapeRole.Small -> RoundedCornerShape(4.dp)
-        ShapeRole.Medium -> RoundedCornerShape(6.dp)
+        ShapeRole.Small -> RoundedCornerShape(3.dp)
+        ShapeRole.Medium -> RoundedCornerShape(4.dp)
         ShapeRole.Large -> RoundedCornerShape(8.dp)
         // Fluent expresses circular as a radius large enough to always clip to a pill.
-        ShapeRole.Full -> CircleShape
+        ShapeRole.Full -> RoundedCornerShape(percent = 50)
     }
 
-    /**
-     * Fluent's spacing ramp, which is denser than Material's 4dp grid in the middle:
-     * where Material pads a card at 16dp, Fluent pads at 12dp.
-     */
+    /** Fluent's spacing ramp, which is far denser than Material's: a Windows window is full. */
     override fun space(role: SpaceRole): Dp = when (role) {
         SpaceRole.None -> 0.dp
-        SpaceRole.Xs -> 4.dp
-        SpaceRole.Sm -> 8.dp
-        SpaceRole.Md -> 12.dp
-        SpaceRole.Lg -> 16.dp
-        SpaceRole.Xl -> 24.dp
+        SpaceRole.Xs -> 2.dp
+        SpaceRole.Sm -> 4.dp
+        SpaceRole.Md -> 8.dp
+        SpaceRole.Lg -> 12.dp
+        SpaceRole.Xl -> 20.dp
         SpaceRole.Xxl -> 32.dp
     }
 
-    /**
-     * Fluent raises a surface with a shadow and a lit top edge, and leaves its colour
-     * alone. There is no tone overlay: a raised Fluent card is the same fill as a flat
-     * one, which is why a Fluent dialog over a Fluent page reads as a separate slab
-     * rather than as a paler patch.
-     */
-    override fun elevation(elevation: Dp, base: Color): ElevationStyle = ElevationStyle(
-        surface = base,
-        shadowElevation = fluentShadowStep(elevation),
-        shadowColor = palette.shadowColor,
-        strokeTop = if (elevation > 0.dp) palette.strokeTop else null,
-    )
-
-    /**
-     * Fluent's four button weights, under this project's neutral variant names.
-     *
-     * Accent is the single emphasised action. Standard is the neutral filled button with
-     * its hairline stroke, which is what most Fluent buttons are. Outlined drops the fill
-     * and keeps the stroke, for a button over content that should show through. Subtle
-     * drops both and is Fluent's name for a toolbar or command bar button.
-     */
-    override fun button(variant: ButtonVariant): ButtonStyle = when (variant) {
-        ButtonVariant.Filled -> ButtonStyle(
-            container = palette.accent,
-            content = palette.onAccent,
-            border = null,
-            borderWidth = 0.dp,
-            shape = ShapeRole.Small,
-            pressedContainer = palette.accentPressed,
-            pressedContent = palette.onAccent,
-            pressedBorder = null,
-            ripple = false,
-        )
-        ButtonVariant.Tonal, ButtonVariant.Operator -> ButtonStyle(
-            container = palette.background1,
-            content = palette.foreground1,
-            // A Fluent standard button always carries its stroke. Without it the button
-            // disappears into a card of the same fill.
-            border = palette.stroke1,
-            borderWidth = 1.dp,
-            shape = ShapeRole.Small,
-            pressedContainer = palette.backgroundPressed,
-            // Fluent dims the label as well as the fill on press.
-            pressedContent = palette.foreground2,
-            pressedBorder = palette.stroke1,
-            ripple = false,
-        )
-        // A digit: the standard button, a step brighter than the standard fill in dark.
-        // Light has no brighter step than white, so the function key takes the step there.
-        ButtonVariant.Neutral -> neutralKey(
-            if (isDark) lerp(palette.background1, Color.White, NEUTRAL_LIFT) else palette.background1,
-        )
-        // A function key: the standard fill in dark, and in light a step from the white
-        // standard fill towards the page.
-        ButtonVariant.NeutralSecondary -> neutralKey(
-            if (isDark) palette.background1 else lerp(palette.background1, palette.canvas, NEUTRAL_SETTLE),
-        )
-        ButtonVariant.Outlined -> ButtonStyle(
-            container = Color.Transparent,
-            content = palette.foreground1,
-            border = palette.stroke1,
-            borderWidth = 1.dp,
-            shape = ShapeRole.Small,
-            pressedContainer = palette.backgroundPressed,
-            pressedContent = palette.foreground2,
-            pressedBorder = palette.stroke1,
-            ripple = false,
-        )
-        ButtonVariant.Text -> ButtonStyle(
-            container = Color.Transparent,
-            content = palette.foreground1,
-            border = null,
-            borderWidth = 0.dp,
-            shape = ShapeRole.Small,
-            pressedContainer = palette.backgroundPressed,
-            pressedContent = palette.foreground2,
-            pressedBorder = null,
-            ripple = false,
-        )
-    }
-
-    /** A standard button, with its stroke, filled with [container] and no accent anywhere. */
-    private fun neutralKey(container: Color): ButtonStyle = ButtonStyle(
-        container = container,
-        content = palette.foreground1,
-        border = palette.stroke1,
-        borderWidth = 1.dp,
-        shape = ShapeRole.Small,
-        pressedContainer = palette.backgroundPressed,
-        pressedContent = palette.foreground2,
-        pressedBorder = palette.stroke1,
-        ripple = false,
-    )
-
-    /**
-     * Fluent's fast duration for the press and its normal duration for the release, on
-     * the decelerating curve it uses when something settles into place. Pressing should
-     * feel immediate; letting go is allowed to be seen.
-     */
-    override val motion: Motion = Motion(
-        pressMillis = 100,
-        releaseMillis = 150,
-        easing = androidx.compose.animation.core.CubicBezierEasing(0.1f, 0.9f, 0.2f, 1f),
-    )
-
-    /** WinUI's `SplitView`: a 320 pane and a one pixel divider stroke. */
-    override fun splitPane(width: org.thisisthepy.compose.designsystem.WidthClass): org.thisisthepy.compose.designsystem.SplitPaneStyle =
-        super.splitPane(width).copy(
-            defaultWidth = 320.dp,
-            maxWidth = 480.dp,
-            sideBackground = color(ColorRole.Background),
-        )
-
-    /** Fluent's `CounterBadge`: a round counter over the corner whose overflow count is 99. */
-    override fun badge(): BadgeStyle = BadgeStyle(
-        placement = BadgePlacement.Overlap,
-        maxCount = 99,
-        container = color(ColorRole.Error),
-        content = color(ColorRole.OnError),
-        height = 20.dp,
-        dotSize = 8.dp,
-        horizontalPadding = 6.dp,
-        shape = ShapeRole.Full,
-        labelSize = 12.sp,
-        ring = null,
-        ringWidth = 0.dp,
-    )
-
-    /** VS Code: a frame round the current line instead of a fill, and a squiggle for a problem. */
-    override fun codeEditor(): org.thisisthepy.compose.designsystem.CodeEditorStyle = super.codeEditor().copy(
-        currentLine = androidx.compose.ui.graphics.Color.Transparent,
-        currentLineBorder = color(ColorRole.OutlineVariant),
-    )
-
     companion object {
-        /** How far a digit key's fill is lifted towards white above the standard fill in dark. */
-        private const val NEUTRAL_LIFT = 0.06f
-
-        /** How far a function key's fill settles from a white standard fill towards the page. */
-        private const val NEUTRAL_SETTLE = 0.5f
-
         val Light: FluentDesignSystem = FluentDesignSystem(FluentPalette.Light, isDark = false)
         val Dark: FluentDesignSystem = FluentDesignSystem(FluentPalette.Dark, isDark = true)
     }
@@ -331,24 +181,9 @@ private fun style(
 )
 
 /**
- * The nearest of Fluent's published shadow depths.
- *
- * Fluent does not accept an arbitrary height the way Material does. It names six depths
- * (2, 4, 8, 16, 28 and 64), each a specific pair of shadow layers, and a control is at
- * one of them. Rounding an arbitrary dp to the nearest named depth keeps the contract's
- * single dp argument usable without inventing shadows Fluent never specified.
- */
-internal fun fluentShadowStep(elevation: Dp): Dp {
-    if (elevation <= 0.dp) return 0.dp
-    return FluentShadowDepths.minBy { kotlin.math.abs(it.value - elevation.value) }
-}
-
-private val FluentShadowDepths = listOf(2.dp, 4.dp, 8.dp, 16.dp, 28.dp, 64.dp)
-
-/**
  * The code colours, read from VS Code's Light+ and Dark+ (microsoft/vscode,
  * extensions/theme-defaults/themes) with its default diff highlights from editorColors.ts
- * resolved over the panel. The same values as the renderer's token table, so a code block
+ * resolved over the panel. The same values as compose-rust's token table, so a code block
  * reads the same through either.
  */
 private val LIGHT_CODE: Map<ColorRole, Color> = mapOf(

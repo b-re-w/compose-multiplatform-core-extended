@@ -1,18 +1,33 @@
 # Design systems
 
-Design systems for Compose Multiplatform, as a standalone Amper project: six component
-systems, and the Liquid Glass material that makes the seventh, Apple's current look:
+Design systems for Compose Multiplatform, as a standalone Amper project: seven systems, each
+in a module of its own, over one shared contract:
 
 | Module | What it is | Maven coordinates |
 |---|---|---|
-| `designsystem` | The contract every system speaks: colour roles, styles and the `DesignSystem` interface | `org.thisisthepy.compose.designsystem:designsystem` |
-| `designsystem-liquid-glass` | The Liquid Glass material: concentric shapes, glass fills, contrast and reduced transparency | `org.thisisthepy.compose.designsystem:designsystem-liquid-glass` |
+| `designsystem` | The contract every system speaks: roles, `DesignSystem` (the tokens), `ComponentRules` (how each control looks) and `DesignTheme` (what the rules read) | `org.thisisthepy.compose.designsystem:designsystem` |
+| `designsystem-liquid-glass` | Liquid Glass, Apple's current look, and its material: concentric shapes, glass fills, contrast and reduced transparency | `org.thisisthepy.compose.designsystem:designsystem-liquid-glass` |
 | `designsystem-material3` | Material 3, delegating to `androidx.compose.material3` | `org.thisisthepy.compose.designsystem:designsystem-material3` |
 | `designsystem-cupertino` | Cupertino (iOS), implemented here | `org.thisisthepy.compose.designsystem:designsystem-cupertino` |
 | `designsystem-fluent` | Fluent 2, implemented here | `org.thisisthepy.compose.designsystem:designsystem-fluent` |
 | `designsystem-gnome` | GNOME 50 (Adwaita) | `org.thisisthepy.compose.designsystem:designsystem-gnome` |
 | `designsystem-breeze` | KDE Breeze | `org.thisisthepy.compose.designsystem:designsystem-breeze` |
 | `designsystem-deepin` | Deepin (DDE) | `org.thisisthepy.compose.designsystem:designsystem-deepin` |
+| `designsystem-adaptive` | The layer above them: picks a system for the platform | `org.thisisthepy.compose.designsystem:designsystem-adaptive` |
+
+## How a system is put together
+
+A `DesignSystem` is one scheme's tokens (`color`, `type`, `shape`, `space`) and its `rules`. A
+`ComponentRules` answers how a button, a field, a sheet or a code editor looks, and reads every
+value through the `DesignTheme` it is given. `SystemTheme(system)` is that theme for a system as it
+stands, with the platform, the window's width and an application's own colours where there are
+some:
+
+    val theme = SystemTheme(FluentDesignSystem.Dark, platform = HostPlatform.Windows)
+    val button = theme.rules.button(ButtonVariant.Filled, theme)
+
+A toolkit that resolves its own themes implements `DesignTheme` instead, so the same rules draw
+from its tokens.
 
 Each directory is named as its artifact (`project.yaml` says why). The Kotlin packages are
 unchanged (`org.thisisthepy.compose.designsystem`, `org.thisisthepy.compose.material3` and so on).
@@ -34,9 +49,9 @@ that would make it do so: that is what lets it be published on its own.
 
 Every module is published to Maven Central with the rest of this fork, on its one version line
 (`1.11.1-ext.N`, the version in the root `gradle.properties`), for `jvm`, `android`, `iosArm64`,
-`iosSimulatorArm64`, `macosArm64`, `linuxX64`, `mingwX64` and `wasmJs`. A consumer names the root; each target
+`iosSimulatorArm64`, `macosArm64`, `linuxX64`, `linuxArm64`, `mingwX64` and `wasmJs`. A consumer names the root; each target
 finds its own component (`<artifact>-jvm`, `-android`, `-iosarm64`, `-iossimulatorarm64`,
-`-macosarm64`, `-linuxx64`, `-mingwx64`, `-wasmjs`) through the root's Gradle module metadata:
+`-macosarm64`, `-linuxx64`, `-linuxarm64`, `-mingwx64`, `-wasmjs`) through the root's Gradle module metadata:
 
     implementation("org.thisisthepy.compose.designsystem:designsystem-material3:1.11.1-ext.N")
 
@@ -57,7 +72,8 @@ The project carries its own Amper wrapper, so a JDK is all it needs. From this d
     ./kotlin build                      # every platform the host can build
     ./kotlin test -p jvm                # tests on the JVM
     ./kotlin build -p iosSimulatorArm64 # one platform: jvm, android, iosArm64,
-                                        # iosSimulatorArm64, macosArm64, linuxX64, mingwX64 or wasmJs
+                                        # iosSimulatorArm64, macosArm64, linuxX64,
+                                        # linuxArm64, mingwX64 or wasmJs
 
 On Windows use `kotlin.bat`. The Gradle build at the root of this repository does not see
 this project, and this project does not see it.
@@ -69,7 +85,7 @@ runs the tests on each change under this directory.
 
 ## Coming next
 
-The packages are the ones the project had in compose-rust, and each system is a single module. The package rename to the final
-`org.thisisthepy.compose.*` layout and the two-layer split (one component library per
-system, with an adaptive layer above them that picks one) come with
-[darkpyonix/compose-rust#39](https://github.com/darkpyonix/compose-rust/issues/39).
+The neutral components of the adaptive layer beyond the button, the text, the surface and the
+divider come with
+[darkpyonix/compose-rust#39](https://github.com/darkpyonix/compose-rust/issues/39), which also
+moves compose-rust's renderer onto these modules.

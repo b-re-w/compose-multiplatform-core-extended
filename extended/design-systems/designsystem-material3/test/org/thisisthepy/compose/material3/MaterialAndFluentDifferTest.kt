@@ -1,19 +1,21 @@
 package org.thisisthepy.compose.material3
 
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.unit.dp
 import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
 import org.thisisthepy.compose.designsystem.DesignSystem
+import org.thisisthepy.compose.designsystem.PressLook
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
+import org.thisisthepy.compose.designsystem.SystemTheme
 import org.thisisthepy.compose.designsystem.TypeRole
 import org.thisisthepy.compose.fluent.FluentDesignSystem
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -103,35 +105,33 @@ class MaterialAndFluentDifferTest {
             assertNotEquals(
                 material.space(SpaceRole.Md),
                 fluent.space(SpaceRole.Md),
-                "Material pads at its 16dp body margin, Fluent at 12dp",
+                "Material pads at its 16dp body margin, Fluent at 8dp",
             )
         }
     }
 
     @Test
-    fun fr13_material_tints_a_raised_surface_and_fluent_lights_its_top_edge_instead() {
+    fun fr13_material_tints_a_raised_surface_and_fluent_leaves_its_colour_alone() {
+        fun raise(system: DesignSystem, tinted: Boolean) =
+            system.rules.elevation(Modifier, 8.dp, RectangleShape, SystemTheme(system), tinted)
         for ((material, fluent) in pairs) {
-            val base = Color(0xFF808080)
-            val raisedByMaterial = material.elevation(8.dp, base)
-            val raisedByFluent = fluent.elevation(8.dp, base)
-
-            assertNotEquals(base, raisedByMaterial.surface, "Material raises by tinting")
-            assertEquals(base, raisedByFluent.surface, "Fluent leaves the fill alone")
-            assertNull(raisedByMaterial.strokeTop)
-            assertNotNull(raisedByFluent.strokeTop)
-            assertNotEquals(raisedByMaterial.shadowColor, raisedByFluent.shadowColor)
+            assertNotEquals(raise(material, tinted = false), raise(material, tinted = true), "Material raises by tinting")
+            assertEquals(raise(fluent, tinted = false), raise(fluent, tinted = true), "Fluent leaves the fill alone")
+            assertNotEquals(raise(material, tinted = false), raise(fluent, tinted = false), "Fluent adds a hairline")
         }
     }
 
     @Test
     fun fr14_a_material_button_ripples_and_is_a_pill_while_a_fluent_one_does_neither() {
         for ((material, fluent) in pairs) {
+            assertTrue(material.rules.press(SystemTheme(material)) is PressLook.Ripple)
+            assertEquals(PressLook.ScaleAndTint, fluent.rules.press(SystemTheme(fluent)))
             for (variant in ButtonVariant.entries) {
-                val m = material.button(variant)
-                val f = fluent.button(variant)
-                assertTrue(m.ripple, "$variant should ripple in Material")
-                assertTrue(!f.ripple, "$variant should not ripple in Fluent")
-                assertNotEquals(m.shape, f.shape, "$variant has the same corner in both")
+                assertNotEquals(
+                    material.button(variant).shape,
+                    fluent.button(variant).shape,
+                    "$variant has the same corner in both",
+                )
             }
         }
     }
@@ -142,16 +142,16 @@ class MaterialAndFluentDifferTest {
             val tonal = material.button(ButtonVariant.Tonal)
             val standard = fluent.button(ButtonVariant.Tonal)
             assertNotEquals(tonal.container, standard.container)
-            assertNull(tonal.border, "Material's tonal button is a fill with no stroke")
-            assertNotNull(standard.border, "Fluent's standard button is a fill with a stroke")
+            assertEquals(0.dp, tonal.borderWidth, "Material's tonal button is a fill with no stroke")
+            assertEquals(1.dp, standard.borderWidth, "Fluent's standard button is a fill with a stroke")
         }
     }
 
     @Test
     fun fr14_the_two_systems_settle_at_different_speeds() {
         for ((material, fluent) in pairs) {
-            assertNotEquals(material.motion.releaseMillis, fluent.motion.releaseMillis)
-            assertNotEquals(material.motion.easing.transform(0.5f), fluent.motion.easing.transform(0.5f))
+            assertNotEquals(material.rules.motion.releaseMillis, fluent.rules.motion.releaseMillis)
+            assertNotEquals(material.rules.motion.easing.transform(0.5f), fluent.rules.motion.easing.transform(0.5f))
         }
     }
 

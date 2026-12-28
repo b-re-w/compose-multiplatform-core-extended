@@ -17,6 +17,7 @@ import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.CaretBlink
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import kotlinx.cinterop.CPointed
@@ -56,8 +57,8 @@ import platform.AppKit.NSDraggingInfoProtocol
 import platform.AppKit.NSEvent
 import platform.AppKit.NSEventModifierFlagControl
 import platform.AppKit.NSEventTypeLeftMouseDown
-import platform.AppKit.NSFilenamesPboardType
 import platform.AppKit.NSMenu
+import platform.AppKit.NSPasteboardTypeFileURL
 import platform.AppKit.NSTextInputClientProtocol
 import platform.AppKit.NSToolbar
 import platform.AppKit.NSTrackingActiveAlways
@@ -350,12 +351,17 @@ class MacosWindow(
     fun close() {
         if (closed) return
         closed = true
+        forgetTitleBarButtons()
         host = null
         scrollGesture.clear()
         clock.close()
         metal.close()
         window.delegate = null
+        // The run loop draws a closing window's fade. This may be the last thing the application
+        // does with a loop, so the window goes at once and does not wait for one.
+        window.animationBehavior = platform.AppKit.NSWindowAnimationBehaviorNone
         window.close()
+        platform.QuartzCore.CATransaction.flush()
     }
 
     /** Hears every element list the reader is given, the whole list, each time it changes. */
@@ -411,19 +417,51 @@ class MacosWindow(
     /** Decides when Skia's GPU cache is emptied once the window stops drawing; see [IdleGpuPurge]. */
     internal var idlePurge = IdleGpuPurge()
 
+    /**
+     * Whether the frame [onFrameDrawn] is told of now shows a text caret going on or off.
+     * Such a frame does not count as the window drawing: a field with the focus draws one
+     * twice a second, and a window that waits to be still before it gives memory back would
+     * wait for as long as the field has the focus. Anything else that moves draws frames
+     * between the blinks, and those count.
+     */
+    var frameWasCaretBlink = false
+        private set
+
+    // The blinks up to the last frame: a frame after a new one is the frame that shows it.
+    private var blinksDrawn = CaretBlink.count
+
     /** A frame reached the layer, by either way of drawing one. */
     internal fun frameDrawn() {
-        idlePurge.frameDrawn(uptimeNanos())
+        val blinks = CaretBlink.count
+        frameWasCaretBlink = blinks != blinksDrawn
+        blinksDrawn = blinks
+        if (!frameWasCaretBlink) idlePurge.frameDrawn(uptimeNanos())
     }
 
     /**
-     * Empties Skia's GPU cache if the window has drawn nothing for [IdleGpuPurge.IDLE_PURGE_SECONDS].
-     * Asked on every pump turn, which the loop takes anyway; it draws nothing and asks for
-     * nothing, so an idle window stays idle.
+     * Gives back what a window that has drawn nothing for [IdleGpuPurge.IDLE_PURGE_SECONDS] need
+     * not hold. Asked on every pump turn, which the loop takes anyway.
+     *
+     * The first time after a new size, the drawable is fitted to the window
+     * ([MetalSurface.fitToWindow]), which takes one frame. Skia's GPU cache waits for the next
+     * rest, because that frame fills it again. With the drawable already fitted the cache is
+     * emptied, and that draws nothing and asks for nothing, so an idle window stays idle.
+     *
+     * Never while the pointer holds an edge: a hand that rests there has not finished, and its
+     * next move would take a rounded drawable again.
      */
     internal fun purgeIfIdle() {
-        if (closed) return
-        if (idlePurge.shouldPurge(uptimeNanos())) metal.purgeGpuResources()
+        if (closed || view.inLiveResize) return
+        val now = uptimeNanos()
+        if (!idlePurge.shouldPurge(now)) return
+        if (metal.fitToWindow()) {
+            // Counted as drawing here and not left to the frame: one that shows a caret's blink
+            // as well does not count, and the cache would then be kept.
+            idlePurge.frameDrawn(now)
+            requestFrame()
+        } else {
+            metal.purgeGpuResources()
+        }
     }
 
     fun measure(): WindowMeasurement {
@@ -437,12 +475,34 @@ class MacosWindow(
 
     val caption = mutableStateOf(WindowCaption.None)
 
+    private val titleBarButtons: MacosTitleBarButtons by lazy { MacosTitleBarButtons(window) }
+    private var titleBarHeightAsked: Double? = null
+
+    /**
+     * Centres the window buttons in a bar of [points] and makes [caption] that high, or gives both
+     * back to the system for null. Held between 28 points and the system's own bar. A window that
+     * keeps the system's title bar ignores it. Given before the window opens, it opens that way.
+     */
+    fun setTitleBarHeight(points: Double?) {
+        if (closed || !chrome.fullSizeContentView || (points == null && titleBarHeightAsked == null)) return
+        titleBarHeightAsked = points
+        // Before it opens the window has no toolbar, so its bar is not the one to centre in yet.
+        if (!windowInitialized) return
+        titleBarButtons.follow(points)
+        measureCaption()
+    }
+
+    private fun forgetTitleBarButtons() {
+        if (titleBarHeightAsked != null) titleBarButtons.stop()
+    }
+
     private var fullScreen = false
     private var windowedToolbarVisibility: Boolean? = null
 
     internal fun beginFullScreen() {
         if (!chrome.fullSizeContentView || fullScreen) return
         fullScreen = true
+        titleBarButtons.fullScreen = true
         // AppKit draws an opaque toolbar band in full screen even when our toolbar is empty
         // and the windowed title bar is transparent. Hide it before AppKit lays out the Space.
         window.toolbar?.let { toolbar ->
@@ -455,6 +515,7 @@ class MacosWindow(
     internal fun endFullScreen() {
         if (!fullScreen) return
         fullScreen = false
+        titleBarButtons.fullScreen = false
         windowedToolbarVisibility?.let { window.toolbar?.visible = it }
         windowedToolbarVisibility = null
         measureCaption()
@@ -478,12 +539,15 @@ class MacosWindow(
         // A frame set without displaying leaves the title bar where it was until the window
         // is next laid out, and the rect with it.
         window.layoutIfNeeded()
+        if (titleBarHeightAsked != null) titleBarButtons.settle()
         val close = window.standardWindowButton(NSWindowCloseButton)
         val zoom = window.standardWindowButton(NSWindowZoomButton)
+        val windowHeight = window.frame.useContents { size.height }
         val measured = macosWindowCaption(
             chrome = chrome,
-            windowHeight = window.frame.useContents { size.height },
-            contentLayoutHeight = window.contentLayoutRect.useContents { size.height },
+            windowHeight = windowHeight,
+            contentLayoutHeight = titleBarButtons.height?.let { windowHeight - it }
+                ?: window.contentLayoutRect.useContents { size.height },
             closeMinX = close?.frame?.useContents { origin.x },
             zoomMaxX = zoom?.frame?.useContents { origin.x + size.width },
             cornerRadius = systemCornerRadius(chrome),
@@ -579,22 +643,27 @@ class MacosWindow(
         NSDraggingDestinationProtocol {
         private var tracking: NSTrackingArea? = null
 
-        // A drag over a native view is that view's: the scene takes files only outside them.
+        private val files = FileDragEvents { onEvent?.invoke(it) }
+
+        // Where the files are in the scene, or null for a drag the scene does not take: one of
+        // something else, or one over a native view, which is that view's.
+        private fun filesAt(sender: NSDraggingInfoProtocol): Offset? =
+            if (slots?.covers(sender.draggingLocation) == true) null
+            else if (!FileDrop.carriesFiles(sender.draggingPasteboard)) null
+            else scenePoint(this, sender.draggingLocation, this.window?.backingScaleFactor ?: 1.0)
+
         override fun draggingEntered(sender: NSDraggingInfoProtocol): NSDragOperation =
-            if (slots?.covers(sender.draggingLocation) == true) NSDragOperationNone
-            else if (FileDrop.carriesFiles(sender.draggingPasteboard)) NSDragOperationCopy
-            else NSDragOperationNone
+            if (files.over(filesAt(sender))) NSDragOperationCopy else NSDragOperationNone
 
         override fun draggingUpdated(sender: NSDraggingInfoProtocol): NSDragOperation =
             draggingEntered(sender)
 
-        override fun performDragOperation(sender: NSDraggingInfoProtocol): Boolean {
-            if (slots?.covers(sender.draggingLocation) == true) return false
-            val paths = FileDrop.paths(sender.draggingPasteboard)
-            if (paths.isEmpty()) return false
-            FileDrop.dropped.value = paths
-            return true
+        override fun draggingExited(sender: NSDraggingInfoProtocol?) {
+            files.over(null)
         }
+
+        override fun performDragOperation(sender: NSDraggingInfoProtocol): Boolean =
+            files.dropped(filesAt(sender), FileDrop.paths(sender.draggingPasteboard))
 
         override fun insertText(string: Any, replacementRange: CValue<NSRange>) {
             marked = ""
@@ -836,18 +905,35 @@ class MacosWindow(
 
         private fun postPointerAt(event: NSEvent, kind: Int, position: Offset, eventButton: Int = 0) {
             if (kind != WindowEvent.POINTER_EXIT) pointerPlaced = true
-            val buttons = WindowEvent.pointerButtons(NSEvent.pressedMouseButtons.toInt(), eventButton)
-            onEvent?.invoke(
-                WindowEvent(
-                    kind = kind,
-                    x = position.x,
-                    y = position.y,
-                    buttons = buttons,
-                    modifiers = event.modifierFlags.toInt(),
-                    keyCode = 0,
-                    codePoint = 0,
-                    text = "",
-                    timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+            val pressed = NSEvent.pressedMouseButtons.toInt()
+            val type = event.type.toLong()
+            // Only a mouse event has a button number, and only this drag needs it.
+            val dragged = if (type == OTHER_DRAGGED) event.buttonNumber.toInt() else 0
+            val given = WindowEvent(
+                kind = kind,
+                x = position.x,
+                y = position.y,
+                buttons = WindowEvent.pointerButtons(heldAtEvent(type, dragged, pressed), eventButton),
+                modifiers = event.modifierFlags.toInt(),
+                keyCode = 0,
+                codePoint = 0,
+                text = "",
+                timeMillis = WindowEvent.timeFromSeconds(event.timestamp),
+            )
+            logPointer(event, pressed, given)
+            onEvent?.invoke(given)
+        }
+
+        private fun logPointer(event: NSEvent, pressed: Int, given: WindowEvent?) {
+            if (!PointerLog.enabled) return
+            PointerLog.line(
+                pointerLogLine(
+                    seconds = event.timestamp,
+                    window = event.windowNumber,
+                    appKitType = event.type.toLong(),
+                    appKitButton = event.buttonNumber,
+                    systemPressed = pressed.toLong(),
+                    given = given,
                 ),
             )
         }
@@ -906,6 +992,7 @@ class MacosWindow(
                     pointerInNativeView = true
                     postPointer(event, WindowEvent.POINTER_EXIT)
                 }
+                logPointer(event, NSEvent.pressedMouseButtons.toInt(), given = null)
                 return
             }
             if (pointerInNativeView) {
@@ -1149,12 +1236,13 @@ class MacosWindow(
         // closing cannot free memory another reference still uses.
         window.releasedWhenClosed = false
         placeWindow()
+        titleBarHeightAsked?.let { titleBarButtons.follow(it) }
         window.makeKeyAndOrderFront(null)
         window.makeFirstResponder(view)
         dispatch_async(dispatch_get_main_queue()) {
             remeasureCaption(0)
         }
-        view.registerForDraggedTypes(listOf(NSFilenamesPboardType))
+        view.registerForDraggedTypes(listOf(NSPasteboardTypeFileURL))
         measureCaption()
         WindowSteps.finished(WindowStep.WindowShown)
     }
@@ -1177,6 +1265,7 @@ class MacosWindow(
 
     internal fun windowClosed() {
         closed = true
+        forgetTitleBarButtons()
         MacosCascade.closed()
     }
 
@@ -1589,6 +1678,28 @@ internal fun eventButtonOfMacButton(buttonNumber: Int): Int = when (buttonNumber
     4 -> WindowEvent.FORWARD_BUTTON
     else -> 0
 }
+
+/**
+ * The buttons held when AppKit's event of [type] happened, from [systemPressed], what the system
+ * has down as the event is read. An application that was busy reads an event late, and by then
+ * the button may have come up or gone down. A plain move is only ever sent with no button down,
+ * and a drag has at least its own ([buttonNumber]), so those two answer for themselves. A scene
+ * told otherwise makes a press or a release of its own, in the wrong place, and drops the real
+ * one as a repeat.
+ */
+internal fun heldAtEvent(type: Long, buttonNumber: Int, systemPressed: Int): Int = when (type) {
+    MOUSE_MOVED -> 0
+    LEFT_DRAGGED -> systemPressed or WindowEvent.PRIMARY_HELD
+    RIGHT_DRAGGED -> systemPressed or WindowEvent.SECONDARY_HELD
+    OTHER_DRAGGED -> if (buttonNumber in 2..4) systemPressed or (1 shl buttonNumber) else systemPressed
+    else -> systemPressed
+}
+
+// NSEventType's numbers.
+private const val MOUSE_MOVED = 5L
+private const val LEFT_DRAGGED = 6L
+private const val RIGHT_DRAGGED = 7L
+private const val OTHER_DRAGGED = 27L
 
 private val CAPTION_RETRY_DELAYS_NANOS = longArrayOf(50_000_000L, 150_000_000L, 300_000_000L)
 
