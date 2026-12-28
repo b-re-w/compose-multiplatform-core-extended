@@ -55,7 +55,7 @@ set -euo pipefail
 # step 4 passes to its build. It is the head of that repository's branch extended, or
 # PLUGIN_BEHIND_REASON says why not (plugin-revision.sh).
 PLUGIN_REPOSITORY="https://github.com/thisisthepy/compose-multiplatform-extended.git"
-PLUGIN_REVISION="2e84f61ebf3448a96ddd5a292163ae65c055d299"
+PLUGIN_REVISION="23d0b822df36472713761805dbe4b6200526fbfb"
 PLUGIN_BEHIND_REASON=""
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
