@@ -17,6 +17,19 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   frames of a resize are drawn into is given back once the window stops changing size.
 - **Fix.** An open popup follows its window's size. `LocalWindowInfo.containerSize` was no state, so
   a popup went on placing itself in the window it opened in until something else composed it again.
+- **Breaking.** `SceneDeclaredElementRoles` and the macOS window's `DeclaredElementRoles` are replaced
+  by `SceneDeclaredElements`, which answers a `DeclaredElement`: the role, states such as open and
+  closed, the text that only repeats them, and the option a combobox points at (compose-rust#59). A
+  declared role now comes before the one Compose names, so a pressable row of a tree is a row and not
+  a button.
+- **Added.** `SceneSemantics.updateForReader` describes a scene only while a reader listens, for a window
+  that is not run by `ComposeWindowHost`. A Windows window says whether it has one
+  (`Win32NativeWindow.accessibilityActive`): something asked UI Automation for its tree.
+- **Fixed.** While no reader listened, the scene kept the tree of every popup that had closed and the id
+  of every layout node that had moved. It keeps neither.
+- **Fixed.** What a reader is told of some controls. A field is no longer named by what is typed in it. A
+  control of several texts is named by all of them. A named region that holds controls is a group, so
+  a reader can go inside. A button inside a button of the same name is told once.
 
 ## 1.13.0-ext.2
 

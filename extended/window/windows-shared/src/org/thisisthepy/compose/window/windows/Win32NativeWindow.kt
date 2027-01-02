@@ -25,6 +25,7 @@ import org.thisisthepy.compose.window.NativeViews
 import org.thisisthepy.compose.window.WindowConfig
 import org.thisisthepy.compose.window.WindowEvent
 import org.thisisthepy.compose.window.WindowMeasurement
+import org.thisisthepy.compose.window.windows.c.dxc_native_accessibility_active
 import org.thisisthepy.compose.window.windows.c.dxc_element
 import org.thisisthepy.compose.window.windows.c.dxc_event
 import org.thisisthepy.compose.window.windows.c.dxc_native_debug_hit_test
@@ -112,6 +113,16 @@ class Win32NativeWindow private constructor(
 
     /** Presents the frame [beginFrame] handed out. Waits for the screen. */
     fun endFrame() = dxc_native_frame_end(queue)
+
+    /**
+     * Whether a reader is there to be told: something asked UI Automation for this window's
+     * tree. While it is false there is no reason to describe the scene ([setAccessibility]).
+     */
+    val accessibilityActive: Boolean
+        get() {
+            dxc_native_window_select(window)
+            return dxc_native_accessibility_active() != 0
+        }
 
     /** The accessibility tree UI Automation answers from, at most [Win32Records.MAX_ELEMENTS]. */
     fun setAccessibility(elements: List<AccessibleElement>) {
