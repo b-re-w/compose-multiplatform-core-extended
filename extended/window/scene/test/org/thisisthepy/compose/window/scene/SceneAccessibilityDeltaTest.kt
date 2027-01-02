@@ -90,7 +90,7 @@ class SceneAccessibilityDeltaTest {
                 Box(Modifier.offset { IntOffset(x.value, 0) }.size(40.dp).semantics { contentDescription = "Moved" })
             }
         }
-        for (change in listOf({}, { x.value = 30 }, { label.value = "Sent" })) {
+        for (change in listOf<() -> Unit>({}, { x.value = 30 }, { label.value = "Sent" })) {
             val before = host.describedNodes
             change()
             host.settle()
