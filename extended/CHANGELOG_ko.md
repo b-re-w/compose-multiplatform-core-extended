@@ -3,7 +3,32 @@
 `compose/` 아래의 upstream 변경 기록은 upstream 의 것입니다. 이 문서는 이 포크가 더한 모듈의 변경을 적습니다.
 영어판은 [CHANGELOG.md](CHANGELOG.md) 입니다.
 
-## 미출시 (1.13.0-ext.2)
+## 미출시
+
+### 창 모듈 (`org.thisisthepy.compose.window`)
+
+- **수정.** Windows 창 하나가 Direct3D 11 장치를 둘이 아니라 하나만 만듭니다(compose-rust#59). D3D11On12 장치는
+  기본 장치를 만들 수 없는 기계를 위한 것인데, 모든 창이 그것까지 만들고 아무도 읽지 않는 래퍼를 그리기
+  텍스처에 둘렀습니다. `DXC_METRICS` 에 장치를 만든 뒤의 줄이 생겨 그 비용을 읽을 수 있습니다.
+- **수정.** 멈춰 있는 Windows 창은 모니터 크기가 아니라 자기 크기만큼 메모리를 가집니다(compose-rust#59). 프레임을
+  그리는 텍스처가 적어도 모니터만 해서, 4K 모니터에서는 창의 크기와 상관없이 33 MB 였고 줄어들지도
+  않았습니다. 이제 창을 따라갑니다. 크기를 바꾸는 동안 쓰는 비트맵은 크기 변경이 멈추면 돌려줍니다.
+- **수정.** 열려 있는 팝업이 창의 크기를 따라갑니다. `LocalWindowInfo.containerSize` 가 상태가 아니어서, 다른 것이
+  팝업을 다시 구성할 때까지 팝업은 열릴 때의 창에 맞춰 자리를 잡았습니다.
+- **호환 깨짐.** `SceneDeclaredElementRoles` 와 macOS 창의 `DeclaredElementRoles` 대신 `SceneDeclaredElements` 를
+  씁니다. `DeclaredElement` 로 역할, 열림과 닫힘 같은 상태, 그것을 되풀이할 뿐인 글자, 콤보박스가 가리키는
+  항목을 답합니다(compose-rust#59). 선언한 역할이 Compose 가 이름 붙인 역할보다 앞섭니다. 그래서 누를 수 있는
+  트리의 줄은 버튼이 아니라 줄입니다.
+- **추가.** `ComposeWindowHost` 로 돌지 않는 창을 위해 `SceneSemantics.updateForReader` 가 생겼습니다. 화면
+  낭독기가 듣는 동안에만 장면을 설명합니다. Windows 창은 UI Automation 으로 트리를 물은 것이 있는지를
+  `Win32NativeWindow.accessibilityActive` 로 알립니다.
+- **수정.** 듣는 낭독기가 없는 동안 장면이 닫힌 팝업의 트리와 움직인 레이아웃 노드의 id 를 모두 붙들고
+  있었습니다. 이제 둘 다 붙들지 않습니다.
+- **수정.** 몇몇 컨트롤이 낭독기에 알려지는 내용이 바르게 되었습니다. 필드의 이름으로 그 안에 친 글자를 쓰지
+  않습니다. 글자가 여럿인 컨트롤은 그 모두가 이름입니다. 컨트롤을 담은 이름 있는 영역은 그룹이라 안으로 들어갈
+  수 있습니다. 이름이 같은 버튼 안의 버튼은 한 번만 알립니다.
+
+## 1.13.0-ext.2
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 

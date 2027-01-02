@@ -152,9 +152,9 @@ class ComposeWindowHost(
     private val fieldMenu = FieldMenuOpener()
     // The menu Compose asked the platform to put up, where its menus are the system's.
     private val systemMenus = SystemMenus()
-    // Described only while a reader is listening: it costs about a third of a frame.
-    private var readerWasListening = false
-    private var size = IntSize.Zero
+    // State, as upstream's own windows have it: a popup places itself by LocalWindowInfo's
+    // container size, and hears of a resize only from a read that composition follows.
+    private var size by mutableStateOf(IntSize.Zero)
     /** The operating system's text size, handed to Compose as `Density.fontScale`. */
     private var textScale = 1f
     private var painted = false
@@ -581,6 +581,7 @@ class ComposeWindowHost(
         sceneMainWork.runPending()
         val fitted = IntSize(widthInPixels, heightInPixels)
         if (current.size != fitted) current.size = fitted
+        size = fitted
         if (scale != null && scale > 0f && (current.density.density != scale || current.density.fontScale != textScale)) {
             current.density = Density(scale, textScale)
             density = scale
@@ -593,24 +594,20 @@ class ComposeWindowHost(
     /**
      * Hands the platform what changed in what a reader is told, while a reader is listening.
      * Only what the scene reported as changed is described again (docs/accessibility-deltas.md),
-     * so a frame that changed nothing a reader is told costs nothing. When a reader starts
-     * listening, every tree is described again, since what changed while nobody listened was
-     * not followed.
+     * so a frame that changed nothing a reader is told costs nothing.
      */
     fun describeForReaders() {
         val listening = platform.accessibilityActive
-        if (!listening) {
-            readerWasListening = false
-            return
+        if (listening) {
+            work.runPending()
+            sceneMainWork.runPending()
         }
-        work.runPending()
-        sceneMainWork.runPending()
-        if (!readerWasListening) semantics.resync()
-        readerWasListening = true
-        if (!semantics.changed) return
-        val update = semantics.update(density) ?: return
+        val update = semantics.updateForReader(listening, density) ?: return
         platform.updateAccessibility(update.changed, update.removed, update.all)
     }
+
+    /** How many changes wait for a reader, which is none while nobody listens. */
+    internal val waitingForReader: Int get() = semantics.waiting
 
     /** The ids of the nodes described since the last call; the first call starts counting. */
     internal fun takeDescribedIds(): List<Int> {

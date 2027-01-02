@@ -193,8 +193,9 @@ void dxc_native_window_title_bar(void *view_pointer, float *out);
 // Kotlin declares them. dxc_native_take_accessibility_argument is real here: the new value of
 // the oldest DXC_EVENT_ACCESSIBILITY_ACTION with SET_VALUE still to be read, for the selected
 // window, as UTF-8 into out, and how many bytes it is; -1 when there is none. When it does
-// not fit in capacity nothing is taken and the answer is the size it needs. The other two
-// answer nothing on this platform.
+// not fit in capacity nothing is taken and the answer is the size it needs.
+// dxc_native_accessibility_active says whether the selected window has a reader: 1 once
+// something asked UI Automation for its tree. The other two answer nothing on this platform.
 int32_t dxc_native_accessibility_active(void);
 int32_t dxc_native_take_accessibility_argument(char *out, int32_t capacity);
 int32_t dxc_native_accessibility_snapshot(char *out, int32_t capacity);

@@ -3,7 +3,35 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
-## Unreleased (1.13.0-ext.2)
+## Unreleased
+
+### Window modules (`org.thisisthepy.compose.window`)
+
+- **Fix.** A Windows window makes one Direct3D 11 device, not two (compose-rust#59). The D3D11On12
+  device is for a machine where the native one cannot be made, and every window made it as well,
+  with a wrapper around its draw texture that nothing read. `DXC_METRICS` has a line after the
+  device, so what it costs can be read.
+- **Fix.** A Windows window at rest holds memory for its own size, not its monitor's
+  (compose-rust#59). The texture a frame is drawn into had at least the monitor's size, 33 MB on a
+  4K monitor for a window of any size, and never shrank. It now follows the window. The bitmap the
+  frames of a resize are drawn into is given back once the window stops changing size.
+- **Fix.** An open popup follows its window's size. `LocalWindowInfo.containerSize` was no state, so
+  a popup went on placing itself in the window it opened in until something else composed it again.
+- **Breaking.** `SceneDeclaredElementRoles` and the macOS window's `DeclaredElementRoles` are replaced
+  by `SceneDeclaredElements`, which answers a `DeclaredElement`: the role, states such as open and
+  closed, the text that only repeats them, and the option a combobox points at (compose-rust#59). A
+  declared role now comes before the one Compose names, so a pressable row of a tree is a row and not
+  a button.
+- **Added.** `SceneSemantics.updateForReader` describes a scene only while a reader listens, for a window
+  that is not run by `ComposeWindowHost`. A Windows window says whether it has one
+  (`Win32NativeWindow.accessibilityActive`): something asked UI Automation for its tree.
+- **Fixed.** While no reader listened, the scene kept the tree of every popup that had closed and the id
+  of every layout node that had moved. It keeps neither.
+- **Fixed.** What a reader is told of some controls. A field is no longer named by what is typed in it. A
+  control of several texts is named by all of them. A named region that holds controls is a group, so
+  a reader can go inside. A button inside a button of the same name is told once.
+
+## 1.13.0-ext.2
 
 ### Window modules (`org.thisisthepy.compose.window`)
 

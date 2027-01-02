@@ -37,8 +37,12 @@ class SceneSemantics(
     private vararg val others: PlatformContext.SemanticsOwnerListener,
 ) : PlatformContext.SemanticsOwnerListener {
     private val trees = LinkedHashMap<SemanticsOwner, OwnerTree>()
-    /** Trees of owners that went away, whose elements the platform has not yet been told are gone. */
-    private val gone = ArrayList<OwnerTree>()
+    /**
+     * Elements of owners that went away, which the platform has not yet been told are gone. Their
+     * ids and not their trees: with no reader listening nothing takes them out, and a tree kept
+     * here would keep all a closed popup showed.
+     */
+    private val gone = ArrayList<Int>()
 
     /** The id of every node described, while a test is counting; null otherwise. */
     internal var describedLog: MutableList<Int>? = null
@@ -52,7 +56,7 @@ class SceneSemantics(
     }
 
     override fun onSemanticsOwnerRemoved(semanticsOwner: SemanticsOwner) {
-        trees.remove(semanticsOwner)?.let { gone += it }
+        trees.remove(semanticsOwner)?.forEachElement { gone += it.id }
         for (other in others) other.onSemanticsOwnerRemoved(semanticsOwner)
     }
 
@@ -62,19 +66,38 @@ class SceneSemantics(
     }
 
     override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) {
-        tree(semanticsOwner).moved += semanticsNodeId
+        // A tree that is described again whole needs no list of what moved in it.
+        tree(semanticsOwner).let { if (!it.stale) it.moved += semanticsNodeId }
         for (other in others) other.onLayoutChange(semanticsOwner, semanticsNodeId)
     }
 
     private fun tree(owner: SemanticsOwner): OwnerTree = trees.getOrPut(owner) { OwnerTree(owner) }
 
     /**
-     * Describes every tree again at the next [update], as when a reader starts listening: what
-     * changed while nobody listened was not followed. The platform still gets only what differs
+     * Describes every tree again at the next [update]. The platform still gets only what differs
      * from what it was last given.
      */
     fun resync() {
-        for (tree in trees.values) tree.stale = true
+        for (tree in trees.values) {
+            tree.stale = true
+            tree.moved.clear()
+        }
+    }
+
+    /** How many layout changes and gone elements are waiting to be told, for a test. */
+    internal val waiting: Int get() = gone.size + trees.values.sumOf { it.moved.size }
+
+    private var wasListening = false
+
+    /**
+     * What to tell the platform after a frame: [update] while a reader is [listening], and nothing,
+     * at no cost, while none is. What changes while nobody listens is not followed, so once one
+     * stops, every tree is described again for the next.
+     */
+    fun updateForReader(listening: Boolean, density: Float): AccessibilityUpdate? {
+        if (!listening && wasListening) resync()
+        wasListening = listening
+        return if (listening && changed) update(density) else null
     }
 
     /**
@@ -85,7 +108,7 @@ class SceneSemantics(
     fun update(density: Float): AccessibilityUpdate? {
         val changed = ArrayList<AccessibleElement>()
         val removed = ArrayList<Int>()
-        for (tree in gone) tree.forEachElement { removed += it.id }
+        removed += gone
         gone.clear()
         // Only a semantics change can move what a combobox points at, and no element differs by it
         // until the option's id is filled in below.
@@ -94,9 +117,9 @@ class SceneSemantics(
         if (changed.isEmpty() && removed.isEmpty() && !said) return null
         val all = ArrayList<AccessibleElement>()
         for (tree in trees.values) tree.forEachElement { all += it }
-        val names = HashMap<Int, String>()
-        for (tree in trees.values) tree.collectActiveOptions(names)
-        pointAtOptions(all, names, changed)
+        val pointing = PointedOptions()
+        for (tree in trees.values) tree.collectPointed(pointing)
+        pointAtOptions(all, pointing, changed)
         if (changed.isEmpty() && removed.isEmpty()) return null
         return AccessibilityUpdate(changed, removed, all)
     }
@@ -105,27 +128,16 @@ class SceneSemantics(
     private var pointedAt: Map<Int, Int> = emptyMap()
 
     /**
-     * Gives every combobox in [all] the id of the option it points at. A state description can
-     * only name the option ([names], by the combobox's id), and the option is often in a popup's
-     * own tree, so it is looked up once every tree is described. A combobox that points at another
+     * Gives every combobox in [all] the id of the option it points at, looked up once every tree is
+     * described: the option is often in a popup's own tree. A combobox that points at another
      * element than before goes into [changed] even when nothing else about it did.
      */
     private fun pointAtOptions(
         all: MutableList<AccessibleElement>,
-        names: Map<Int, String>,
+        pointing: PointedOptions,
         changed: MutableList<AccessibleElement>,
     ) {
-        val now = HashMap<Int, Int>()
-        if (names.isNotEmpty()) {
-            for (index in all.indices) {
-                val name = names[all[index].id] ?: continue
-                val option = optionNamed(all, name)
-                if (option >= 0) {
-                    all[index] = all[index].copy(activeOptionId = option)
-                    now[all[index].id] = option
-                }
-            }
-        }
+        val now = pointing.fillIn(all)
         val moved = (now.keys + pointedAt.keys).filterTo(HashSet()) { now[it] != pointedAt[it] }
         pointedAt = now
         if (now.isEmpty() && moved.isEmpty()) return
@@ -135,28 +147,18 @@ class SceneSemantics(
         all.filterTo(changed) { it.id in ids }
     }
 
-    /** The id of the option called [name], a selected one first where several are, or -1. */
-    private fun optionNamed(elements: List<AccessibleElement>, name: String): Int {
-        val called = elements.filter { it.role == ElementRole.LIST_ITEM && it.label == name }
-        return (called.firstOrNull { it.states and AccessibleState.SELECTED != 0 } ?: called.firstOrNull())?.id ?: -1
-    }
-
     /** Every control a reader is told about, described from scratch; [update] keeps nothing of it. */
     fun describe(density: Float): List<AccessibleElement> {
         val found = ArrayList<AccessibleElement>()
-        val names = HashMap<Int, String>()
+        val pointing = PointedOptions()
         for (owner in trees.keys) {
-            walk(owner.rootSemanticsNode, -1) { node, parentId ->
-                node.describe(parentId, density)?.also { element ->
-                    found += element
-                    node.activeOptionName(element)?.let { names[element.id] = it }
-                }
+            for (k in described(owner, density, null).values) {
+                val element = k.element ?: continue
+                found += element
+                pointing.note(k.node, element)
             }
         }
-        for (index in found.indices) {
-            val name = names[found[index].id] ?: continue
-            found[index] = found[index].copy(activeOptionId = optionNamed(found, name))
-        }
+        pointing.fillIn(found)
         return found
     }
 
@@ -180,6 +182,33 @@ class SceneSemantics(
     /** One node as last described: the node, the id its element hangs from, and the element. */
     private class Kept(val node: SemanticsNode, val parentId: Int, val element: AccessibleElement?)
 
+    /**
+     * The whole tree of [owner], described: every node by id, in the tree's order.
+     *
+     * Two things need the tree around a node and not the node alone. A button whose content is a
+     * pressable piece with the same name is one button to a reader, so the inner one is left out
+     * and what it holds hangs from the outer one. And a node known only by its name reads as text,
+     * which a reader does not go inside, so one that holds other elements is a group.
+     */
+    private fun described(owner: SemanticsOwner, density: Float, log: MutableList<Int>?): LinkedHashMap<Int, Kept> {
+        val found = LinkedHashMap<Int, Kept>()
+        val holding = HashSet<Int>()
+        walk(owner.rootSemanticsNode, -1) { node, parentId ->
+            log?.add(node.id)
+            val element = node.describe(parentId, density)?.takeUnless { it.repeats(found[parentId]?.element) }
+            found[node.id] = Kept(node, parentId, element)
+            if (element != null) holding += parentId
+            element
+        }
+        for (id in holding) {
+            val k = found[id] ?: continue
+            val element = k.element ?: continue
+            if (element.role != ElementRole.TEXT || k.node.config.getOrNull(SemanticsProperties.Text) != null) continue
+            found[id] = Kept(k.node, k.parentId, element.copy(role = ElementRole.GROUP))
+        }
+        return found
+    }
+
     /** One owner's tree, as last described, and what the scene said changed in it since. */
     private inner class OwnerTree(private val owner: SemanticsOwner) {
         /** Every node of the tree by id, in the tree's order, scaffolding included. */
@@ -193,12 +222,9 @@ class SceneSemantics(
             for (k in kept.values) k.element?.let(block)
         }
 
-        /** The name of the option each combobox of this tree points at, by the combobox's id. */
-        fun collectActiveOptions(into: MutableMap<Int, String>) {
-            for (k in kept.values) {
-                val element = k.element ?: continue
-                k.node.activeOptionName(element)?.let { into[element.id] = it }
-            }
+        /** Notes the options of this tree and what its comboboxes point at. */
+        fun collectPointed(into: PointedOptions) {
+            for (k in kept.values) k.element?.let { into.note(k.node, it) }
         }
 
         fun update(density: Float, changed: MutableList<AccessibleElement>, removed: MutableList<Int>) {
@@ -246,8 +272,12 @@ class SceneSemantics(
 
         private fun redescribe(node: SemanticsNode, parentId: Int, density: Float, changed: MutableList<AccessibleElement>): AccessibleElement? {
             describedLog?.add(node.id)
-            val element = node.describe(parentId, density)
             val before = kept[node.id]?.element
+            // What a node is depends on semantics alone, and those have not changed: a name that
+            // holds controls is still a group.
+            val element = node.describe(parentId, density)?.let {
+                if (before != null && before.role != it.role) it.copy(role = before.role) else it
+            }
             kept[node.id] = Kept(node, parentId, element)
             if (element != null && element != before) changed += element
             return element
@@ -255,14 +285,8 @@ class SceneSemantics(
 
         private fun describeAll(density: Float, changed: MutableList<AccessibleElement>, removed: MutableList<Int>) {
             val before = kept
-            kept = LinkedHashMap(before.size)
-            walk(owner.rootSemanticsNode, -1) { node, parentId ->
-                describedLog?.add(node.id)
-                val element = node.describe(parentId, density)
-                kept[node.id] = Kept(node, parentId, element)
-                if (element != null && element != before[node.id]?.element) changed += element
-                element
-            }
+            kept = described(owner, density, describedLog)
+            for ((id, k) in kept) k.element?.let { if (it != before[id]?.element) changed += it }
             for ((id, k) in before) if (k.element != null && kept[id]?.element == null) removed += id
             stale = false
             moved.clear()
@@ -296,37 +320,105 @@ private inline fun walk(node: SemanticsNode, parentId: Int, visit: (SemanticsNod
     }
 }
 
+/** Whether this button only repeats [parent], the button around it: the same name, pressed the same way. */
+private fun AccessibleElement.repeats(parent: AccessibleElement?): Boolean =
+    parent != null && role == ElementRole.BUTTON && parent.role == ElementRole.BUTTON &&
+        label.isNotEmpty() && label == parent.label
+
 /**
- * Where an application that declares roles of its own tells the scene what a node is.
- *
- * Compose names only a few roles (a button, a checkbox, a tab). A toolkit drawn with Compose
- * often knows more: that a node is a group, a list, a tab list, an outline, a menu. It keeps
- * that in a semantics property of its own, which this module cannot name. [of] is asked for
- * every node, before the scene falls back on what it can infer, and answers an [ElementRole]
- * value or null for a node it has nothing to say about.
+ * What an application says about one of its nodes that Compose has no semantics for. Whatever is
+ * left out, the scene works out from the semantics the node has.
  */
-public object SceneDeclaredElementRoles {
-    public var of: ((androidx.compose.ui.semantics.SemanticsConfiguration) -> Int?)? = null
+public class DeclaredElement(
+    /** An [ElementRole] value: what the node is, whatever Compose calls it. A pressable row of a tree is a row. */
+    public val role: Int? = null,
+    /** [AccessibleState] bits to add: open or closed, more than one line. */
+    public val states: Int = 0,
+    /**
+     * The text of the node's state description where it only says [role] and [states] again, for
+     * readers that have no other way to hear them. It is left out, rather than heard twice.
+     */
+    public val spokenState: String? = null,
+    /** What the node is told as where it has no value of its own, such as the option a combobox points at. */
+    public val value: String? = null,
+    /** What the application calls this option. A combobox names it in [activeOption]. */
+    public val option: Any? = null,
+    /** The option this combobox points at, by its [option]. One that no node has points at none. */
+    public val activeOption: Any? = null,
+)
+
+/**
+ * Where an application that knows more about its nodes than Compose has semantics for tells the
+ * scene. Compose names only a few roles (a button, a checkbox, a tab). A toolkit drawn with Compose
+ * often knows more: that a node is a group, a list, a tab list, an outline, a menu, and whether it
+ * is open. It keeps that in semantics properties of its own, which this module cannot name. [of] is
+ * asked for every node and answers null for one it has nothing to say about.
+ *
+ * A node with a declared role is described even when it has no label and no action: an empty list is
+ * still a list, and a reader moving through the window has to be told so.
+ */
+public object SceneDeclaredElements {
+    public var of: ((SemanticsConfiguration) -> DeclaredElement?)? = null
 }
 
-/** The name of the option this node, told as [element], points at, for a combobox that says one. */
-private fun SemanticsNode.activeOptionName(element: AccessibleElement): String? =
-    if (element.role != ElementRole.COMBO_BOX) null
-    else declaredDescriptionOf(config.getOrNull(SemanticsProperties.StateDescription))?.activeOption
+/**
+ * Which element each option is and which option each combobox points at, collected from every tree: a
+ * combobox often comes before its options, so what it points at is known only at the end. An option
+ * goes by what the application calls it ([DeclaredElement.option]) or, where a state description is
+ * all there is, by its name.
+ */
+private class PointedOptions {
+    private val options = HashMap<Any, Int>()
+    private val comboboxes = HashMap<Int, Any>()
+    private val named = HashMap<Int, String>()
+
+    fun note(node: SemanticsNode, element: AccessibleElement) {
+        val declared = SceneDeclaredElements.of?.invoke(node.config)
+        declared?.option?.let { options[it] = element.id }
+        val active = declared?.activeOption
+        if (active != null) {
+            comboboxes[element.id] = active
+        } else if (declared == null && element.role == ElementRole.COMBO_BOX) {
+            declaredDescriptionOf(node.config.getOrNull(SemanticsProperties.StateDescription))?.activeOption
+                ?.let { named[element.id] = it }
+        }
+    }
+
+    /** Gives each combobox in [elements] the id of its option, and answers those ids by the combobox's. */
+    fun fillIn(elements: MutableList<AccessibleElement>): Map<Int, Int> {
+        if (comboboxes.isEmpty() && named.isEmpty()) return emptyMap()
+        val pointed = HashMap<Int, Int>()
+        for (index in elements.indices) {
+            val id = elements[index].id
+            val option = comboboxes[id]?.let { options[it] } ?: named[id]?.let { optionNamed(elements, it) } ?: continue
+            elements[index] = elements[index].copy(activeOptionId = option)
+            pointed[id] = option
+        }
+        return pointed
+    }
+
+    /** The id of the option called [name], a selected one first where several are, or null. */
+    private fun optionNamed(elements: List<AccessibleElement>, name: String): Int? {
+        val called = elements.filter { it.role == ElementRole.LIST_ITEM && it.label == name }
+        return (called.firstOrNull { it.states and AccessibleState.SELECTED != 0 } ?: called.firstOrNull())?.id
+    }
+}
 
 /** What a reader is told about one node, or null for a node that is only arrangement. */
 internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleElement? {
     val config = config
     if (config.getOrNull(SemanticsProperties.HideFromAccessibility) != null) return null
     val editable = config.getOrNull(SemanticsProperties.EditableText)
-    val label = config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
-        ?: config.getOrNull(SemanticsProperties.Text)?.firstOrNull()?.text
-        ?: editable?.text
+    // A field is named by its label and never by what is typed in it: that is its value, and a
+    // code editor read out by its whole document says nothing about what it is.
+    val label = config.getOrNull(SemanticsProperties.ContentDescription)?.joined()
+        ?: config.getOrNull(SemanticsProperties.Text)?.map { it.text }?.joined()
     val composeRole = config.getOrNull(SemanticsProperties.Role)
-    val declared = SceneDeclaredElementRoles.of?.invoke(config)
+    val declared = SceneDeclaredElements.of?.invoke(config)
     // A combobox, list box or option that says so in its state description, as compose-rust
     // writes it (#419): the role, whether it is open, and the option a combobox points at.
-    val described = declaredDescriptionOf(config.getOrNull(SemanticsProperties.StateDescription))
+    val stateDescription = config.getOrNull(SemanticsProperties.StateDescription)
+    val described = if (declared != null) null else declaredDescriptionOf(stateDescription)
     val toggle = config.getOrNull(SemanticsProperties.ToggleableState)
     val range = config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
     val canClick = config.getOrNull(SemanticsActions.OnClick) != null
@@ -338,6 +430,9 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
     val collectionItem = config.getOrNull(SemanticsProperties.CollectionItemInfo) != null
     val inMenu = canClick && insideMenu()
     val role = when {
+        // What the application declared comes before what a widget implies.
+        declared?.role != null -> declared.role
+        described != null -> described.role
         composeRole == Role.Button -> ElementRole.BUTTON
         composeRole == Role.Checkbox -> ElementRole.CHECKBOX
         composeRole == Role.Switch -> ElementRole.SWITCH
@@ -345,8 +440,6 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
         composeRole == Role.Tab -> ElementRole.TAB
         composeRole == Role.Image -> ElementRole.IMAGE
         composeRole == Role.DropdownList -> ElementRole.COMBO_BOX
-        declared != null -> declared
-        described != null -> described.role
         editable != null -> ElementRole.FIELD
         range != null -> if (canSetProgress) ElementRole.SLIDER else ElementRole.PROGRESS
         toggle != null -> ElementRole.CHECKBOX
@@ -359,10 +452,12 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
         canClick -> ElementRole.BUTTON
         config.getOrNull(SemanticsProperties.Heading) != null && label != null -> ElementRole.HEADING
         label != null -> ElementRole.TEXT
+        // Something that opens and closes is worth telling without a name or a role.
+        declared != null && declared.states and AccessibleState.EXPANDABLE != 0 -> ElementRole.GROUP
         else -> return null
     }
 
-    var states = 0
+    var states = declared?.states ?: 0
     if (config.getOrNull(SemanticsProperties.Disabled) == null) states = states or AccessibleState.ENABLED
     val focused = config.getOrNull(SemanticsProperties.Focused)
     if (focused == true) states = states or AccessibleState.FOCUSED
@@ -406,14 +501,15 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
     if (canExpand) actions = actions or AccessibleAction.EXPAND
     if (canCollapse) actions = actions or AccessibleAction.COLLAPSE
 
+    val spoken = stateDescription?.takeUnless { it == declared?.spokenState }
     val value = when {
         // A password is announced by its length, never its letters.
         editable != null && password -> "•".repeat(editable.text.length)
         editable != null -> editable.text
-        range != null -> config.getOrNull(SemanticsProperties.StateDescription) ?: range.current.toString()
+        range != null -> spoken ?: range.current.toString()
         // The role and open state are said natively; what is left is the option it points at.
         described != null -> described.activeOption
-        else -> config.getOrNull(SemanticsProperties.StateDescription)
+        else -> spoken ?: declared?.value
     }
     val hint = config.getOrNull(SemanticsActions.OnClick)?.label
 
@@ -438,6 +534,9 @@ internal fun SemanticsNode.describe(parentId: Int, density: Float): AccessibleEl
         rowIndex = rowIndex(),
     )
 }
+
+/** What these say together, or null when none says anything. */
+private fun List<String>.joined(): String? = filter { it.isNotEmpty() }.joinToString(" ").takeIf { it.isNotEmpty() }
 
 /**
  * How many rows a collection in one line says it has, down or across, or -1 where it does not

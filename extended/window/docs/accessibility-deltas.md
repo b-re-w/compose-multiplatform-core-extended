@@ -100,8 +100,28 @@ costs something:
 - GraalVM Windows / UIA (`Win32GraalWindow.setAccessibility`)
 - K/N Linux and GraalVM Linux / AT-SPI (`X11Window.setAccessibility`)
 
-The GraalVM renderer's own walk (`renderer/desktop/src/AppKitAccessibility.kt` `describeTree`)
-lives in compose-rust, so the same change has to be made there too.
+A window that is not run by `ComposeWindowHost` uses the same description: it gives its scene
+`SceneSemantics` and calls `SceneSemantics.updateForReader(listening, density)` once a turn.
+
+## While nobody listens
+
+Nothing is described and nothing that changed is kept. A tree waits to be described whole, so where
+things moved meanwhile does not matter, and an owner that went away leaves only the ids a reader was
+told. Before, every layout node that moved and the whole tree of every closed popup stayed until a
+reader came, which is never for most windows.
+
+A window learns that it has a reader when it is asked: `accessibilityActive` is true once VoiceOver
+or an accessibility client asks on macOS, once a question arrives on the AT-SPI bus on Linux, and
+once something asks UI Automation for the window's tree on Windows
+(`dxc_native_accessibility_active`).
+
+## What an application declares
+
+Compose has no semantics for some of what a toolkit knows: that a node is a list, an outline row or
+a group, that it is open or closed, which option a combobox points at. `SceneDeclaredElements.of`
+answers a `DeclaredElement` for a node, and that comes before what the scene would infer. The option
+a combobox points at is named by the application's own key, not by its label, so two options with one
+name are told apart.
 
 ## Tests (written first)
 
