@@ -67,19 +67,30 @@ class SceneTextInput {
     suspend fun run(request: PlatformTextInputMethodRequest): Nothing {
         session = request
         editedSinceTold = true
-        val masked = isMaskedKeyboard(request.imeOptions.keyboardType)
-        if (masked) onMaskedChanged?.invoke(true)
+        if (isMaskedKeyboard(request.imeOptions.keyboardType)) onMaskedChanged?.invoke(true)
         try {
             awaitCancellation()
         } finally {
-            session = null
-            isComposing = false
-            told = null
-            insertedSinceTold = false
-            keepsNoText = false
-            onFieldText?.invoke(null)
-            if (masked) onMaskedChanged?.invoke(false)
+            end()
         }
+    }
+
+    /**
+     * Ends the session, if there is one, and tells the window its field is gone.
+     *
+     * The host calls it too as its window closes. Closing the scene only cancels [run], and
+     * what follows a cancellation waits for a turn a closed window does not take: the window
+     * would keep the field's text, and a password's secure input, after the field.
+     */
+    fun end() {
+        val request = session ?: return
+        session = null
+        isComposing = false
+        told = null
+        insertedSinceTold = false
+        keepsNoText = false
+        onFieldText?.invoke(null)
+        if (isMaskedKeyboard(request.imeOptions.keyboardType)) onMaskedChanged?.invoke(false)
     }
 
     /**

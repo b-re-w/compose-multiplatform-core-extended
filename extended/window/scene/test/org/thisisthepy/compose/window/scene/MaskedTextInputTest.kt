@@ -79,6 +79,14 @@ class MaskedTextInputTest {
     }
 
     @Test
+    fun a_window_closed_on_a_password_field_restores_the_input() {
+        open()
+        click(20f)
+        host.close()
+        assertEquals(listOf(true, false), platform.maskedInput)
+    }
+
+    @Test
     fun a_plain_field_says_nothing() {
         open()
         click(60f)

@@ -519,6 +519,8 @@ class ComposeWindowHost(
         // that has gone to draw into a surface that has gone with it.
         surface?.setResizePainter(null)
         scene?.close()
+        // While the platform can still be told: its input method may outlive this window.
+        textInput.end()
         recomposer?.close()
         recomposer = null
         surface?.close()

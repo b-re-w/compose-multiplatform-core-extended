@@ -14,6 +14,9 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the field's caret (`WindowPlatform.setFieldText`), except for a password's, and a text event
   carries the range it replaces (`WindowEvent.replacement`). Backspace goes to the input method
   before the field. An accent picked by holding a key replaces the letter it is for.
+- **Fix.** A window closed with the focus in a field tells its platform that the field is gone. The
+  session was only cancelled, and a closed window takes no turn that would finish the cancellation,
+  so the input method could read a closed window's text in the next one.
 - **Added.** A list tells a reader how many rows it has, those out of sight included, and an item
   which one it is (#506). `AccessibleElement` has `rowCount` and `rowIndex`, filled from
   `CollectionInfo` and `CollectionItemInfo`. macOS reports them as `AXRowCount` and `AXIndex`,
