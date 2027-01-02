@@ -71,9 +71,19 @@ class MaskedTextInputTest {
         open()
         click(20f)
         assertEquals(listOf(true), platform.maskedInput, "focus on the password field")
+        assertEquals(emptyList(), platform.fieldTexts.filterNotNull(), "a password's text is not handed out")
         click(60f)
         assertEquals(listOf(true, false), platform.maskedInput, "focus moved to the plain field")
+        assertEquals("plain", platform.fieldTexts.last()?.text)
         host.close()
+    }
+
+    @Test
+    fun a_window_closed_on_a_password_field_restores_the_input() {
+        open()
+        click(20f)
+        host.close()
+        assertEquals(listOf(true, false), platform.maskedInput)
     }
 
     @Test

@@ -25,6 +25,7 @@ import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.pointed
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.reinterpret
 import kotlinx.cinterop.readValue
@@ -36,6 +37,8 @@ import kotlinx.cinterop.addressOf
 import org.jetbrains.skia.Canvas
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.CursorShape
+import org.thisisthepy.compose.window.FieldText
+import org.thisisthepy.compose.window.InputMethodDocument
 import org.thisisthepy.compose.window.MacosAx
 import org.thisisthepy.compose.window.ResizeStats
 import org.thisisthepy.compose.window.WindowConfig
@@ -45,6 +48,7 @@ import org.thisisthepy.compose.window.macosCornerRadius
 import org.thisisthepy.compose.window.scene.ComposeWindowHost
 import org.thisisthepy.compose.window.scene.WindowStep
 import org.thisisthepy.compose.window.scene.WindowSteps
+import org.thisisthepy.compose.window.textEvent
 import platform.AppKit.NSAllRomanInputSourcesLocaleIdentifier
 import platform.AppKit.NSApplication
 import platform.AppKit.NSBackingStoreBuffered
@@ -110,6 +114,7 @@ import platform.Foundation.NSRange
 import platform.Foundation.NSRangePointer
 import platform.Foundation.NSRunLoop
 import platform.Foundation.NSStringFromSelector
+import platform.Foundation.create
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runUntilDate
 import platform.Foundation.string
@@ -196,7 +201,7 @@ class MacosWindow(
      * a window that never places one does no work for them.
      */
     val nativeViews: MacosNativeViews
-        get() = slots ?: MacosNativeViews(this, backdrop, view).also { slots = it }
+        get() = slots ?: MacosNativeViews(this, content, backdrop, view).also { slots = it }
 
     // Whether the last pointer move was over a native view's visible region, where the scene
     // does not get the pointer. The move that crosses into one is the scene's exit; the move
@@ -256,7 +261,7 @@ class MacosWindow(
     }
 
     internal val reader: AppKitAccessibilityTree by lazy {
-        AppKitAccessibilityTree(backdrop) { id, action, argument -> onAccessibilityAction(id, action, argument) }
+        AppKitAccessibilityTree(content) { id, action, argument -> onAccessibilityAction(id, action, argument) }
     }
 
     val accessibilityActive: Boolean get() = readerIsListening || VoiceOverState.enabled
@@ -620,7 +625,11 @@ class MacosWindow(
         WindowSteps.finished(WindowStep.WindowMade)
     }
 
-    private val backdrop = object : NSVisualEffectView(contentBounds(width, height)) {
+    /**
+     * The window's content view: the drawing view and the native views are in it, and a reader's
+     * tree hangs from it. It draws nothing itself.
+     */
+    private val content = object : NSView(contentBounds(width, height)) {
         override fun accessibilityRole(): String? = MacosAx.GROUP
         override fun isAccessibilityElement(): Boolean = true
         override fun accessibilityChildren(): List<*>? {
@@ -633,6 +642,16 @@ class MacosWindow(
             return if (natives.isEmpty()) reader.roots else reader.roots.orEmpty() + natives
         }
     }.also {
+        it.autoresizingMask = NSViewWidthSizable or NSViewHeightSizable
+        it.wantsLayer = true
+    }
+
+    /**
+     * What is behind the window, blurred, under everything in [content]. Only a [transparent]
+     * window has one: in any other the drawing covers it, and the system still keeps its
+     * layers and the memory they take.
+     */
+    private val backdrop: NSVisualEffectView? = if (!transparent) null else NSVisualEffectView(contentBounds(width, height)).also {
         it.material = NSVisualEffectMaterialUnderWindowBackground
         it.blendingMode = NSVisualEffectBlendingMode.NSVisualEffectBlendingModeBehindWindow
         it.state = NSVisualEffectState.NSVisualEffectStateFollowsWindowActiveState
@@ -666,19 +685,21 @@ class MacosWindow(
             files.dropped(filesAt(sender), FileDrop.paths(sender.draggingPasteboard))
 
         override fun insertText(string: Any, replacementRange: CValue<NSRange>) {
-            marked = ""
             val text = string.asText()
             val inserted = insertableText(text)
             KeyLog.insertText(text, inserted)
-            if (inserted.isNotEmpty()) {
-                onEvent?.invoke(
-                    WindowEvent(
-                        kind = WindowEvent.TEXT_COMMIT,
-                        x = 0f, y = 0f, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
-                        text = inserted,
-                    ),
-                )
+            val replacing = replacementRange.useContents { document.replacement(place(location), place(length)) }
+            // Nothing in place of a range is a deletion; nothing anywhere else types nothing,
+            // and so does a control character.
+            if (inserted.isEmpty() && (text.isNotEmpty() || replacing == null)) {
+                document.finishMarked()
+                return
             }
+            // Before the scene hears it: the input method asks where the caret went as soon as
+            // this returns, and the field may show the text only in the next frame.
+            textDuringKey = true
+            document.insert(inserted, replacing)
+            onEvent?.invoke(textEvent(WindowEvent.TEXT_COMMIT, inserted, replacing))
         }
 
         override fun setMarkedText(
@@ -686,41 +707,44 @@ class MacosWindow(
             selectedRange: CValue<NSRange>,
             replacementRange: CValue<NSRange>,
         ) {
-            marked = string.asText()
-            onEvent?.invoke(
-                WindowEvent(
-                    kind = WindowEvent.TEXT_COMPOSE,
-                    x = 0f, y = 0f, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
-                    text = marked,
-                ),
-            )
+            val text = string.asText()
+            val replacing = replacementRange.useContents { document.replacement(place(location), place(length)) }
+            textDuringKey = true
+            document.mark(text, replacing)
+            onEvent?.invoke(textEvent(WindowEvent.TEXT_COMPOSE, text, replacing))
         }
 
         override fun unmarkText() {
-            marked = ""
-            onEvent?.invoke(
-                WindowEvent(
-                    kind = WindowEvent.TEXT_COMPOSE,
-                    x = 0f, y = 0f, buttons = 0, modifiers = 0, keyCode = 0, codePoint = 0,
-                    text = "",
-                ),
-            )
+            if (hasMarkedText()) document.mark("", null)
+            onEvent?.invoke(textEvent(WindowEvent.TEXT_COMPOSE, "", null))
         }
 
-        override fun hasMarkedText(): Boolean = marked.isNotEmpty()
+        override fun hasMarkedText(): Boolean = document.marked.isNotEmpty()
 
         override fun markedRange(): CValue<NSRange> =
-            if (marked.isEmpty()) NSMakeRange(NSNotFound.toULong(), 0u)
-            else NSMakeRange(0u, marked.length.toULong())
+            if (!hasMarkedText()) NSMakeRange(NSNotFound.toULong(), 0u)
+            else NSMakeRange(document.markedStart.toULong(), document.marked.length.toULong())
 
-        override fun selectedRange(): CValue<NSRange> = NSMakeRange(NSNotFound.toULong(), 0u)
+        // The field's real caret. The Korean input method inserts its first letter, looks where
+        // the caret went, and types every letter apart in a client whose caret does not move.
+        override fun selectedRange(): CValue<NSRange> {
+            val (start, end) = document.selection ?: return NSMakeRange(NSNotFound.toULong(), 0u)
+            return NSMakeRange(start.toULong(), (end - start).toULong())
+        }
 
         override fun validAttributesForMarkedText(): List<*> = emptyList<Any>()
 
         override fun attributedSubstringForProposedRange(
             range: CValue<NSRange>,
             actualRange: NSRangePointer?,
-        ): NSAttributedString? = null
+        ): NSAttributedString? {
+            val (start, text) = range.useContents { document.substring(place(location), place(length)) } ?: return null
+            actualRange?.pointed?.let {
+                it.location = start.toULong()
+                it.length = text.length.toULong()
+            }
+            return NSAttributedString.create(string = text)
+        }
 
         override fun firstRectForCharacterRange(
             range: CValue<NSRange>,
@@ -790,6 +814,9 @@ class MacosWindow(
         // Whether the input method handed the key being handled back as a command, which is
         // how it says the key was not part of what it is composing.
         private var commandDuringKey = false
+
+        // Whether the input method put text in, or marked some, for the key being handled.
+        private var textDuringKey = false
 
         private fun Any.asText(): String = when (this) {
             is NSAttributedString -> string
@@ -1084,7 +1111,12 @@ class MacosWindow(
                 codePoint = keyCodePoint(event.charactersIgnoringModifiers, toInputMethod),
                 text = "",
             )
-            if (toInputMethod && marked.isNotEmpty()) {
+            if (toInputMethod && (hasMarkedText() || event.keyCode.toInt() == BACKSPACE_KEY)) {
+                // Backspace is always the input method's first. The Korean one may be composing
+                // with nothing marked, by replacing the letters before the caret, and answers it
+                // by putting the shorter syllable in place of the longer one; the scene deleting
+                // a letter as well would take two. One it changed no text for is the scene's.
+                //
                 // Something is being composed, so the key is the input method's first. An
                 // arrow with a Korean syllable marked makes it commit the syllable and hand
                 // the arrow back as a command; the scene then reads the commit before the
@@ -1093,6 +1125,8 @@ class MacosWindow(
                 // commit that followed pulled it back. A key the input method keeps (the next
                 // letter, or an arrow inside a Japanese conversion) is not the scene's at all.
                 commandDuringKey = false
+                textDuringKey = false
+                val composing = hasMarkedText()
                 var handled = false
                 inKeyDown = true
                 try {
@@ -1101,7 +1135,8 @@ class MacosWindow(
                     inKeyDown = false
                 }
                 KeyLog.line("composing key handled=$handled command=$commandDuringKey")
-                if (keyIsLeftForScene(handled, commandDuringKey)) onEvent?.invoke(key)
+                val left = keyIsLeftForScene(handled, commandDuringKey) || (!composing && !textDuringKey)
+                if (left) onEvent?.invoke(key)
                 return
             }
             onEvent?.invoke(key)
@@ -1165,9 +1200,11 @@ class MacosWindow(
         }
     }
 
-    // What the input method is composing, as it last said. Held here and not in the field,
-    // which is on the scene's side.
-    private var marked: String = ""
+    // The focused field as the input method sees it: what is marked, and the text near the caret.
+    private val document = InputMethodDocument()
+
+    /** The focused field's text near its caret; see [org.thisisthepy.compose.window.WindowPlatform.setFieldText]. */
+    fun setFieldText(field: FieldText?) = document.show(field)
 
     /** Where the focused field's caret is, in pixels from the content's top left. */
     var imeSpot: Pair<Int, Int> = 0 to 0
@@ -1177,8 +1214,8 @@ class MacosWindow(
      * kept the text; see [org.thisisthepy.compose.window.WindowPlatform.endComposition].
      */
     fun endComposition() {
-        if (marked.isEmpty()) return
-        marked = ""
+        if (document.marked.isEmpty()) return
+        document.finishMarked()
         view.inputContext?.discardMarkedText()
     }
 
@@ -1212,14 +1249,12 @@ class MacosWindow(
         windowInitialized = true
         window.setTitle(name)
         applyChrome(window, chrome)
-        installContent(window, backdrop, view)
+        installContent(window, content, view, backdrop)
         if (transparent) {
-            backdrop.state = NSVisualEffectState.NSVisualEffectStateFollowsWindowActiveState
             window.opaque = false
             window.backgroundColor = NSColor.clearColor
             metal.layer.opaque = false
         } else {
-            backdrop.state = NSVisualEffectState.NSVisualEffectStateInactive
             window.opaque = true
             metal.layer.opaque = true
         }
@@ -1615,13 +1650,16 @@ internal fun contentBounds(width: Int, height: Int): CValue<CGRect> =
     platform.Foundation.NSMakeRect(0.0, 0.0, width.toDouble(), height.toDouble())
 
 /**
- * Makes [backdrop] the window's content view and puts [view] over the whole of it.
+ * Makes [content] the window's content view and puts [view] over the whole of it, above
+ * [backdrop] where there is one.
  */
-internal fun installContent(window: NSWindow, backdrop: NSView, view: NSView) {
-    window.contentView = backdrop
-    view.setFrame(backdrop.bounds)
-    view.autoresizingMask = NSViewWidthSizable or NSViewHeightSizable
-    backdrop.addSubview(view)
+internal fun installContent(window: NSWindow, content: NSView, view: NSView, backdrop: NSView? = null) {
+    window.contentView = content
+    for (part in listOfNotNull(backdrop, view)) {
+        part.setFrame(content.bounds)
+        part.autoresizingMask = NSViewWidthSizable or NSViewHeightSizable
+        content.addSubview(part)
+    }
 }
 
 /**
@@ -1663,6 +1701,12 @@ internal fun applyChrome(window: NSWindow, chrome: MacosWindowChrome) {
  * Rust's `Instant` reads on macOS.
  */
 internal fun uptimeNanos(): Long = (NSProcessInfo.processInfo.systemUptime * 1_000_000_000.0).toLong()
+
+/** The key number of Backspace. */
+private const val BACKSPACE_KEY = 0x33
+
+/** A place or a length in an `NSRange` as an Int, or -1 for `NSNotFound` and anything as large. */
+private fun place(value: ULong): Int = if (value > Int.MAX_VALUE.toULong()) -1 else value.toInt()
 
 /** The height the input method is told a line has, in points: enough to clear the caret. */
 private const val IME_LINE_POINTS = 20.0

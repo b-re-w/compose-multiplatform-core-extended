@@ -110,6 +110,7 @@ static struct dxc_ax_element record(int32_t key, int32_t parent, const char *rol
                                     int32_t actions, int32_t flags, float y) {
     struct dxc_ax_element element;
     memset(&element, 0, sizeof element);
+    element.row_count = element.row_index = -1;
     element.key = key;
     element.parent = parent;
     element.states = DXC_STATE_ENABLED;
@@ -219,6 +220,29 @@ static void check_combobox(void *view_pointer) {
               "the active option is the list box's selected child");
     }
     CHECK(list.accessibilityLinkedUIElements.count == 0, "the list box links to nothing");
+}
+
+// A list says how many rows it has, those not built included, and an item which one it is. An
+// element that is neither offers no such attribute.
+static void check_row_count(void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_ax_element elements[2];
+    elements[0] = record(21, -1, "AXList", "Files", 0, 0, 40);
+    elements[0].row_count = 1000;
+    elements[1] = record(22, 0, "AXGroup", "f500", 0, 0, 40);
+    elements[1].row_index = 500;
+    for (int i = 0; i < 2; i++) elements[i].linked = -1;
+    dxc_native_set_accessibility(elements, 2, view_pointer);
+    NSAccessibilityElement *list = view.accessibilityChildren.firstObject;
+    NSAccessibilityElement *item = list.accessibilityChildren.firstObject;
+    CHECK(item != nil, "the item is in the list");
+    if (item == nil) return;
+    CHECK(list.accessibilityRowCount == 1000, "the list has %ld rows", (long)list.accessibilityRowCount);
+    CHECK(item.accessibilityIndex == 500, "the item is row %ld", (long)item.accessibilityIndex);
+    CHECK([list isAccessibilitySelectorAllowed:@selector(accessibilityRowCount)], "the list offers its row count");
+    CHECK([item isAccessibilitySelectorAllowed:@selector(accessibilityIndex)], "the item offers its index");
+    CHECK(![item isAccessibilitySelectorAllowed:@selector(accessibilityRowCount)], "the item has no row count");
+    CHECK(![list isAccessibilitySelectorAllowed:@selector(accessibilityIndex)], "the list has no index");
 }
 
 // The window's appearance against the application's: the theme's scheme wins, zero follows.
@@ -593,6 +617,80 @@ static void check_secure_text_input(NSWindow *window, void *view_pointer) {
     while (dxc_native_poll_event(&event)) {}
 }
 
+// The next event of [kind] in the queue, passing over the others; zero kind where there is none.
+static struct dxc_event next_event(int32_t kind) {
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind == kind) return event;
+    }
+    memset(&event, 0, sizeof event);
+    return event;
+}
+
+static void tell_field(const char *text) {
+    int32_t units = (int32_t)[NSString stringWithUTF8String:text].length;
+    dxc_native_set_field_text(text, (int32_t)strlen(text), 0, units, units, -1);
+}
+
+// What the Korean input method asks and does while it composes with nothing marked
+// (compose-rust#1291): it inserts a letter, looks where the caret went in the same key press,
+// reads the letter back and replaces it with the longer syllable. The same rules as
+// InputMethodDocumentTest.kt checks for the Kotlin/Native window.
+static void check_field_text(void *view_pointer) {
+    DxcView *view = (__bridge DxcView *)view_pointer;
+    NSRange nowhere = NSMakeRange(NSNotFound, 0);
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    dxc_native_set_field_text(NULL, 0, 0, 0, 0, -1);
+    CHECK(view.selectedRange.location == NSNotFound, "with no field there is no caret to name");
+
+    tell_field("echo ");
+    CHECK(NSEqualRanges(view.selectedRange, NSMakeRange(5, 0)), "the field's caret is answered");
+    [view insertText:@"\u314e" replacementRange:nowhere];
+    CHECK(NSEqualRanges(view.selectedRange, NSMakeRange(6, 0)), "the caret has moved before the event is read");
+    NSRange actual = nowhere;
+    NSAttributedString *read = [view attributedSubstringForProposedRange:NSMakeRange(5, 1) actualRange:&actual];
+    CHECK([read.string isEqual:@"\u314e"] && NSEqualRanges(actual, NSMakeRange(5, 1)), "the letter is read back");
+    tell_field("echo ");
+    CHECK(NSEqualRanges(view.selectedRange, NSMakeRange(6, 0)),
+          "a frame drawn before the letter was read does not take it back");
+    event = next_event(DXC_EVENT_TEXT_COMMIT);
+    CHECK(event.kind == DXC_EVENT_TEXT_COMMIT && event.buttons == 0, "the first letter replaces nothing");
+    tell_field("echo ㅎ");
+
+    [view insertText:@"\ud558" replacementRange:NSMakeRange(5, 1)];
+    event = next_event(DXC_EVENT_TEXT_COMMIT);
+    CHECK(event.buttons == DXC_REPLACES_TEXT && event.key_code == -1 && event.code_point == 1,
+          "the syllable replaces the letter before the caret: %d, %d, %d",
+          event.buttons, event.key_code, event.code_point);
+    CHECK(strcmp(event.text, "하") == 0, "the syllable is sent");
+    read = [view attributedSubstringForProposedRange:NSMakeRange(0, 99) actualRange:&actual];
+    CHECK([read.string isEqual:@"echo \ud558"] && NSEqualRanges(actual, NSMakeRange(0, 6)), "the whole field is read");
+
+    [view insertText:@"" replacementRange:NSMakeRange(5, 1)];
+    event = next_event(DXC_EVENT_TEXT_COMMIT);
+    CHECK(event.buttons == DXC_REPLACES_TEXT && event.text[0] == 0, "nothing in place of a range deletes it");
+    CHECK(NSEqualRanges(view.selectedRange, NSMakeRange(5, 0)), "and the caret goes back");
+    [view insertText:@"\x01" replacementRange:nowhere];
+    CHECK(NSEqualRanges(view.selectedRange, NSMakeRange(5, 0)), "a control character types nothing");
+
+    [view setMarkedText:@"\u314e" selectedRange:NSMakeRange(1, 0) replacementRange:nowhere];
+    CHECK(NSEqualRanges(view.markedRange, NSMakeRange(5, 1)), "marked text is where the field has it");
+    [view insertText:@"\ud558" replacementRange:nowhere];
+    CHECK(![view hasMarkedText] && NSEqualRanges(view.selectedRange, NSMakeRange(6, 0)), "finishing it replaces it");
+    while (dxc_native_poll_event(&event)) {}
+
+    dxc_native_set_field_text("yz", 2, 1000, 1002, 1002, -1);
+    [view insertText:@"a" replacementRange:NSMakeRange(3, 1)];
+    event = next_event(DXC_EVENT_TEXT_COMMIT);
+    CHECK(event.buttons == 0, "a range outside what is known is not followed");
+    CHECK([view attributedSubstringForProposedRange:NSMakeRange(0, 5) actualRange:NULL] == nil, "nor read");
+    dxc_native_set_field_text(NULL, 0, 0, 0, 0, -1);
+    CHECK([view attributedSubstringForProposedRange:NSMakeRange(1000, 2) actualRange:NULL] == nil,
+          "a field that is gone, or a password, is forgotten");
+    while (dxc_native_poll_event(&event)) {}
+}
+
 // Nobody holds the mouse here, so a drag is read as in an application that was busy while the
 // button came up. The drags still say the button is held, and a move says none is.
 static void check_late_drag(NSWindow *window, void *view_pointer) {
@@ -635,6 +733,43 @@ static int menus_tracked;
 // AppKitWindowPlatform opens it: Compose's menu is the one put up, through
 // dxc_native_context_menu. The press and the release both reach the queue as the secondary
 // button. With a text menu set the window's menu does come up, which shows the count counts.
+static double millis_now(void) {
+    return NSProcessInfo.processInfo.systemUptime * 1000.0;
+}
+
+/** When the other thread had its work ready and woke the window, or 0. */
+static _Atomic double woken_at = 0.0;
+
+static void *wake_soon(void *unused) {
+    (void)unused;
+    usleep(100000);
+    atomic_store(&woken_at, millis_now());
+    dxc_native_wake();
+    return NULL;
+}
+
+/* Work from another thread ends the wait it would sit through, once. */
+static void check_wake(void) {
+    for (int turn = 0; turn < 20; turn++) dxc_native_pump(0.01);
+
+    pthread_t worker;
+    CHECK(pthread_create(&worker, NULL, wake_soon, NULL) == 0, "no thread to wake from");
+    while (atomic_load(&woken_at) == 0.0) dxc_native_pump(5.0);
+    double late = millis_now() - atomic_load(&woken_at);
+    pthread_join(worker, NULL);
+    CHECK(late < 1000.0, "a wake from another thread was answered %.0f ms later", late);
+
+    dxc_native_pump(0.0);
+    dxc_native_wake();
+    dxc_native_wake();
+    double started = millis_now();
+    dxc_native_pump(5.0);
+    CHECK(millis_now() - started < 1000.0, "a wake sent before the wait did not end it");
+    started = millis_now();
+    dxc_native_pump(0.3);
+    CHECK(millis_now() - started >= 250.0, "a wake was answered by two turns");
+}
+
 static void check_right_click_menus(NSWindow *window, void *view_pointer) {
     NSView *view = (__bridge NSView *)view_pointer;
     struct dxc_event event;
@@ -1110,7 +1245,8 @@ int main(void) {
             CHECK(strstr(snapshot, "AXMinimizeButton") != NULL, "a minimise button is in the snapshot");
         }
         check_accessibility(windows[0], opened[0].view);
-        check_combobox(opened[1].view);  // another window: the first keeps its form for the checks below
+        check_combobox(opened[1].view);
+        check_row_count(opened[1].view);  // another window: the first keeps its form for the checks below
         check_slot_root(windows[0], opened[0].view);
         check_appearance(windows[0]);
         check_backing_change(windows[0], opened[0].view);
@@ -1122,7 +1258,9 @@ int main(void) {
         check_modifier_keys(windows[0], opened[0].view);
         check_late_drag(windows[0], opened[0].view);
         check_right_click_menus(windows[0], opened[0].view);
+        check_wake();
         check_secure_text_input(windows[0], opened[0].view);
+        check_field_text(opened[0].view);
         check_popup_menu();
         check_bar_height(windows[0], opened[0].view);
         check_layer_resize_sync(opened[0].view);

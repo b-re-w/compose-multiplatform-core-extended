@@ -121,6 +121,7 @@ class ComposeWindowHost(
     private val textInput = SceneTextInput().also { input ->
         // A masked field's focus, for the window's secure input (#416).
         input.onMaskedChanged = { masked -> platform.setMaskedTextInput(masked) }
+        input.onFieldText = { field -> platform.setFieldText(field) }
     }
     private val work = FrameDispatcher()
     // The platform's account of when each frame reaches the screen, so an animation moves at
@@ -157,6 +158,8 @@ class ComposeWindowHost(
     /** The operating system's text size, handed to Compose as `Density.fontScale`. */
     private var textScale = 1f
     private var painted = false
+    // Whether events the window heard are being handed to the scene right now.
+    private var receiving = false
 
     private val listener = object : WindowListener {
         override fun onDisplayTick() {
@@ -168,7 +171,7 @@ class ComposeWindowHost(
                 WindowEvent.PREEDIT_START -> ime.preeditStart()
                 WindowEvent.PREEDIT_DRAW -> ime.preeditDraw(event.keyCode, event.codePoint, event.text, event.x.toInt())
                 WindowEvent.PREEDIT_DONE -> ime.preeditDone()
-                WindowEvent.TEXT_COMMIT -> ime.commit(event.text)
+                WindowEvent.TEXT_COMMIT -> ime.commit(event.text, event.replacement)
                 WindowEvent.TEXT_SCALE_CHANGED -> textScale = event.textScale
                 // A secondary press goes to the scene like any other: a text field or a
                 // selection answers it with Compose's own menu (see SceneTextMenu.kt).
@@ -349,6 +352,16 @@ class ComposeWindowHost(
      * so the second change only runs the pending work there and the next frame composes it.
      */
     private fun receiveAll(current: ComposeScene, events: List<WindowEvent>, settleBetween: Boolean) {
+        val outer = receiving
+        receiving = true
+        try {
+            receiveEach(current, events, settleBetween)
+        } finally {
+            receiving = outer
+        }
+    }
+
+    private fun receiveEach(current: ComposeScene, events: List<WindowEvent>, settleBetween: Boolean) {
         var unsettled = Edit.NONE
         for (event in events) {
             val edit = editOf(event.kind)
@@ -388,8 +401,8 @@ class ComposeWindowHost(
             modifiers.heard(event)
             current.receive(event, pointer, timeMillis = eventClock.timeOf(event.timeMillis), unused = ::keyLeftAlone)
             when (event.kind) {
-                WindowEvent.TEXT_COMMIT -> textInput.commit(event.text)
-                WindowEvent.TEXT_COMPOSE -> textInput.compose(event.text)
+                WindowEvent.TEXT_COMMIT -> textInput.commit(event.text, event.replacement)
+                WindowEvent.TEXT_COMPOSE -> textInput.compose(event.text, event.replacement)
             }
             // Only what left the scene with something to compose has to be waited for. A
             // letter key changes nothing, the text it typed arrives beside it, and a frame
@@ -454,6 +467,9 @@ class ComposeWindowHost(
     // shows, and the menu it is for put up.
     private fun afterFrame() {
         placeInputMethod()
+        // Not while events are still being handed over, or some are waiting: the window has
+        // already counted in the text they carry, and this frame does not show it.
+        if (!receiving && log.isEmpty) textInput.tellFieldText()
         describeForReaders()
         showSystemMenu()
     }
@@ -503,6 +519,9 @@ class ComposeWindowHost(
         // that has gone to draw into a surface that has gone with it.
         surface?.setResizePainter(null)
         scene?.close()
+        // While the platform can still be told: its input method may outlive this window.
+        if (textInput.isComposing) platform.endComposition()
+        textInput.end()
         recomposer?.close()
         recomposer = null
         surface?.close()

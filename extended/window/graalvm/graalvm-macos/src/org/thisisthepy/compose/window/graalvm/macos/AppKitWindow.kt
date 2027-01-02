@@ -15,6 +15,7 @@ import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.CursorShape
+import org.thisisthepy.compose.window.FieldText
 import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewSlots
 import org.thisisthepy.compose.window.NativeViewSlotsBackend
@@ -79,6 +80,9 @@ private external fun setAppKitCursor(cursor: Int)
 
 @CFunction("dxc_native_pump")
 private external fun pumpEvents(seconds: Double)
+
+@CFunction("dxc_native_wake")
+private external fun wakePump()
 
 @CFunction("dxc_native_frame_time_nanos")
 private external fun nativeFrameTimeNanos(): Long
@@ -646,6 +650,9 @@ fun setApplicationIcon(rgba: ByteArray, width: Int, height: Int) {
  */
 fun pumpWindowEvents(seconds: Double) = pumpEvents(seconds)
 
+/** Ends a wait in [pumpWindowEvents] early, or the next one's where none is waiting. Any thread may call it. */
+fun wakeWindowEvents() = wakePump()
+
 /**
  * When the frame drawn now will be on the screen, in nanoseconds of host time: the display
  * link's next presentation, or the time now while the link has nothing to say.
@@ -827,6 +834,16 @@ private external fun nativeDoubleClickMillis(): Long
 @CFunction("dxc_native_set_ime_spot")
 private external fun nativeSetImeSpot(x: Float, y: Float)
 
+@CFunction("dxc_native_set_field_text")
+private external fun nativeSetFieldText(
+    text: CCharPointer?,
+    length: Int,
+    offset: Int,
+    selectionStart: Int,
+    selectionEnd: Int,
+    markedAt: Int,
+)
+
 @CFunction("dxc_native_ime_reset")
 private external fun nativeImeReset(out: CCharPointer?, capacity: Int): Int
 
@@ -894,6 +911,24 @@ fun systemDoubleClickMillis(): Long = nativeDoubleClickMillis()
 
 /** Tells the input method where the caret is, in points from the top left of the view. */
 fun setNativeImeSpot(x: Float, y: Float) = nativeSetImeSpot(x, y)
+
+/** Hands the window the focused field's text near its caret, or null for none; see `WindowPlatform.setFieldText`. */
+fun setNativeFieldText(field: FieldText?) {
+    if (field == null) {
+        nativeSetFieldText(WordFactory.nullPointer(), 0, 0, 0, 0, -1)
+        return
+    }
+    val bytes = field.text.toByteArray(Charsets.UTF_8)
+    // By length and not by a closing zero: a field may hold one.
+    val holder = CTypeConversion.toCBytes(bytes)
+    try {
+        nativeSetFieldText(
+            holder.get(), bytes.size, field.offset, field.selectionStart, field.selectionEnd, field.compositionStart,
+        )
+    } finally {
+        holder.close()
+    }
+}
 
 /**
  * Makes the input method let go of what it is composing, sending nothing. What it held is

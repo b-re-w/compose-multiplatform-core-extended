@@ -12,6 +12,7 @@ import kotlinx.cinterop.useContents
 import org.thisisthepy.compose.window.AccessibleElement
 import org.thisisthepy.compose.window.ContextMenuItem
 import org.thisisthepy.compose.window.DoubleClick
+import org.thisisthepy.compose.window.FieldText
 import org.thisisthepy.compose.window.FramePresentLog
 import org.thisisthepy.compose.window.FramePresentRecord
 import org.thisisthepy.compose.window.SystemTheme
@@ -39,6 +40,8 @@ import platform.Foundation.NSMakeSize
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
 /** Where [WindowConfig] asks the window to open, when it gives both coordinates. */
 private fun WindowConfig.topLeft(): Pair<Int, Int>? {
@@ -234,6 +237,11 @@ class MacosWindowPlatform(
         for (each in MacosProcess.platforms.toList()) each.reportWindowChanges()
     }
 
+    /** An empty piece of work on the main queue, which the run loop serves and then returns from its wait. */
+    override fun wake() {
+        dispatch_async(dispatch_get_main_queue()) {}
+    }
+
     private fun turnHostWithoutWaiting() {
         val host = internalHost ?: return
         if (inPump) return
@@ -394,6 +402,10 @@ class MacosWindowPlatform(
     override fun setImeSpot(x: Int, y: Int) {
         imeSpot = x to y
         window?.imeSpot = imeSpot
+    }
+
+    override fun setFieldText(field: FieldText?) {
+        window?.setFieldText(field)
     }
 
     override fun endComposition() {

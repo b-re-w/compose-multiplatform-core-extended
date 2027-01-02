@@ -55,6 +55,13 @@ jobs:
   #                doing it at once fail with FileAlreadyExistsException.
   #   android      the fork publishes no Android artifact: its roots send Android to androidx, and
   #                any target's build writes them.
+  #
+  # The two Linux targets are built one module at a time as well, for the memory. The Kotlin CLI
+  # runs as many tasks at once as the machine has processors, never fewer than three, and each
+  # Kotlin/Native compiler it starts is a process with a 3 GB heap (-Xmx3G, fixed in the CLI).
+  # Four at once ask for 12 GB of heap, besides what LLVM takes outside it, on a 16 GB runner.
+  # Runners were lost in this step: for linuxArm64 in 52117430771, 53246006586 and 53273274810,
+  # for linuxX64 in 52223773747.
   plan:
     name: Choose the platforms
     runs-on: ubuntu-latest
@@ -67,8 +74,8 @@ jobs:
           {"platform": "iosSimulatorArm64", "runs-on": "macos-latest", "compose": "iosSimulatorArm64", "test": true},
           {"platform": "iosArm64", "runs-on": "macos-15-intel", "compose": "iosArm64", "test": false},
           {"platform": "macosArm64", "runs-on": "macos-latest", "compose": "macosArm64", "test": true},
-          {"platform": "linuxX64", "runs-on": "ubuntu-latest", "compose": "linuxX64", "test": false},
-          {"platform": "linuxArm64", "runs-on": "ubuntu-latest", "compose": "linuxArm64", "test": false},
+          {"platform": "linuxX64", "runs-on": "ubuntu-latest", "compose": "linuxX64", "test": false, "one-module-at-a-time": true},
+          {"platform": "linuxArm64", "runs-on": "ubuntu-latest", "compose": "linuxArm64", "test": false, "one-module-at-a-time": true},
           {"platform": "mingwX64", "runs-on": "macos-15-intel", "compose": "mingwX64", "test": false},
           {"platform": "wasmJs", "runs-on": "ubuntu-latest", "compose": "wasmJs", "test": false, "one-module-at-a-time": true},
           {"platform": "android", "runs-on": "ubuntu-latest", "compose": "desktop", "test": true}
@@ -159,7 +166,24 @@ jobs:
       - name: Build
         # A build that stops making progress otherwise holds its runner until the job's limit.
         timeout-minutes: 90
+        # Linux says each time the free memory reaches a new low, and with how many compilers: a
+        # runner that is lost takes its log with it, so the builds that pass have to tell it.
         run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            (
+              low=""
+              while sleep 5; do
+                free="$(awk '/^MemAvailable:/ { print int($2 / 1024) }' /proc/meminfo)"
+                if [ -z "$low" ] || [ "$free" -lt "$((low - 256))" ]; then
+                  low="$free"
+                  compilers="$(pgrep -fc org.jetbrains.kotlin.cli.utilities.MainKt || true)"
+                  echo "memory: $free MB free, $compilers Kotlin/Native compilers running"
+                fi
+              done
+            ) &
+            watch=$!
+            trap 'kill "$watch" 2>/dev/null || true' EXIT
+          fi
           if [ "${{ matrix.one-module-at-a-time }}" = true ]; then
             modules="$(sed -n 's/^  - \([a-z0-9-]*\)$/\1/p' project.yaml)"
             [ -n "$modules" ] || { echo "project.yaml lists no modules" >&2; exit 1; }

@@ -103,12 +103,24 @@ class ImeSession(private val emit: (WindowEvent) -> Unit) {
      * Finished text. Whatever was being composed is taken out first: some input methods clear
      * the preedit and then commit, and some commit and never clear it, and a field must not be
      * left holding both the syllable and the mark that was over it.
+     *
+     * [replacing] is the range the input method named for it. No text in place of a range
+     * deletes the range, so only no text at all is nothing to say.
      */
-    fun commit(text: String) {
-        if (text.isEmpty()) return
+    fun commit(text: String, replacing: TextReplacement? = null) {
+        if (text.isEmpty() && replacing == null) return
         preeditDone()
-        emit(imeEvent(WindowEvent.TEXT_COMMIT, text))
+        emit(textEvent(WindowEvent.TEXT_COMMIT, text, replacing))
     }
+}
+
+/** The record of [text] an input method sent as [kind], in place of [replacing] where it named a range. */
+fun textEvent(kind: Int, text: String, replacing: TextReplacement?): WindowEvent {
+    val event = imeEvent(kind, text)
+    if (replacing == null) return event
+    return event.copy(
+        buttons = WindowEvent.REPLACES_TEXT, keyCode = replacing.start, codePoint = replacing.length,
+    )
 }
 
 /** A record for something an input method said: no position, no key, only the text. */
