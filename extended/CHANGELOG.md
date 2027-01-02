@@ -20,6 +20,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   to look for it there.
 - **Fixed.** `wake()` ends the wait in `pump` on both macOS windows, as it does on Linux (#464). It
   did nothing there, so work another thread handed over waited until the wait ran out.
+- **Breaking.** `MacosTextToolbar` is gone (#464). No window ever provided it, so it was never shown;
+  a right click on text puts up the system's menu without it.
 - **Fixed.** The caption buttons answer for the top 32 dp of a taller title bar only, as Windows' own
   do, and the strip below them moves the window. The maximise button's Snap Layouts area was as
   tall as the strip (compose-rust#1413).
