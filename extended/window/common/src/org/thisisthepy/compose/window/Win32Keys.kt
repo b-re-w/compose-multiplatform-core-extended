@@ -12,6 +12,7 @@ fun win32KeyNumber(virtualKey: Int): Int {
     if (virtualKey in VK_A..VK_Z) return APPKIT_LETTERS[virtualKey - VK_A]
     if (virtualKey in VK_0..VK_9) return APPKIT_DIGITS[virtualKey - VK_0]
     if (virtualKey in VK_F1..VK_F12) return APPKIT_FUNCTION_KEYS[virtualKey - VK_F1]
+    if (virtualKey in VK_NUMPAD0..VK_NUMPAD9) return APPKIT_KEYPAD_DIGITS[virtualKey - VK_NUMPAD0]
     return when (virtualKey) {
         0x0D -> 0x24 // Enter
         0x09 -> 0x30 // Tab
@@ -42,6 +43,16 @@ fun win32KeyNumber(virtualKey: Int): Int {
         0xDC -> 0x2A // \
         0xDD -> 0x1E // ]
         0xDE -> 0x27 // '
+        // The rest of the number pad. With Num Lock off Windows itself names its digits Home,
+        // Left and so on, and they are those keys here too.
+        KEYPAD_ENTER -> AppKitKeypad.ENTER
+        0x6A -> AppKitKeypad.MULTIPLY
+        0x6B -> AppKitKeypad.ADD
+        0x6C -> AppKitKeypad.COMMA // VK_SEPARATOR
+        0x6D -> AppKitKeypad.SUBTRACT
+        0x6E -> AppKitKeypad.DECIMAL
+        0x6F -> AppKitKeypad.DIVIDE
+        0x90 -> AppKitKeypad.NUM_LOCK
         // The modifiers. The window hands them over with their side; one without a side (a
         // synthesized key) is the left one.
         0x10, 0xA0 -> ModifierKeys.SHIFT
@@ -83,4 +94,13 @@ private const val VK_0 = 0x30
 private const val VK_9 = 0x39
 private const val VK_F1 = 0x70
 private const val VK_F12 = 0x7B
+private const val VK_NUMPAD0 = 0x60
+private const val VK_NUMPAD9 = 0x69
+
+/**
+ * The number pad's Enter as the window writes it. Windows has one virtual key for both Enters
+ * and tells them apart by the extended-key bit, so the window adds a bit no virtual key has
+ * (`DXC_KEYPAD_ENTER` in win32_keys.h).
+ */
+private const val KEYPAD_ENTER = 0x10D
 

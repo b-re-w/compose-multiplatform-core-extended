@@ -24,7 +24,7 @@ import org.thisisthepy.compose.window.ModifierKeys
  * arrived as Unknown and Compose's own editing shortcuts were dead. Copy, cut, paste,
  * select all, undo and redo are the ones anyone notices, and none of them worked.
  */
-internal fun composeKey(platformKey: Int): Key = when (platformKey) {
+fun composeKey(platformKey: Int): Key = when (platformKey) {
     // The letters, by where they sit on the board. Needed for the shortcuts above.
     0x00 -> Key.A
     0x01 -> Key.S
@@ -107,6 +107,27 @@ internal fun composeKey(platformKey: Int): Key = when (platformKey) {
     0x1E -> Key.RightBracket
     0x27 -> Key.Apostrophe
     0x39 -> Key.CapsLock
+    // The number pad. Its keys are not the digits and signs of the main board: a shortcut may
+    // tell them apart, and what is told of a key says which one it was.
+    0x52 -> Key.NumPad0
+    0x53 -> Key.NumPad1
+    0x54 -> Key.NumPad2
+    0x55 -> Key.NumPad3
+    0x56 -> Key.NumPad4
+    0x57 -> Key.NumPad5
+    0x58 -> Key.NumPad6
+    0x59 -> Key.NumPad7
+    0x5B -> Key.NumPad8
+    0x5C -> Key.NumPad9
+    0x41 -> Key.NumPadDot
+    0x43 -> Key.NumPadMultiply
+    0x45 -> Key.NumPadAdd
+    0x47 -> Key.NumLock
+    0x4B -> Key.NumPadDivide
+    0x4C -> Key.NumPadEnter
+    0x4E -> Key.NumPadSubtract
+    0x51 -> Key.NumPadEquals
+    0x5F -> Key.NumPadComma
     // The modifiers on their own, which a window sends when one is pressed alone (fork #337).
     ModifierKeys.SHIFT -> Key.ShiftLeft
     ModifierKeys.RIGHT_SHIFT -> Key.ShiftRight

@@ -2018,6 +2018,10 @@ static void function_keys_reach_the_scene(void) {
     CHECK(dxc_sided_key(VK_SHIFT, (LPARAM)(0x36 << 16)) == VK_RSHIFT);
     CHECK(dxc_sided_key(VK_LWIN, (LPARAM)((0x5B << 16) | (1 << 24))) == VK_LWIN);
     CHECK(dxc_sided_key('A', (LPARAM)(0x1E << 16)) == 'A');
+    // The two Enters are one virtual key, told apart by the extended bit.
+    CHECK(dxc_sided_key(VK_RETURN, (LPARAM)(0x1C << 16)) == VK_RETURN);
+    CHECK(dxc_sided_key(VK_RETURN, (LPARAM)((0x1C << 16) | (1 << 24))) == DXC_KEYPAD_ENTER);
+    CHECK(DXC_KEYPAD_ENTER == 0x10D);
     CHECK(!dxc_key_is_press(WM_CHAR));
     CHECK(!dxc_key_is_press(WM_SYSCHAR));
 }

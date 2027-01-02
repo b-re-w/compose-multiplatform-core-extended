@@ -30,11 +30,15 @@ static inline int dxc_key_passes_to_system(UINT message, WPARAM key) {
     return message == WM_SYSKEYDOWN && key == VK_F4;
 }
 
+/** The number pad's Enter: VK_RETURN with a bit above every virtual key. */
+#define DXC_KEYPAD_ENTER (0x100 | VK_RETURN)
+
 /**
  * A key message's virtual key with the side of a modifier, for the scene: WM_KEYDOWN names
  * Shift, Control and Alt without one (VK_SHIFT, VK_CONTROL, VK_MENU). Control and Alt on the
  * right carry the extended-key bit (bit 24 of the message's lparam); the right Shift has a
- * scan code of its own (0x36, the left one 0x2A). Every other key is as it came.
+ * scan code of its own (0x36, the left one 0x2A). The Enter of the number pad carries the
+ * extended-key bit and is DXC_KEYPAD_ENTER. Every other key is as it came.
  */
 static inline WPARAM dxc_sided_key(WPARAM key, LPARAM lparam) {
     UINT scan = (UINT)((lparam >> 16) & 0xff);
@@ -43,6 +47,7 @@ static inline WPARAM dxc_sided_key(WPARAM key, LPARAM lparam) {
     case VK_SHIFT: return scan == 0x36 ? VK_RSHIFT : VK_LSHIFT;
     case VK_CONTROL: return extended ? VK_RCONTROL : VK_LCONTROL;
     case VK_MENU: return extended ? VK_RMENU : VK_LMENU;
+    case VK_RETURN: return extended ? DXC_KEYPAD_ENTER : VK_RETURN;
     default: return key;
     }
 }

@@ -22,28 +22,59 @@ fun x11IsShiftDelete(keysym: Long, state: Int): Boolean =
     keysym == XK_DELETE &&
         (state and (X11_SHIFT_MASK or X11_CONTROL_MASK or X11_MOD1_MASK or X11_MOD4_MASK)) == X11_SHIFT_MASK
 
+/**
+ * Whether the keysym is one of the number pad's (`XK_KP_Space` to `XK_KP_Equal`). Which of a
+ * pad key's two keysyms is meant depends on Num Lock and Shift, so a window that looked the
+ * key up without them asks the server's tables again with them.
+ */
+fun x11IsKeypad(keysym: Long): Boolean = keysym in 0xFF80L..0xFFBDL
+
 /** The key number for an X11 keysym, or [NO_KEY] where the key only types a character. */
 fun x11KeyNumber(keysym: Long): Int {
     if (keysym in XK_LOWER_A..XK_LOWER_Z) return APPKIT_LETTERS[(keysym - XK_LOWER_A).toInt()]
     if (keysym in XK_UPPER_A..XK_UPPER_Z) return APPKIT_LETTERS[(keysym - XK_UPPER_A).toInt()]
     if (keysym in XK_ZERO..XK_NINE) return APPKIT_DIGITS[(keysym - XK_ZERO).toInt()]
     if (keysym in XK_F1..XK_F12) return APPKIT_FUNCTION_KEYS[(keysym - XK_F1).toInt()]
+    if (keysym in XK_KP_ZERO..XK_KP_NINE) return APPKIT_KEYPAD_DIGITS[(keysym - XK_KP_ZERO).toInt()]
     return when (keysym) {
-        XK_RETURN, XK_KP_ENTER -> 0x24
+        XK_RETURN -> 0x24
         XK_TAB, XK_ISO_LEFT_TAB -> 0x30
         XK_SPACE -> 0x31
         XK_BACKSPACE -> 0x33
         XK_ESCAPE -> 0x35
-        XK_DELETE -> 0x75
-        XK_INSERT -> 0x72
-        XK_LEFT -> 0x7B
-        XK_RIGHT -> 0x7C
-        XK_DOWN -> 0x7D
-        XK_UP -> 0x7E
-        XK_HOME -> 0x73
-        XK_END -> 0x77
-        XK_PRIOR -> 0x74
-        XK_NEXT -> 0x79
+        // Each with its second keysym, which the number pad's keys have while Num Lock is off.
+        XK_DELETE, 0xFF9FL -> 0x75
+        XK_INSERT, 0xFF9EL -> 0x72
+        XK_LEFT, 0xFF96L -> 0x7B
+        XK_RIGHT, 0xFF98L -> 0x7C
+        XK_DOWN, 0xFF99L -> 0x7D
+        XK_UP, 0xFF97L -> 0x7E
+        XK_HOME, 0xFF95L -> 0x73
+        XK_END, 0xFF9CL -> 0x77
+        XK_PRIOR, 0xFF9AL -> 0x74
+        XK_NEXT, 0xFF9BL -> 0x79
+        XK_KP_ENTER -> AppKitKeypad.ENTER
+        0xFFAAL -> AppKitKeypad.MULTIPLY
+        0xFFABL -> AppKitKeypad.ADD
+        0xFFACL -> AppKitKeypad.COMMA // XK_KP_Separator
+        0xFFADL -> AppKitKeypad.SUBTRACT
+        0xFFAEL -> AppKitKeypad.DECIMAL
+        0xFFAFL -> AppKitKeypad.DIVIDE
+        0xFFBDL -> AppKitKeypad.EQUALS
+        0xFF7FL -> AppKitKeypad.NUM_LOCK
+        XK_CAPS_LOCK -> 0x39
+        // The punctuation keys, whose keysyms are the characters they type unshifted.
+        0x3BL -> 0x29 // ;
+        0x3DL -> 0x18 // =
+        0x2CL -> 0x2B // ,
+        0x2DL -> 0x1B // -
+        0x2EL -> 0x2F // .
+        0x2FL -> 0x2C // /
+        0x60L -> 0x32 // `
+        0x5BL -> 0x21 // [
+        0x5CL -> 0x2A // \
+        0x5DL -> 0x1E // ]
+        0x27L -> 0x27 // '
         // The key beside the right Control on a PC board, which asks for the context menu.
         XK_MENU -> 0x6E
         // The modifiers, so one pressed alone reaches the scene as a key (fork #337). Meta is
@@ -157,6 +188,9 @@ private const val XK_PRIOR = 0xFF55L
 private const val XK_NEXT = 0xFF56L
 private const val XK_END = 0xFF57L
 private const val XK_KP_ENTER = 0xFF8DL
+private const val XK_KP_ZERO = 0xFFB0L
+private const val XK_KP_NINE = 0xFFB9L
+private const val XK_CAPS_LOCK = 0xFFE5L
 private const val XK_DELETE = 0xFFFFL
 private const val XK_INSERT = 0xFF63L
 private const val XK_ISO_LEFT_TAB = 0xFE20L
@@ -182,6 +216,26 @@ internal val APPKIT_LETTERS = intArrayOf(
     0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
 )
 internal val APPKIT_DIGITS = intArrayOf(0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19)
+
+/** The number pad's digits, 0 to 9 (kVK_ANSI_Keypad0 to 9). */
+internal val APPKIT_KEYPAD_DIGITS = intArrayOf(0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58, 0x59, 0x5B, 0x5C)
+
+/** The number pad's other keys, as AppKit numbers them (Carbon's Events.h). */
+internal object AppKitKeypad {
+    const val DECIMAL = 0x41
+    const val MULTIPLY = 0x43
+    const val ADD = 0x45
+
+    /** Apple's pad has Clear where a PC's has Num Lock. */
+    const val NUM_LOCK = 0x47
+    const val DIVIDE = 0x4B
+    const val ENTER = 0x4C
+    const val SUBTRACT = 0x4E
+    const val EQUALS = 0x51
+
+    /** The JIS pad's comma. */
+    const val COMMA = 0x5F
+}
 
 // F1 to F12. The keysyms run in order and the board's numbers do not.
 internal val APPKIT_FUNCTION_KEYS = intArrayOf(

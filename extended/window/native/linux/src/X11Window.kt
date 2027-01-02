@@ -55,6 +55,7 @@ import org.thisisthepy.compose.window.WindowMeasurement
 import org.thisisthepy.compose.window.WindowPlatform
 import org.thisisthepy.compose.window.WindowVisibility
 import org.thisisthepy.compose.window.X11Scale
+import org.thisisthepy.compose.window.x11IsKeypad
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.posix.CLOCK_MONOTONIC
@@ -1596,9 +1597,20 @@ class X11Window : WindowPlatform {
 
     private fun readKey(event: XEvent): List<WindowEvent> {
         val press = event.type == KeyPress
-        val keysym = XLookupKeysym(event.xkey.ptr, 0)
+        val first = XLookupKeysym(event.xkey.ptr, 0)
+        val keysym = if (x11IsKeypad(first.toLong())) keysymAsHeld(event) else first
         val typed = if (!press) "" else xim?.lookup(event) ?: latinText(event)
         return keyEventsFor(press, event.xkey.state.toInt(), keysym.toLong(), typed)
+    }
+
+    /**
+     * The key's keysym with Num Lock and Shift as they are held: 7 or Home for one key of the
+     * number pad. The first keysym of a pad key is the one for Num Lock off, whatever it is.
+     */
+    private fun keysymAsHeld(event: XEvent): KeySym = memScoped {
+        val keysym = alloc<KeySymVar>()
+        XLookupString(event.xkey.ptr, null, 0, keysym.ptr, null)
+        keysym.value
     }
 
     /** What the key types without an input method: Latin-1, as `XLookupString` answers. */
