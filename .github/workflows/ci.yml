@@ -17,6 +17,13 @@ on:
         required: false
         default: all
         type: string
+      plugin_behind:
+        description: >-
+          For extended_publish_local: why the Gradle plugin is published from a commit that is not
+          the head of its repository. Empty: such a commit fails the run.
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: dev-ci
@@ -206,6 +213,8 @@ jobs:
     needs: plan
     if: contains(needs.plan.outputs.suites, ',extended_publish_local,')
     uses: ./.github/workflows/extended-publish-local.yml
+    with:
+      plugin_behind: ${{ inputs.plugin_behind }}
     secrets: inherit
   extended_window_publish:
     needs: plan

@@ -5,7 +5,7 @@
 #
 # Usage: extended/publish-local-all.sh <work-dir> [--targets "<publish-local.sh targets>"] [--dev]
 #
-# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-rc01-ext.3), and
+# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-ext.1), and
 # every artifact below is published at it, so a consumer pins one set:
 #
 #   org.thisisthepy.compose.<group>:<artifact>        extended/compose/publish-local.sh
@@ -35,7 +35,7 @@
 #
 # --targets overrides the Compose targets on any host, for a local build of fewer of them.
 #
-# --dev publishes every part as <version>-dev (1.13.0-rc01-ext.3-dev), a build that is not the
+# --dev publishes every part as <version>-dev (1.13.0-ext.1-dev), a build that is not the
 # release and so can never stand in for it in a local repository (extended/COORDINATES.md):
 # Compose with -Pextended.publication.dev=true, and the Amper projects and skiko scripts, which
 # name the version in their own files, with those files reading -dev until the run ends
@@ -51,9 +51,12 @@
 # headers, and on Windows MSVC.
 set -euo pipefail
 
-# The plugin commit published with this fork's commit. Its aliases name the version above.
+# The plugin commit published with this fork's commit. Its aliases name the version above, which
+# step 4 passes to its build. It is the head of that repository's branch extended, or
+# PLUGIN_BEHIND_REASON says why not (plugin-revision.sh).
 PLUGIN_REPOSITORY="https://github.com/thisisthepy/compose-multiplatform-extended.git"
-PLUGIN_REVISION="2e84f61ebf3448a96ddd5a292163ae65c055d299"
+PLUGIN_REVISION="23d0b822df36472713761805dbe4b6200526fbfb"
+PLUGIN_BEHIND_REASON=""
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -150,6 +153,8 @@ case "$os" in
         window_modules=(common windows-shared windows-webview) ;;
     *) die "this script publishes from macOS, Linux or Windows (Git Bash); this is $os" ;;
 esac
+# Asked before the hours of building, on the host that publishes the plugin.
+if [[ $full_host -eq 1 ]]; then "$here/plugin-revision.sh"; fi
 mkdir -p "$work"
 
 # What the Compose build is told, and the version line the design systems are checked against.

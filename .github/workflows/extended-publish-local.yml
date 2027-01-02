@@ -29,6 +29,11 @@ on:
         required: false
         default: false
         type: boolean
+      plugin_behind:
+        description: 'Publish everything although the plugin commit publish-local-all.sh names is
+          not the head of its repository, for this written reason (plugin-revision.sh)'
+        required: false
+        default: ''
   workflow_call:
     inputs:
       mac_run:
@@ -49,6 +54,12 @@ on:
         required: false
         default: false
         type: boolean
+      plugin_behind:
+        description: 'Publish everything although the plugin commit publish-local-all.sh names is
+          not the head of its repository, for this written reason (plugin-revision.sh)'
+        required: false
+        default: ''
+        type: string
 
 concurrency:
   group: ${{ github.event_name == 'push' && format('publish-{0}', github.ref) || (github.workflow == 'CI' && format('called-extended-publish-local-{0}', github.run_id) || 'dev-ci') }}
@@ -95,6 +106,12 @@ jobs:
             gradle.properties
           sparse-checkout-cone-mode: false
           filter: blob:none
+      # Here as well as in the script: this job ends in a minute, the Mac's first builds xwin.
+      - name: The plugin commit is the newest, or a reason is written
+        if: ${{ !inputs.mac_run }}
+        env:
+          PLUGIN_BEHIND: ${{ inputs.plugin_behind }}
+        run: extended/plugin-revision.sh
       - id: choose
         env:
           DEV: ${{ inputs.dev }}
@@ -154,6 +171,7 @@ jobs:
       - name: Publish
         env:
           ANDROIDX_JDK21: ${{ env.JAVA_HOME }}
+          PLUGIN_BEHIND: ${{ inputs.plugin_behind }}
         run: |
           set -euo pipefail
           ./extended/publish-local-all.sh "$RUNNER_TEMP/publish" $PUBLISH_DEV_ARG
@@ -324,7 +342,8 @@ jobs:
         run: |
           set -euo pipefail
           version="$(sed -n 's/^jetbrains.publication.version.COMPOSE=//p' gradle.properties)$DEV_SUFFIX"
-          gradle -p extended/compose/consumer-check checkResolution --no-daemon "-PforkVersion=$version"
+          gradle -p extended/compose/consumer-check checkResolution compileCommonMainKotlinMetadata \
+            --no-daemon "-PforkVersion=$version"
 
       - name: The repository, as one artifact
         uses: actions/upload-artifact@v4
