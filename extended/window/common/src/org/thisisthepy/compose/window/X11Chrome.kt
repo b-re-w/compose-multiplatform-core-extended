@@ -17,10 +17,10 @@ package org.thisisthepy.compose.window
  */
 object X11Chrome {
     /**
-     * The caption of a [TitleBarStyle.Normal] window, in points: the height of a GNOME header
-     * bar, which is what an application on a current Linux desktop has.
+     * The caption of a [TitleBarStyle.Normal] window, in points: as tall as on Windows
+     * ([Win32Chrome.NORMAL_CAPTION_HEIGHT]), so a bar laid out for one fits the other.
      */
-    const val NORMAL_CAPTION_HEIGHT = 46f
+    const val NORMAL_CAPTION_HEIGHT = Win32Chrome.NORMAL_CAPTION_HEIGHT
 
     /** The caption of a [TitleBarStyle.Simple] window, in points: a plain, compact title bar. */
     const val SIMPLE_CAPTION_HEIGHT = 32f
