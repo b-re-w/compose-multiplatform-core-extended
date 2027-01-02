@@ -43,8 +43,8 @@ class MetalWindowSurface(private val window: MacosWindow) : WindowSurface {
         if (width <= 0 || height <= 0) return null
         val scale = window.window.backingScaleFactor
         metal.resize(width / scale, height / scale, scale)
-        val drawableWidth = MetalSurface.roundUp(width)
-        val drawableHeight = MetalSurface.roundUp(height)
+        val drawableWidth = metal.drawableWidthInPixels
+        val drawableHeight = metal.drawableHeightInPixels
         val drawable = metal.nextDrawable() ?: return null
         WindowSteps.finished(WindowStep.DrawableTaken)
         val texture = MetalSurface.sendForObject(drawable, MetalSurface.TEXTURE) ?: return null

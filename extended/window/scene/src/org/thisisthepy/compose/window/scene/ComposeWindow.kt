@@ -171,7 +171,7 @@ class ComposeWindowHost(
                 WindowEvent.PREEDIT_START -> ime.preeditStart()
                 WindowEvent.PREEDIT_DRAW -> ime.preeditDraw(event.keyCode, event.codePoint, event.text, event.x.toInt())
                 WindowEvent.PREEDIT_DONE -> ime.preeditDone()
-                WindowEvent.TEXT_COMMIT -> ime.commit(event.text)
+                WindowEvent.TEXT_COMMIT -> ime.commit(event.text, event.replacement)
                 WindowEvent.TEXT_SCALE_CHANGED -> textScale = event.textScale
                 // A secondary press goes to the scene like any other: a text field or a
                 // selection answers it with Compose's own menu (see SceneTextMenu.kt).

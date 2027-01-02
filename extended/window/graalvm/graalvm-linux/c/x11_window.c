@@ -8,6 +8,7 @@
 #include <X11/Xresource.h>
 #include <X11/extensions/sync.h>
 #include "x11_buttons.h"
+#include "../../../linux-shared/c/x11_icon.h"
 #include <GL/gl.h>
 #include <GL/glx.h>
 #include <locale.h>
@@ -57,10 +58,6 @@ enum {
 // How many things a screen may say it has. Enough for a screen and not for a document,
 // which is the same number the renderer is willing to send.
 #define DXC_ELEMENT_CAPACITY 256
-
-// The shapes a pointer may take, in the order both sides agree on: arrow, hand, text,
-// crosshair, and the two resize arrows.
-#define DXC_CURSOR_SHAPES 6
 
 struct dxc_event {
     int32_t kind;
@@ -197,9 +194,13 @@ static XSyncValue dxc_sync_value;
 static int dxc_sync_owed;
 
 // Made once each and kept, because a cursor is a server resource and the scene asks for
-// one whenever the pointer crosses into something new.
-static Cursor dxc_cursors[DXC_CURSOR_SHAPES];
-static int32_t dxc_cursor_shape = -1;
+// one whenever the pointer crosses into something new: one per glyph of the X cursor font,
+// and the blank one that hides the pointer. dxc_cursor_glyph is the glyph the pointer has
+// (-1 hidden), DXC_CURSOR_UNSET before any.
+#define DXC_CURSOR_UNSET INT32_MIN
+static Cursor dxc_cursors[XC_num_glyphs];
+static Cursor dxc_blank_cursor;
+static int32_t dxc_cursor_glyph = DXC_CURSOR_UNSET;
 
 // The newest tree the scene pushed. Kept rather than published: what answers a reader on
 // this desktop is AT-SPI, which is its own work and is not here yet, and holding the tree
@@ -234,7 +235,7 @@ static float dxc_text_desktop_scale = 0.0f;
 
 // Atoms this file asks the server for once.
 static Atom dxc_a_clipboard, dxc_a_primary, dxc_a_utf8, dxc_a_targets, dxc_a_text,
-    dxc_a_property, dxc_a_net_wm_name, dxc_a_net_wm_icon, dxc_a_net_wm_state,
+    dxc_a_property, dxc_a_net_wm_name, dxc_a_net_wm_state,
     dxc_a_maximized_vert, dxc_a_maximized_horz, dxc_a_moveresize, dxc_a_active_window,
     dxc_a_motif_hints, dxc_a_incr;
 static Atom dxc_a_xdnd_aware, dxc_a_xdnd_enter, dxc_a_xdnd_position, dxc_a_xdnd_status,
@@ -1387,34 +1388,11 @@ int32_t dxc_native_ax_api_probe(int32_t *trusted, int32_t *windows) {
 
 /**
  * Gives the window the picture it named, from its pixels: eight bits each of red, green,
- * blue and alpha, the colour already multiplied by the alpha, row after row.
+ * blue and alpha, the colour already multiplied by the alpha, row after row. The picture may
+ * have any size; the window wears it at 256 pixels a side at most (x11_icon.h).
  */
 void dxc_native_set_icon(const uint8_t *rgba, int32_t width, int32_t height) {
-    if (dxc_display == NULL || dxc_window == None || rgba == NULL || width <= 0 || height <= 0) {
-        return;
-    }
-    size_t pixels = (size_t)width * (size_t)height;
-    // An array of long, whatever a long is: the width, the height, then one value a pixel
-    // with alpha in the top byte and the colour straight rather than multiplied.
-    unsigned long *data = (unsigned long *)malloc((pixels + 2) * sizeof *data);
-    if (data == NULL) return;
-    data[0] = (unsigned long)width;
-    data[1] = (unsigned long)height;
-    for (size_t index = 0; index < pixels; index++) {
-        unsigned long r = rgba[index * 4 + 0], g = rgba[index * 4 + 1];
-        unsigned long b = rgba[index * 4 + 2], a = rgba[index * 4 + 3];
-        if (a != 0 && a != 255) {
-            r = (r * 255 + a / 2) / a; g = (g * 255 + a / 2) / a; b = (b * 255 + a / 2) / a;
-            if (r > 255) r = 255;
-            if (g > 255) g = 255;
-            if (b > 255) b = 255;
-        }
-        data[index + 2] = (a << 24) | (r << 16) | (g << 8) | b;
-    }
-    XChangeProperty(dxc_display, dxc_window, dxc_a_net_wm_icon, XA_CARDINAL, 32, PropModeReplace,
-                    (unsigned char *)data, (int)(pixels + 2));
-    free(data);
-    XFlush(dxc_display);
+    dxc_x11_set_icon(dxc_display, dxc_window, rgba, width, height);
 }
 
 void dxc_native_set_draw_callback(void *callback, void *isolate_thread) {
@@ -1549,7 +1527,6 @@ int32_t dxc_native_window_open(const char *title, int32_t width, int32_t height,
     dxc_a_incr = XInternAtom(dxc_display, "INCR", False);
     dxc_a_property = XInternAtom(dxc_display, "DXC_SELECTION", False);
     dxc_a_net_wm_name = XInternAtom(dxc_display, "_NET_WM_NAME", False);
-    dxc_a_net_wm_icon = XInternAtom(dxc_display, "_NET_WM_ICON", False);
     dxc_a_net_wm_state = XInternAtom(dxc_display, "_NET_WM_STATE", False);
     dxc_a_maximized_vert = XInternAtom(dxc_display, "_NET_WM_STATE_MAXIMIZED_VERT", False);
     dxc_a_maximized_horz = XInternAtom(dxc_display, "_NET_WM_STATE_MAXIMIZED_HORZ", False);
@@ -1886,36 +1863,62 @@ int32_t dxc_native_soak_state(void) {
     return 0;
 }
 
+/** A cursor of one clear pixel, which is how X hides the pointer over a window. */
+static Cursor dxc_make_blank_cursor(void) {
+    static const char clear = 0;
+    Pixmap pixmap = XCreateBitmapFromData(dxc_display, dxc_window, &clear, 1, 1);
+    XColor black;
+    memset(&black, 0, sizeof black);
+    Cursor cursor = XCreatePixmapCursor(dxc_display, pixmap, pixmap, &black, &black, 0, 0);
+    XFreePixmap(dxc_display, pixmap);
+    return cursor;
+}
+
 /**
- * Sets the shape of the pointer over the window.
- *
- * The scene decides what shape a thing under the pointer asks for and what crosses is a
- * number, so the names of this server's cursors are known only here. A shape this does not
- * have becomes the arrow, which is what a pointer over something unremarkable looks like.
+ * Sets the pointer over the window by its CSS keyword (#283, FR-47.1): [glyph] is
+ * CursorShape.x11Font, a glyph of the X cursor font, or -1 (CursorShape.None) to hide the
+ * pointer. Which glyph a keyword takes is common's table alone; a number that is no glyph is
+ * the arrow, which is what a pointer over something unremarkable looks like.
  */
-void dxc_native_set_cursor(int32_t shape) {
-    static const unsigned int fonts[DXC_CURSOR_SHAPES] = {
-        XC_left_ptr, XC_hand2, XC_xterm, XC_crosshair,
-        XC_sb_h_double_arrow, XC_sb_v_double_arrow,
-    };
+void dxc_native_set_cursor_font(int32_t glyph) {
     if (dxc_display == NULL || dxc_window == None) {
         return;
     }
-    if (shape < 0 || shape >= DXC_CURSOR_SHAPES) {
-        shape = 0;
+    if (glyph != -1 && (glyph < 0 || glyph >= XC_num_glyphs)) {
+        glyph = XC_left_ptr;
     }
     // The scene asks on every crossing, and a pointer moving across a row of links asks
     // for the hand it already has. Answering that with a request to the server would be
     // traffic on the thread the frames are drawn from.
-    if (shape == dxc_cursor_shape) {
+    if (glyph == dxc_cursor_glyph) {
         return;
     }
-    if (dxc_cursors[shape] == None) {
-        dxc_cursors[shape] = XCreateFontCursor(dxc_display, fonts[shape]);
+    Cursor cursor;
+    if (glyph < 0) {
+        if (dxc_blank_cursor == None) {
+            dxc_blank_cursor = dxc_make_blank_cursor();
+        }
+        cursor = dxc_blank_cursor;
+    } else {
+        if (dxc_cursors[glyph] == None) {
+            dxc_cursors[glyph] = XCreateFontCursor(dxc_display, (unsigned int)glyph);
+        }
+        cursor = dxc_cursors[glyph];
     }
-    XDefineCursor(dxc_display, dxc_window, dxc_cursors[shape]);
-    dxc_cursor_shape = shape;
+    XDefineCursor(dxc_display, dxc_window, cursor);
+    dxc_cursor_glyph = glyph;
     XFlush(dxc_display);
+}
+
+/**
+ * The six shapes of the scene's older pointer call (arrow, hand, text, crosshair, left-right
+ * and up-down resize, 0 to 5), each the glyph it is; anything else is the arrow.
+ */
+void dxc_native_set_cursor(int32_t shape) {
+    static const int32_t six[] = {
+        XC_left_ptr, XC_hand2, XC_xterm, XC_crosshair, XC_sb_h_double_arrow, XC_sb_v_double_arrow,
+    };
+    dxc_native_set_cursor_font(shape >= 0 && shape < 6 ? six[shape] : XC_left_ptr);
 }
 
 /**

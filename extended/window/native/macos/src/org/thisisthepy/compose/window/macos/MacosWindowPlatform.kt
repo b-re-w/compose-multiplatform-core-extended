@@ -141,6 +141,7 @@ class MacosWindowPlatform(
                 decorated = config.decorated,
                 transparent = config.transparent,
             )
+            config.titleBarHeight?.let { created.setTitleBarHeight(it.toDouble()) }
             created.initWindow()
             window = created
         }
@@ -432,6 +433,8 @@ class MacosWindowPlatform(
         menu.popUpMenuPositioningItem(null, atLocation = view.convertPoint(at, fromView = null), inView = view)
         listener?.onContextMenuChosen(chosen)
     }
+
+    override fun startMove(): Boolean = window?.startMove() ?: false
 
     /**
      * The strip the system's buttons sit in and the radius of the window's corners, measured

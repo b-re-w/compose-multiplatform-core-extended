@@ -5,7 +5,7 @@
 #
 # Usage: extended/publish-local-all.sh <work-dir> [--targets "<publish-local.sh targets>"] [--dev]
 #
-# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-rc01-ext.2), and
+# The version is gradle.properties' (jetbrains.publication.version.COMPOSE, 1.13.0-ext.2), and
 # every artifact below is published at it, so a consumer pins one set:
 #
 #   org.thisisthepy.compose.<group>:<artifact>        extended/compose/publish-local.sh
@@ -35,11 +35,15 @@
 #
 # --targets overrides the Compose targets on any host, for a local build of fewer of them.
 #
-# --dev publishes every part as <version>-dev (1.13.0-rc01-ext.2-dev), a build that is not the
+# --dev publishes every part as <version>-dev (1.13.0-ext.2-dev), a build that is not the
 # release and so can never stand in for it in a local repository (extended/COORDINATES.md):
 # Compose with -Pextended.publication.dev=true, and the Amper projects and skiko scripts, which
 # name the version in their own files, with those files reading -dev until the run ends
 # (dev-version.sh). Each host of a three-host run passes it.
+#
+# Without --dev this publishes only from the commit tagged v<version> (released-version.sh). What
+# any other commit published would replace that release in the local repository, or be taken for
+# it, under the same number.
 #
 # Needs what each step needs: a JDK 21 in JAVA_HOME (the Compose build and the plugin), git,
 # python3, on macOS the MSVC runtime and Windows SDK headers as xwin lays them out (XWIN_DIR, for
@@ -47,9 +51,12 @@
 # headers, and on Windows MSVC.
 set -euo pipefail
 
-# The plugin commit published with this fork's commit. Its aliases name the version above.
+# The plugin commit published with this fork's commit. Its aliases name the version above, which
+# step 4 passes to its build. It is the head of that repository's branch extended, or
+# PLUGIN_BEHIND_REASON says why not (plugin-revision.sh).
 PLUGIN_REPOSITORY="https://github.com/thisisthepy/compose-multiplatform-extended.git"
-PLUGIN_REVISION="2e84f61ebf3448a96ddd5a292163ae65c055d299"
+PLUGIN_REVISION="23d0b822df36472713761805dbe4b6200526fbfb"
+PLUGIN_BEHIND_REASON=""
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(cd "$here/.." && pwd)"
@@ -102,7 +109,15 @@ while IFS='=' read -r key value; do
         die "$key is $value, not the one version line $version" "Every line in gradle.properties publishes at the same version."
 done < <(grep '^jetbrains.publication.version\.' "$root/gradle.properties")
 base="$version"
-[[ $dev -eq 0 ]] || version="$base-dev"
+if [[ $dev -eq 1 ]]; then
+    version="$base-dev"
+else
+    standing="$("$here/released-version.sh" "$base")" || die "which commit $base is, is not known" \
+        "Pass --dev to publish this build as $base-dev."
+    [[ "$standing" == release ]] || die "this commit is not the one tagged v$base" \
+        "Published under that number, it would stand in for the release in $HOME/.m2/repository." \
+        "Check the tagged commit out, or pass --dev to publish this one as $base-dev."
+fi
 
 os="$(uname -s)"
 arch="$(uname -m)"
@@ -138,6 +153,8 @@ case "$os" in
         window_modules=(common windows-shared windows-webview) ;;
     *) die "this script publishes from macOS, Linux or Windows (Git Bash); this is $os" ;;
 esac
+# Asked before the hours of building, on the host that publishes the plugin.
+if [[ $full_host -eq 1 ]]; then "$here/plugin-revision.sh"; fi
 mkdir -p "$work"
 
 # What the Compose build is told, and the version line the design systems are checked against.
@@ -218,7 +235,7 @@ if [[ $full_host -eq 1 ]]; then
     for target in $targets; do
         case "$target" in
             desktop) platforms="$platforms, jvm" ;;
-            macosArm64|linuxX64|iosArm64|iosSimulatorArm64|wasmJs) platforms="$platforms, $target" ;;
+            macosArm64|linuxX64|linuxArm64|mingwX64|iosArm64|iosSimulatorArm64|wasmJs) platforms="$platforms, $target" ;;
         esac
     done
     echo "==> 3b. the design systems: $platforms"

@@ -110,6 +110,7 @@ static struct dxc_ax_element record(int32_t key, int32_t parent, const char *rol
                                     int32_t actions, int32_t flags, float y) {
     struct dxc_ax_element element;
     memset(&element, 0, sizeof element);
+    element.row_count = element.row_index = -1;
     element.key = key;
     element.parent = parent;
     element.states = DXC_STATE_ENABLED;
@@ -221,6 +222,29 @@ static void check_combobox(void *view_pointer) {
     CHECK(list.accessibilityLinkedUIElements.count == 0, "the list box links to nothing");
 }
 
+// A list says how many rows it has, those not built included, and an item which one it is. An
+// element that is neither offers no such attribute.
+static void check_row_count(void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_ax_element elements[2];
+    elements[0] = record(21, -1, "AXList", "Files", 0, 0, 40);
+    elements[0].row_count = 1000;
+    elements[1] = record(22, 0, "AXGroup", "f500", 0, 0, 40);
+    elements[1].row_index = 500;
+    for (int i = 0; i < 2; i++) elements[i].linked = -1;
+    dxc_native_set_accessibility(elements, 2, view_pointer);
+    NSAccessibilityElement *list = view.accessibilityChildren.firstObject;
+    NSAccessibilityElement *item = list.accessibilityChildren.firstObject;
+    CHECK(item != nil, "the item is in the list");
+    if (item == nil) return;
+    CHECK(list.accessibilityRowCount == 1000, "the list has %ld rows", (long)list.accessibilityRowCount);
+    CHECK(item.accessibilityIndex == 500, "the item is row %ld", (long)item.accessibilityIndex);
+    CHECK([list isAccessibilitySelectorAllowed:@selector(accessibilityRowCount)], "the list offers its row count");
+    CHECK([item isAccessibilitySelectorAllowed:@selector(accessibilityIndex)], "the item offers its index");
+    CHECK(![item isAccessibilitySelectorAllowed:@selector(accessibilityRowCount)], "the item has no row count");
+    CHECK(![list isAccessibilitySelectorAllowed:@selector(accessibilityIndex)], "the list has no index");
+}
+
 // The window's appearance against the application's: the theme's scheme wins, zero follows.
 static void check_appearance(NSWindow *window) {
     NSAppearance *before = NSApp.appearance;
@@ -276,6 +300,90 @@ static void check_backing_change(NSWindow *window, void *view_pointer) {
 
 // A press reaches the queue dated by NSEvent.timestamp, and the double-click interval is the
 // system's. A press read after a slow frame is still dated when it was made.
+static int moves_begun;
+static NSPoint moved_from;
+static void count_move(NSWindow *window, NSEvent *down) {
+    moves_begun++;
+    moved_from = window.frame.origin;
+    CHECK(down.type == NSEventTypeLeftMouseDown && down.windowNumber == window.windowNumber,
+          "the system is given a press in the window it moves");
+}
+
+// Where the test says the pointer is. The real one may be in the menu bar, where the system lets
+// no window go.
+static NSPoint test_pointer;
+static NSPoint pointer_of_test(void) { return test_pointer; }
+
+static NSEvent *primary(NSEventType type, NSWindow *window, NSPoint at, NSEventModifierFlags flags) {
+    return [NSEvent mouseEventWithType:type location:at modifierFlags:flags
+                             timestamp:NSProcessInfo.processInfo.systemUptime
+                          windowNumber:window.windowNumber context:nil
+                           eventNumber:0 clickCount:1 pressure:type == NSEventTypeLeftMouseUp ? 0 : 1];
+}
+
+/** How many events of [kind] wait in the queue, which this empties. */
+static int queued(int32_t kind) {
+    struct dxc_event event;
+    int count = 0;
+    while (dxc_native_poll_event(&event)) if (event.kind == kind) count++;
+    return count;
+}
+
+// The window moves by a press the scene gives it and by no other, and the scene is told once
+// that the press ended, whether or not the system hands its release back.
+static void check_title_bar_press(NSWindow *window, void *view_pointer) {
+    DxcView *view = (__bridge DxcView *)view_pointer;
+    CHECK(!view.mouseDownCanMoveWindow, "AppKit moves the window by any press on the content");
+    CHECK(!view.superview.mouseDownCanMoveWindow, "AppKit moves the window by a press on the view that holds the content");
+    dxc_move_window = count_move;
+    moves_begun = 0;
+    NSRect frame = window.frame;
+    NSPoint at = [view convertPoint:NSMakePoint(NSMidX(view.bounds), 8) toView:nil];
+    NSEvent *down = primary(NSEventTypeLeftMouseDown, window, at, 0);
+    NSEvent *drag = primary(NSEventTypeLeftMouseDragged, window, at, 0);
+    NSEvent *up = primary(NSEventTypeLeftMouseUp, window, at, 0);
+    queued(0);
+
+    CHECK(dxc_native_window_start_move(view_pointer) == 0, "a move began with no press held");
+    [view mouseDown:down];
+    [view mouseDragged:drag];
+    [view mouseUp:up];
+    CHECK(moves_begun == 0, "a drag nobody gave to the window moved it");
+    CHECK(queued(DXC_EVENT_POINTER_UP) == 1, "a plain drag ends with one release");
+
+    [view mouseDown:down];
+    CHECK(dxc_native_window_start_move(view_pointer) == 1, "a held press was refused");
+    [view mouseUp:up];
+    CHECK(moves_begun == 0, "a click that never moved began a move");
+    CHECK(queued(DXC_EVENT_POINTER_UP) == 1, "a click given to the window ends with one release");
+
+    [view mouseDown:down];
+    dxc_native_window_begin_drag(0);
+    NSPoint pressed = [window convertPointToScreen:at];
+    test_pointer = NSMakePoint(pressed.x + 12, pressed.y - 9);
+    dxc_pointer_on_screen = pointer_of_test;
+    [view mouseDragged:drag];
+    CHECK(moves_begun == 1, "the drag began %d move(s)", moves_begun);
+    NSPoint press = [window convertPointToScreen:at];
+    CHECK(fabs(press.x - test_pointer.x) < 1 && fabs(press.y - test_pointer.y) < 1,
+          "the pressed point is not under the pointer: %.0f, %.0f against %.0f, %.0f",
+          press.x, press.y, test_pointer.x, test_pointer.y);
+    CHECK(NSEqualPoints(moved_from, window.frame.origin), "the window was moved after the system took it");
+    CHECK(queued(DXC_EVENT_POINTER_UP) == 1, "the scene does not hear that the press ended");
+    [view mouseDragged:drag];
+    [view mouseUp:up];
+    CHECK(moves_begun == 1 && queued(DXC_EVENT_POINTER_UP) == 0, "the end of the move reached the scene twice");
+
+    NSEvent *menu = primary(NSEventTypeLeftMouseDown, window, at, NSEventModifierFlagControl);
+    [view mouseDown:menu];
+    CHECK(dxc_native_window_start_move(view_pointer) == 0, "a control click moved the window");
+    [view mouseUp:up];
+    queued(0);
+    [window setFrame:frame display:NO];
+    dxc_move_window = dxc_system_moves_window;
+    dxc_pointer_on_screen = dxc_system_pointer;
+}
+
 static void check_event_time(NSWindow *window, void *view_pointer) {
     NSView *view = (__bridge NSView *)view_pointer;
     struct dxc_event event;
@@ -583,6 +691,42 @@ static void check_field_text(void *view_pointer) {
     while (dxc_native_poll_event(&event)) {}
 }
 
+// Nobody holds the mouse here, so a drag is read as in an application that was busy while the
+// button came up. The drags still say the button is held, and a move says none is.
+static void check_late_drag(NSWindow *window, void *view_pointer) {
+    NSView *view = (__bridge NSView *)view_pointer;
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+    NSPoint at = [view convertPoint:NSMakePoint(NSMidX(view.bounds), NSMidY(view.bounds)) toView:nil];
+    NSEventType types[] = {NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged, NSEventTypeLeftMouseUp,
+                           NSEventTypeMouseMoved};
+    int kinds[] = {DXC_EVENT_POINTER_DOWN, DXC_EVENT_POINTER_MOVE, DXC_EVENT_POINTER_UP, DXC_EVENT_POINTER_MOVE};
+    int held[] = {0, 1, 0, 0};
+    NSEvent *sent[4];
+    for (int index = 0; index < 4; index++) {
+        sent[index] = [NSEvent mouseEventWithType:types[index] location:at modifierFlags:0 timestamp:0
+                                     windowNumber:window.windowNumber context:nil eventNumber:0
+                                       clickCount:1 pressure:0];
+    }
+    [view mouseDown:sent[0]];
+    [view mouseDragged:sent[1]];
+    [view mouseUp:sent[2]];
+    [view mouseMoved:sent[3]];
+    int heard = 0;
+    while (dxc_native_poll_event(&event)) {
+        if (event.kind != DXC_EVENT_POINTER_DOWN && event.kind != DXC_EVENT_POINTER_UP &&
+            event.kind != DXC_EVENT_POINTER_MOVE) continue;
+        if (heard < 4) {
+            CHECK(event.kind == kinds[heard] && event.buttons == held[heard],
+                  "event %d of a late drag: kind %d, held 0x%x", heard, event.kind, event.buttons);
+        }
+        heard++;
+    }
+    CHECK(heard == 4, "a late drag is four events: %d", heard);
+    CHECK(dxc_held_at_event(NSEventTypeMouseMoved, 0, 1) == 0, "a move read after a later press holds no button");
+    CHECK(dxc_held_at_event(NSEventTypeOtherMouseDragged, 3, 0) == 8, "a drag of the back button holds it");
+}
+
 static int menus_tracked;
 
 // A right click puts up no menu of the window's own while no text menu is set, which is how
@@ -849,6 +993,37 @@ static void check_slot_root(NSWindow *window, void *view_pointer) {
     }
 }
 
+// Every AppKitCursor, by its ordinal, sets the NSCursor it names (#301), and Hidden hides the
+// pointer once: a second hide is not counted, and the next cursor shows it again.
+static void check_appkit_cursors(void) {
+    NSCursor *named[] = {
+        NSCursor.arrowCursor, NSCursor.pointingHandCursor, NSCursor.IBeamCursor,
+        NSCursor.IBeamCursorForVerticalLayout, NSCursor.crosshairCursor, NSCursor.openHandCursor,
+        NSCursor.closedHandCursor, NSCursor.operationNotAllowedCursor, NSCursor.contextualMenuCursor,
+        NSCursor.dragCopyCursor, NSCursor.dragLinkCursor, NSCursor.resizeLeftRightCursor,
+        NSCursor.resizeUpDownCursor, NSCursor.resizeLeftCursor, NSCursor.resizeRightCursor,
+        NSCursor.resizeUpCursor, NSCursor.resizeDownCursor,
+    };
+    int32_t count = (int32_t)(sizeof named / sizeof named[0]);
+    for (int32_t cursor = 0; cursor < count; cursor++) {
+        dxc_native_set_cursor_appkit(cursor);
+        CHECK(NSCursor.currentCursor == named[cursor], "AppKitCursor %d sets the cursor it names", cursor);
+        CHECK(!dxc_cursor_hidden, "AppKitCursor %d shows the pointer", cursor);
+    }
+    int32_t hidden = count; // AppKitCursor.Hidden, the last entry
+    dxc_native_set_cursor_appkit(hidden);
+    CHECK(dxc_cursor_hidden, "Hidden hides the pointer");
+    dxc_native_set_cursor_appkit(hidden);
+    dxc_native_set_cursor_appkit(10);
+    CHECK(!dxc_cursor_hidden, "the next cursor shows the pointer again");
+    CHECK(NSCursor.currentCursor == NSCursor.dragLinkCursor, "and is the one asked for");
+    // The six shapes of the old call still land on their cursors.
+    dxc_native_set_cursor(1);
+    CHECK(NSCursor.currentCursor == NSCursor.pointingHandCursor, "the old hand is the pointing hand");
+    dxc_native_set_cursor(99);
+    CHECK(NSCursor.currentCursor == NSCursor.arrowCursor, "an unknown old shape is the arrow");
+}
+
 // compose-rust#1170: full screen draws no toolbar band and has no title bar to lay content out
 // under, and leaving it, or failing to enter it, brings both back. The delegate is told what
 // AppKit tells it, because a runner's session may refuse a real full screen Space.
@@ -891,6 +1066,115 @@ static void check_full_screen(const struct style *style, NSWindow *window, void 
     CHECK(after[2] == before[2] && after[3] == before[3], "%s: the buttons are back", style->name);
 }
 
+// Each button's centre is `want` points from the window's top, and the reported bar is `bar` high.
+static void check_bar(NSWindow *window, void *view_pointer, double want, double bar, const char *when) {
+    const NSWindowButton kinds[3] = {NSWindowCloseButton, NSWindowMiniaturizeButton, NSWindowZoomButton};
+    for (int i = 0; i < 3; i++) {
+        NSButton *button = [window standardWindowButton:kinds[i]];
+        NSRect at = [button.superview convertRect:button.frame toView:nil];
+        double centre = window.frame.size.height - NSMidY(at);
+        CHECK(fabs(centre - want) < 0.5, "%s: button %d is centred at %.2f, not %.2f", when, i, centre, want);
+    }
+    float out[7];
+    dxc_native_window_title_bar(view_pointer, out);
+    CHECK(fabs(out[0] - out[1] - bar) < 0.5, "%s: the bar is %.2f, not %.2f", when, out[0] - out[1], bar);
+}
+
+// The window buttons follow the height the application gives its own bar (compose-rust#1302).
+static void check_bar_height(NSWindow *window, void *view_pointer) {
+    float before[7], after[7];
+    dxc_native_window_title_bar(view_pointer, before);
+    double system = before[0] - before[1];
+    NSButton *close = [window standardWindowButton:NSWindowCloseButton];
+    double own = window.frame.size.height - NSMidY([close.superview convertRect:close.frame toView:nil]);
+    NSRect frame = window.frame;
+    NSString *title = window.title;
+
+    dxc_native_window_set_bar_height(view_pointer, 36);
+    check_bar(window, view_pointer, 18, 36, "asked for 36");
+    dxc_native_window_title_bar(view_pointer, after);
+    CHECK(after[2] == before[2] && after[3] == before[3] && after[6] == before[6],
+          "the buttons' room along the bar and the plain bar are unchanged");
+    [window setFrame:NSInsetRect(frame, -60, -70) display:YES];
+    spin(0.1);
+    check_bar(window, view_pointer, 18, 36, "after a resize");
+    window.title = @"another title";
+    spin(0.1);
+    check_bar(window, view_pointer, 18, 36, "after a new title");
+    NSNotification *note = [NSNotification notificationWithName:NSWindowWillEnterFullScreenNotification object:window];
+    [window.delegate windowWillEnterFullScreen:note];
+    dxc_native_window_title_bar(view_pointer, after);
+    CHECK(after[0] == after[1], "full screen has no bar, got %.2f", after[0] - after[1]);
+    [window.delegate windowDidExitFullScreen:note];
+    spin(0.1);
+    check_bar(window, view_pointer, 18, 36, "after full screen");
+
+    dxc_native_window_set_bar_height(view_pointer, 10);
+    check_bar(window, view_pointer, 14, 28, "a bar lower than the buttons need");
+    dxc_native_window_set_bar_height(view_pointer, 400);
+    check_bar(window, view_pointer, system / 2, system, "a bar taller than the system's");
+    dxc_native_window_set_bar_height(view_pointer, 36);
+    dxc_native_window_set_bar_height(view_pointer, 0);
+    check_bar(window, view_pointer, own, system, "given back");
+    window.title = title;
+    [window setFrame:frame display:YES];
+    spin(0.1);
+    struct dxc_event event;
+    while (dxc_native_poll_event(&event)) {}
+}
+
+/** Sends this process the event the Dock and a logout send. */
+static void send_quit_event(void) {
+    NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+        appleEventWithEventClass:kCoreEventClass
+                         eventID:kAEQuitApplication
+                targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:getpid()]
+                        returnID:kAutoGenerateReturnID
+                   transactionID:kAnyTransactionID];
+    [event sendEventWithOptions:NSAppleEventSendNoReply timeout:5 error:NULL];
+}
+
+static bool dxc_test_quitting;
+
+// AppKit's own quit calls exit(0) from inside the pump, which would read as a pass.
+static void fail_an_exit_inside_the_quit(void) {
+    if (!dxc_test_quitting) return;
+    fprintf(stderr, "FAIL: the quit ended the process instead of the loop\n");
+    _exit(1);
+}
+
+// A quit from the system and one from the application menu both end the renderer's loop, which
+// asks dxc_native_window_closed, and neither ends the process inside the pump.
+static void check_quit(void) {
+    atexit(fail_an_exit_inside_the_quit);
+    dxc_test_quitting = true;
+    dxc_native_install_menu("Example");
+    NSMenu *menu = [NSApp.mainMenu itemAtIndex:0].submenu;
+    NSMenuItem *quit = [menu itemAtIndex:menu.numberOfItems - 1];
+    CHECK([quit.title isEqualToString:@"Quit Example"], "the last item is %s", quit.title.UTF8String);
+    CHECK([quit.keyEquivalent isEqualToString:@"q"] &&
+              quit.keyEquivalentModifierMask == NSEventModifierFlagCommand,
+          "Quit is Command-Q");
+    dxc_native_install_menu("");
+    menu = [NSApp.mainMenu itemAtIndex:0].submenu;
+    quit = [menu itemAtIndex:menu.numberOfItems - 1];
+    NSString *own = NSRunningApplication.currentApplication.localizedName ?: NSProcessInfo.processInfo.processName;
+    CHECK([quit.title isEqualToString:[@"Quit " stringByAppendingString:own]],
+          "without a name the menu has the application's: %s", quit.title.UTF8String);
+    for (int from_menu = 0; from_menu < 2; from_menu++) {
+        struct dxc_native_window opened;
+        NSWindow *window = open_styled(&styles[0], &opened);
+        if (window == nil) break;
+        CHECK(!dxc_native_window_closed(), "the loop runs before the quit");
+        if (from_menu) [menu performActionForItemAtIndex:menu.numberOfItems - 1];
+        else send_quit_event();
+        for (int turn = 0; turn < 40 && !dxc_native_window_closed(); turn++) dxc_native_pump(0.05);
+        CHECK(dxc_native_window_closed(), "%s ends the loop", from_menu ? "the menu's Quit" : "the quit event");
+        dxc_native_window_close(opened.window, opened.view, opened.device, opened.queue, opened.layer);
+    }
+    dxc_test_quitting = false;
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -924,19 +1208,23 @@ int main(void) {
             CHECK(strstr(snapshot, "AXMinimizeButton") != NULL, "a minimise button is in the snapshot");
         }
         check_accessibility(windows[0], opened[0].view);
-        check_combobox(opened[1].view);  // another window: the first keeps its form for the checks below
+        check_combobox(opened[1].view);
+        check_row_count(opened[1].view);  // another window: the first keeps its form for the checks below
         check_slot_root(windows[0], opened[0].view);
         check_appearance(windows[0]);
         check_backing_change(windows[0], opened[0].view);
         check_event_time(windows[0], opened[0].view);
+        check_title_bar_press(windows[0], opened[0].view);
         check_scroll_phases(windows[0], opened[0].view);
         check_function_keys(windows[0], opened[0].view);
         check_editing_shortcuts(windows[0], opened[0].view);
         check_modifier_keys(windows[0], opened[0].view);
+        check_late_drag(windows[0], opened[0].view);
         check_right_click_menus(windows[0], opened[0].view);
         check_secure_text_input(windows[0], opened[0].view);
         check_field_text(opened[0].view);
         check_popup_menu();
+        check_bar_height(windows[0], opened[0].view);
         check_layer_resize_sync(opened[0].view);
         check_one_step_vertical_resize_title_bar(windows[0], opened[0].view);
         for (int index = 0; index < 3; index++) {
@@ -947,7 +1235,9 @@ int main(void) {
             dxc_native_window_close(opened[index].window, opened[index].view,
                                     opened[index].device, opened[index].queue, opened[index].layer);
         }
+        check_appkit_cursors();
         check_close_and_veto();
+        check_quit();
     }
     if (failures > 0) {
         fprintf(stderr, "%d check(s) failed\n", failures);

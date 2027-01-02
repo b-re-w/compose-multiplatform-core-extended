@@ -54,6 +54,21 @@ class LogicTest {
     }
 
     @Test
+    fun a_commit_keeps_the_range_it_replaces() {
+        val heard = mutableListOf<WindowEvent>()
+        val session = ImeSession { heard.add(it) }
+        session.commit("하", TextReplacement(-1, 1))
+        session.commit("", TextReplacement(-1, 1))
+        session.commit("ㄱ")
+        session.commit("")
+        assertEquals(
+            listOf("하" to TextReplacement(-1, 1), "" to TextReplacement(-1, 1), "ㄱ" to null),
+            heard.map { it.text to it.replacement },
+            "no text in place of a range deletes it, and no text anywhere else says nothing",
+        )
+    }
+
+    @Test
     fun key_events_for_a_shortcut_carry_no_text() {
         val events = keyEventsFor(true, X11_CONTROL_MASK, 'c'.code.toLong(), "\u0003")
         assertEquals(1, events.size)

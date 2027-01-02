@@ -1,17 +1,27 @@
 package org.thisisthepy.compose.fluent
 
+import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.isSpecified
+import org.thisisthepy.compose.designsystem.ButtonStyle
 import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
+import org.thisisthepy.compose.designsystem.MaterialRole
+import org.thisisthepy.compose.designsystem.PressLook
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.SurfaceMaterial
+import org.thisisthepy.compose.designsystem.SystemTheme
 import org.thisisthepy.compose.designsystem.TypeRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -107,70 +117,61 @@ class FluentDesignSystemTest {
     }
 
     @Test
-    fun fr13_mono_asks_for_a_monospaced_family_at_body_metrics() {
+    fun fr13_mono_asks_for_a_monospaced_family_a_step_under_body() {
         val mono = light.type(TypeRole.Mono)
         assertEquals(FontFamily.Monospace, mono.fontFamily)
-        assertEquals(light.type(TypeRole.Body).fontSize, mono.fontSize)
+        assertEquals(13f, mono.fontSize.value)
     }
 
     @Test
     fun fr13_a_standard_control_is_cornered_at_four_dp() {
-        assertEquals(RoundedCornerShape(4.dp), light.shape(ShapeRole.Small))
-        assertEquals(ShapeRole.Small, light.button(ButtonVariant.Filled).shape)
+        assertEquals(RoundedCornerShape(4.dp), light.shape(ShapeRole.Medium))
+        for (variant in ButtonVariant.entries) {
+            assertEquals(light.shape(ShapeRole.Medium), light.button(variant).shape, "$variant")
+        }
     }
 
     @Test
     fun fr13_the_corner_ladder_stays_tight_and_never_reaches_a_material_radius() {
-        val radii = listOf(ShapeRole.ExtraSmall, ShapeRole.Small, ShapeRole.Medium, ShapeRole.Large)
-            .map { light.shape(it) as RoundedCornerShape }
-        for (shape in radii) {
-            assertEquals(shape.topStart, shape.bottomEnd, "Fluent corners are uniform")
-        }
-        assertEquals(radii.map { it.topStart }, radii.map { it.topStart }, "the ladder resolves")
+        val ladder = listOf(ShapeRole.ExtraSmall, ShapeRole.Small, ShapeRole.Medium, ShapeRole.Large)
+        assertEquals(listOf(2.dp, 3.dp, 4.dp, 8.dp).map { RoundedCornerShape(it) }, ladder.map(light::shape))
     }
 
     @Test
-    fun fr13_the_space_ladder_is_denser_than_a_four_dp_grid_in_the_middle() {
+    fun fr13_the_space_ladder_pads_content_at_eight() {
         val values = SpaceRole.entries.map { light.space(it).value }
         assertEquals(values.sorted(), values, "spacing is not monotonic: $values")
         assertEquals(0f, light.space(SpaceRole.None).value)
-        assertEquals(12f, light.space(SpaceRole.Md).value)
+        assertEquals(8f, light.space(SpaceRole.Md).value)
     }
 
     @Test
-    fun fr13_raising_a_surface_leaves_its_colour_alone_and_lights_its_top_edge() {
-        val base = light.color(ColorRole.Surface)
-        val raised = light.elevation(8.dp, base)
-        assertEquals(base, raised.surface, "Fluent does not tint a raised surface, it shadows it")
-        assertNotNull(raised.strokeTop, "the lit top edge is what makes this read as Fluent")
-        assertTrue(raised.shadowElevation > 0.dp)
-    }
-
-    @Test
-    fun fr13_a_flat_surface_has_neither_shadow_nor_lit_edge() {
-        val flat = light.elevation(0.dp, light.color(ColorRole.Surface))
-        assertEquals(0.dp, flat.shadowElevation)
-        assertNull(flat.strokeTop)
-    }
-
-    @Test
-    fun fr13_an_arbitrary_height_snaps_to_one_of_fluents_named_shadow_depths() {
-        val named = setOf(2.dp, 4.dp, 8.dp, 16.dp, 28.dp, 64.dp)
-        for (requested in listOf(1.dp, 3.dp, 5.dp, 7.dp, 12.dp, 20.dp, 40.dp, 100.dp)) {
-            val resolved = light.elevation(requested, Color.White).shadowElevation
-            assertTrue(resolved in named, "$requested resolved to $resolved, which Fluent never specified")
+    fun fr13_raising_a_surface_pairs_its_shadow_with_a_hairline_and_leaves_its_colour_alone() {
+        for (system in listOf(light, dark)) {
+            assertEquals(
+                Modifier
+                    .shadow(8.dp, RectangleShape, clip = false)
+                    .border(1.dp, system.color(ColorRole.OutlineVariant), RectangleShape),
+                system.raise(8.dp),
+                "the thin stroke is what keeps the edge of a Fluent layer crisp",
+            )
+            assertEquals(system.raise(8.dp, tinted = false), system.raise(8.dp), "Fluent does not tint a raised surface")
         }
-        assertEquals(4.dp, fluentShadowStep(5.dp))
-        assertEquals(64.dp, fluentShadowStep(100.dp))
     }
 
     @Test
-    fun fr13_the_lit_top_edge_is_far_stronger_against_a_dark_surface() {
-        val lightEdge = light.elevation(8.dp, light.color(ColorRole.Surface)).strokeTop
-        val darkEdge = dark.elevation(8.dp, dark.color(ColorRole.Surface)).strokeTop
-        assertNotNull(lightEdge)
-        assertNotNull(darkEdge)
-        assertNotEquals(lightEdge, darkEdge)
+    fun fr13_a_flat_surface_has_neither_shadow_nor_hairline() {
+        assertEquals<Modifier>(Modifier, light.raise(0.dp))
+    }
+
+    @Test
+    fun fr13_a_control_is_lit_along_its_top_edge_and_only_faintly_in_dark() {
+        val lightEdge = assertNotNull(light.button(ButtonVariant.Tonal).topHighlight)
+        val darkEdge = assertNotNull(dark.button(ButtonVariant.Tonal).topHighlight)
+        assertTrue(darkEdge.alpha < lightEdge.alpha, "white at the light scheme's strength is a line on a dark control")
+        for (variant in listOf(ButtonVariant.Outlined, ButtonVariant.Text)) {
+            assertNull(light.button(variant).topHighlight, "$variant has no fill to light the edge of")
+        }
     }
 
     @Test
@@ -189,44 +190,49 @@ class FluentDesignSystemTest {
     @Test
     fun fr14_the_standard_button_always_carries_its_hairline_stroke() {
         val standard = light.button(ButtonVariant.Tonal)
-        assertEquals(light.color(ColorRole.Outline), standard.border)
+        assertEquals(light.color(ColorRole.Outline), standard.borderColor)
         assertEquals(1.dp, standard.borderWidth)
-        assertNull(light.button(ButtonVariant.Filled).border, "the accent button has no stroke")
-        assertNull(light.button(ButtonVariant.Text).border, "a subtle button has no stroke")
+        val accent = light.button(ButtonVariant.Filled)
+        assertEquals(accent.container, accent.borderColor, "the accent button's stroke is its own fill")
+        assertEquals(0.dp, light.button(ButtonVariant.Text).borderWidth, "a subtle button has no stroke")
     }
 
     @Test
-    fun fr14_no_fluent_button_ripples() {
+    fun fr14_nothing_ripples_in_fluent() {
         for (system in listOf(light, dark)) {
-            for (variant in ButtonVariant.entries) {
-                assertFalse(
-                    system.button(variant).ripple,
-                    "$variant should change its fill on press, Fluent has no ripple",
-                )
+            assertEquals(PressLook.ScaleAndTint, system.rules.press(SystemTheme(system)), "Fluent has no ripple")
+        }
+    }
+
+    @Test
+    fun fr14_pressing_a_button_shades_its_fill_and_keeps_its_label() {
+        for (system in listOf(light, dark)) {
+            for (variant in listOf(ButtonVariant.Filled, ButtonVariant.Tonal, ButtonVariant.Text)) {
+                val style = system.button(variant)
+                assertNotEquals(style.container, style.pressedContainer, "$variant")
+                assertEquals(1f, style.pressedContentAlpha, "$variant")
             }
         }
     }
 
     @Test
-    fun fr14_pressing_a_neutral_button_dims_the_label_as_well_as_the_fill() {
-        val standard = light.button(ButtonVariant.Tonal)
-        assertNotEquals(standard.container, standard.pressedContainer)
-        assertNotEquals(standard.content, standard.pressedContent)
-    }
-
-    @Test
-    fun fr14_fluent_surfaces_are_opaque_fills_rather_than_glass() {
-        val material = dark.material(ColorRole.Surface)
-        assertTrue(material is SurfaceMaterial.Opaque)
-        assertEquals(dark.color(ColorRole.Surface), material.color)
+    fun fr14_a_material_is_acrylic_over_the_surface_colour_and_opaque_without_it() {
+        for (system in listOf(light, dark)) {
+            for (role in MaterialRole.entries) {
+                val acrylic = system.material(role)
+                assertTrue(acrylic is SurfaceMaterial.Glass, "$role is not acrylic")
+                assertEquals(system.color(ColorRole.Surface), acrylic.tint)
+                assertEquals(1f, acrylic.fallback.alpha, "$role is see-through where nothing can blur")
+            }
+        }
     }
 
     @Test
     fun fr14_a_press_is_quicker_than_the_release_that_follows_it() {
         for (system in listOf(light, dark)) {
-            assertTrue(system.motion.pressMillis > 0)
+            assertTrue(system.rules.motion.pressMillis > 0)
             assertTrue(
-                system.motion.releaseMillis > system.motion.pressMillis,
+                system.rules.motion.releaseMillis > system.rules.motion.pressMillis,
                 "pressing should feel immediate, settling back is allowed to be seen",
             )
         }
@@ -242,9 +248,8 @@ class FluentDesignSystemTest {
                     "container" to style.container,
                     "pressed container" to style.pressedContainer,
                     "ink" to style.content,
-                    "pressed ink" to style.pressedContent,
-                    "line" to style.border,
-                    "pressed line" to style.pressedBorder,
+                    "line" to style.borderColor,
+                    "pressed line" to style.pressedBorderColor,
                 )
                 for ((name, paint) in paints) {
                     assertNotEquals(
@@ -259,3 +264,10 @@ class FluentDesignSystemTest {
 }
 
 internal fun Color.relativeLightness(): Float = 0.2126f * red + 0.7152f * green + 0.0722f * blue
+
+private fun DesignSystem.button(variant: ButtonVariant): ButtonStyle = rules.button(variant, SystemTheme(this))
+
+private fun DesignSystem.raise(height: Dp, tinted: Boolean = true): Modifier =
+    rules.elevation(Modifier, height, RectangleShape, SystemTheme(this), tinted)
+
+private fun DesignSystem.material(role: MaterialRole): SurfaceMaterial = rules.material(role, SystemTheme(this))

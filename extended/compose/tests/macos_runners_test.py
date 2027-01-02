@@ -16,9 +16,10 @@ So:
 
 Reads ci.yml's `uses: ./.github/workflows/<file>` jobs and each called workflow's jobs, with
 `runs-on` taken from the job or, through `matrix.<key>`, from the matrix and its include
-entries. Needs PyYAML.
+entries. Include entries a `plan` job chooses from are read from its CELLS, every one of them. Needs PyYAML.
 """
 
+import json
 import os
 import re
 import sys
@@ -29,7 +30,7 @@ import yaml
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORKFLOWS = os.path.normpath(os.path.join(HERE, "..", "..", "..", ".github", "workflows"))
 
-ARM64_BUDGET = 19
+ARM64_BUDGET = 18
 # The Xcode both macOS images carry, and setup-xcode selects (macos-15-intel and macos-15 arm64).
 XCODE = "26.3"
 INTEL = "macos-15-intel"
@@ -39,6 +40,8 @@ COMPILE_ONLY = {
     ("compose-publish-dry-run.yml", "compose-native-publish", None),
     # The device slice is linked, never run.
     ("design-systems.yml", "build", "iosArm64"),
+    # A Windows klib is compiled on macOS, never run there.
+    ("design-systems.yml", "build", "mingwX64"),
     # Publishes the design systems to the local repository the bundle reads; runs nothing. The
     # ext.1 release waited eleven attempts for an arm64 runner here (47101633613).
     ("extended-publish.yml", "design-systems", None),
@@ -49,7 +52,7 @@ COMPILE_ONLY = {
 }
 
 
-def runners(job):
+def runners(job, workflow=None):
     """(label, platform) for each cell of a job; platform is the matrix's `platform`, if any."""
     runs_on = job.get("runs-on", "")
     if not isinstance(runs_on, str):
@@ -61,7 +64,10 @@ def runners(job):
     cells = []
     for value in matrix.get(key.group(1), []) or []:
         cells.append((str(value), None))
-    for include in matrix.get("include", []) or []:
+    includes = matrix.get("include", []) or []
+    if isinstance(includes, str):
+        includes = json.loads(workflow["jobs"]["plan"]["env"]["CELLS"])
+    for include in includes:
         if key.group(1) in include:
             cells.append((str(include[key.group(1)]), include.get("platform")))
     return cells
@@ -79,13 +85,28 @@ def macos_cells(workflows=WORKFLOWS):
         with open(os.path.join(workflows, called.group(1)), encoding="utf-8") as f:
             workflow = yaml.safe_load(f)
         for job_id, inner in (workflow.get("jobs") or {}).items():
-            for label, platform in runners(inner):
+            for label, platform in runners(inner, workflow):
                 if "macos" in label:
                     cells.append((called.group(1), job_id, platform, label))
     return cells
 
 
+# Jobs that end at a limit of their own rather than GitHub's six hours, with the slowest pass
+# seen: a hung run would otherwise hold a macOS runner, which are short, for six hours.
+# check-public-api: 70 and 101 minutes in passing runs (fork-train-23b, fork-train-24).
+TIMEOUTS = {
+    ("check-public-api.yml", "check-public-api"): 101,
+}
+
+
 class MacosRunnersTest(unittest.TestCase):
+    def test_long_jobs_have_a_timeout_above_their_slowest_pass(self):
+        for (workflow, job), slowest in TIMEOUTS.items():
+            with open(os.path.join(WORKFLOWS, workflow)) as f:
+                limit = (yaml.safe_load(f)["jobs"][job]).get("timeout-minutes")
+            self.assertIsNotNone(limit, f"{workflow}:{job} has no timeout-minutes")
+            self.assertGreater(limit, slowest * 1.3, f"{workflow}:{job}: {limit} min leaves no room over {slowest}")
+
     def test_compile_only_jobs_run_on_intel(self):
         found = {(f, j, p): label for f, j, p, label in macos_cells()}
         for cell in sorted(COMPILE_ONLY, key=str):

@@ -40,7 +40,14 @@
 _Static_assert(sizeof(struct dxc_event) == 136, "struct dxc_event is 136 bytes");
 _Static_assert(offsetof(struct dxc_event, text) == 28, "dxc_event text starts at 28");
 _Static_assert(offsetof(struct dxc_event, time_millis) == 128, "dxc_event time_millis starts at 128");
-_Static_assert(sizeof(struct dxc_element) == 500, "struct dxc_element is 500 bytes");
+_Static_assert(sizeof(struct dxc_element) == 512, "struct dxc_element is 512 bytes");
+_Static_assert(offsetof(struct dxc_element, row_count) == 504, "dxc_element row_count starts at 504");
+_Static_assert(offsetof(struct dxc_element, row_index) == 508, "dxc_element row_index starts at 508");
+_Static_assert(offsetof(struct dxc_element, role) == 0, "dxc_element role starts at 0");
+_Static_assert(offsetof(struct dxc_element, x) == 4, "dxc_element x starts at 4");
+_Static_assert(offsetof(struct dxc_element, y) == 8, "dxc_element y starts at 8");
+_Static_assert(offsetof(struct dxc_element, width) == 12, "dxc_element width starts at 12");
+_Static_assert(offsetof(struct dxc_element, height) == 16, "dxc_element height starts at 16");
 _Static_assert(offsetof(struct dxc_element, label) == 20, "dxc_element label starts at 20");
 _Static_assert(offsetof(struct dxc_element, id) == 116, "dxc_element id starts at 116");
 _Static_assert(offsetof(struct dxc_element, parent_id) == 120, "dxc_element parent_id starts at 120");
@@ -48,9 +55,11 @@ _Static_assert(offsetof(struct dxc_element, states) == 124, "dxc_element states 
 _Static_assert(offsetof(struct dxc_element, actions) == 128, "dxc_element actions starts at 128");
 _Static_assert(offsetof(struct dxc_element, flags) == 132, "dxc_element flags starts at 132");
 _Static_assert(offsetof(struct dxc_element, range_min) == 136, "dxc_element range_min starts at 136");
+_Static_assert(offsetof(struct dxc_element, range_max) == 140, "dxc_element range_max starts at 140");
 _Static_assert(offsetof(struct dxc_element, range_value) == 144, "dxc_element range_value starts at 144");
 _Static_assert(offsetof(struct dxc_element, value) == 148, "dxc_element value starts at 148");
 _Static_assert(offsetof(struct dxc_element, hint) == 404, "dxc_element hint starts at 404");
+_Static_assert(offsetof(struct dxc_element, active_option_id) == 500, "dxc_element active_option_id starts at 500");
 _Static_assert(sizeof(struct dxc_native_window) == 5 * sizeof(void *), "five pointers");
 // #401: the header's pan kinds are win32_pan.h's, and win32_window.c asserts its own copy against
 // win32_pan.h the same way; Win32RecordsTest.kt ties the header to common's WindowEvent.
@@ -416,8 +425,8 @@ static void caption_zones(void) {
 }
 
 // FR-19.7: the caption strip is as tall as the window was configured (a Normal title bar is
-// taller than Simple's 32). A point below 32 but inside the taller strip is still caption, and
-// over the buttons still a button; 0 is the 32 point default.
+// taller than Simple's 32). A point below 32 but inside the taller strip is still caption, under
+// the buttons too, which stay 32 at the top of it; 0 is the 32 point default.
 static void fr19_7_caption_height_is_the_configured_one(void) {
     const int32_t dpis[] = {96, 144, 192};
     for (int i = 0; i < 3; i++) {
@@ -426,7 +435,18 @@ static void fr19_7_caption_height_is_the_configured_one(void) {
         int32_t button = dxc_caption_scale(46, dpi);
         int32_t low = dxc_caption_scale(40, dpi);
         CHECK(dxc_caption_zone_at(width / 2, low, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CAPTION);
-        CHECK(dxc_caption_zone_at(width - button * 3 / 2, low, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_MAXIMISE);
+        // The buttons are 32 at the top of the strip, however tall it is: just above their
+        // bottom edge each is a button, and from there down the strip moves the window.
+        int32_t buttons = dxc_caption_scale(32, dpi);
+        CHECK(dxc_caption_zone_at(width - button / 2, buttons - 1, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CLOSE);
+        CHECK(dxc_caption_zone_at(width - button * 3 / 2, buttons - 1, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_MAXIMISE);
+        CHECK(dxc_caption_zone_at(width - button * 5 / 2, buttons - 1, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_MINIMISE);
+        for (int32_t from_right = button / 2; from_right < button * 3; from_right += button) {
+            CHECK(dxc_caption_zone_at(width - from_right, buttons, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CAPTION);
+            CHECK(dxc_caption_zone_at(width - from_right, low, width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CAPTION);
+        }
+        // A maximised window's top right corner is close, in the taller strip as well.
+        CHECK(dxc_caption_zone_at(width - 1, 0, width, dpi, 44, 8, 1, 1) == DXC_CAPTION_ZONE_CLOSE);
         CHECK(dxc_caption_zone_at(width / 2, low, width, dpi, 0, 8, 1, 0) == DXC_CAPTION_ZONE_CLIENT);
         CHECK(dxc_caption_zone_at(width / 2, low, width, dpi, 32, 8, 1, 0) == DXC_CAPTION_ZONE_CLIENT);
         CHECK(dxc_caption_zone_at(width / 2, dxc_caption_scale(44, dpi), width, dpi, 44, 8, 1, 0) == DXC_CAPTION_ZONE_CLIENT);
@@ -2236,6 +2256,17 @@ static void probe_judge_arithmetic(void) {
     struct probe_box pointer_on_code = {60 + 70, 50 + 30, 60 + 102, 50 + 62};
     probe_judge_see(&desk, &border, &calibration, pointer_on_code, &see);
     CHECK(!see.faulty && see.covered);
+    // Several places of the pointer make one box over all of them, and one far from the code
+    // leaves an unreadable code a fault.
+    struct probe_box places = {0, 0, 0, 0};
+    probe_cover_pointer(&places, 400, 300);
+    CHECK(probe_box_is(places, 400, 300, 512, 412));
+    probe_judge_see(&desk, &border, &calibration, places, &see);
+    CHECK(see.faulty && see.unreadable && !see.covered);
+    probe_cover_pointer(&places, 60 + 70, 50 + 30);
+    CHECK(probe_box_is(places, 130, 80, 512, 412));
+    probe_judge_see(&desk, &border, &calibration, places, &see);
+    CHECK(!see.faulty && !see.unreadable && see.covered);
     // One pixel off: within the tolerance.
     desk = probe_desk_draw(inner, 1, 300, 200, 1, 0);
     CHECK(probe_find_border(&desk, 4, &border));
@@ -2340,6 +2371,8 @@ static struct dxc_element uia_element(int32_t id, int32_t parent, int32_t role, 
     el.parent_id = parent;
     el.states = states;
     el.actions = actions;
+    el.active_option_id = -1;
+    el.row_count = el.row_index = -1;
     return el;
 }
 
@@ -2411,34 +2444,67 @@ static void nfr8_uia_states_read_as_uia_states(void) {
     CHECK(DXC_UIA_EXPANDED == sdk[2] && DXC_UIA_LEAF == sdk[3]);
 }
 
-// #419: a combobox points at the option its value names, while focus stays in the field. The
+// #419: a combobox points at the option whose id it gives, while focus stays in the field. The
 // option offers SelectionItem, so the window can raise ElementSelected on it, and the combobox
 // opens and closes.
-static void issue419_uia_the_combobox_value_names_the_active_option(void) {
+static void issue419_uia_the_combobox_gives_the_active_option_by_id(void) {
     struct dxc_element els[5];
     els[0] = uia_element(1, -1, DXC_ROLE_COMBO_BOX, "Fruit", 0, 0,
                          DXC_STATE_ENABLED | DXC_STATE_FOCUSED | DXC_STATE_EXPANDABLE | DXC_STATE_EXPANDED,
                          DXC_ACTION_PRESS);
-    strncpy_s(els[0].value, sizeof els[0].value, "Banana", _TRUNCATE);
+    // Editable: its value is what was typed, which is another option's name here.
+    strncpy_s(els[0].value, sizeof els[0].value, "Apple", _TRUNCATE);
     els[0].flags = DXC_ELEMENT_HAS_VALUE;
+    els[0].active_option_id = 5;
     els[1] = uia_element(2, -1, DXC_ROLE_LIST, "", 0, 30, DXC_STATE_ENABLED, 0);
     els[2] = uia_element(3, 2, DXC_ROLE_LIST_ITEM, "Apple", 0, 30, DXC_STATE_ENABLED, DXC_ACTION_PRESS);
     els[3] = uia_element(4, 2, DXC_ROLE_LIST_ITEM, "Banana", 0, 60, DXC_STATE_ENABLED, DXC_ACTION_PRESS);
     els[4] = uia_element(5, 2, DXC_ROLE_LIST_ITEM, "Banana", 0, 90, DXC_STATE_ENABLED | DXC_STATE_SELECTED,
                          DXC_ACTION_PRESS);
-    // Of two options with the name, the selected one.
     CHECK(dxc_uia_active_option(els, 5, 0) == 4);
-    els[4].states = DXC_STATE_ENABLED;
+    els[0].active_option_id = 4;
     CHECK(dxc_uia_active_option(els, 5, 0) == 3);
     CHECK(dxc_uia_patterns(&els[3]) & DXC_UIA_SELECTION_ITEM);
     CHECK(dxc_uia_patterns(&els[0]) & DXC_UIA_EXPAND_COLLAPSE);
     CHECK(dxc_uia_expand_state(els[0].states) == DXC_UIA_EXPANDED);
-    // Only a combobox points, and only at a name an option has.
+    // Only a combobox points, and only at an option.
     CHECK(dxc_uia_active_option(els, 5, 1) == -1);
-    strncpy_s(els[0].value, sizeof els[0].value, "Durian", _TRUNCATE);
+    els[0].active_option_id = 2;
     CHECK(dxc_uia_active_option(els, 5, 0) == -1);
-    els[0].flags = 0;
+    els[0].active_option_id = 99;
     CHECK(dxc_uia_active_option(els, 5, 0) == -1);
+    els[0].active_option_id = -1;
+    CHECK(dxc_uia_active_option(els, 5, 0) == -1);
+}
+
+static const struct dxc_element *uia_test_element(const void *elements, int32_t index) {
+    return &((const struct dxc_element *)elements)[index];
+}
+
+// A list says how many rows it has as a grid, and a row which one it is of how many, by the
+// nearest counted list around it.
+static void nfr8_uia_a_list_and_its_rows_give_the_count(void) {
+    struct dxc_element els[6];
+    els[0] = uia_element(1, -1, DXC_ROLE_LIST, "Files", 0, 0, DXC_STATE_ENABLED, 0);
+    els[0].row_count = 1000;
+    els[1] = uia_element(2, 1, DXC_ROLE_GROUP, "", 0, 0, DXC_STATE_ENABLED, 0);
+    els[2] = uia_element(3, 2, DXC_ROLE_LIST_ITEM, "f500", 0, 0, DXC_STATE_ENABLED, 0);
+    els[2].row_index = 500;
+    els[3] = uia_element(4, 1, DXC_ROLE_LIST_ITEM, "past the end", 0, 0, DXC_STATE_ENABLED, 0);
+    els[3].row_index = 1000;
+    els[4] = uia_element(5, -1, DXC_ROLE_LIST, "Unknown", 0, 0, DXC_STATE_ENABLED, 0);
+    els[5] = uia_element(6, 5, DXC_ROLE_LIST_ITEM, "u", 0, 0, DXC_STATE_ENABLED, 0);
+    els[5].row_index = 0;
+    struct dxc_uia_links links[6];
+    dxc_uia_link(els, 6, links);
+    CHECK(dxc_uia_patterns(&els[0]) & DXC_UIA_GRID);
+    CHECK(!(dxc_uia_patterns(&els[4]) & DXC_UIA_GRID));
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 2) == 1000);
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 0) == -1);
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 3) == -1);
+    CHECK(dxc_uia_set_size(uia_test_element, els, links, 5) == -1);
+    CHECK(dxc_uia_row(uia_test_element, els, links, 6, 0, 500) == 2);
+    CHECK(dxc_uia_row(uia_test_element, els, links, 6, 0, 0) == -1);
 }
 
 // Expand and Collapse use the control's own action, then a press that would change the state.
@@ -2493,7 +2559,7 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     if (!open_test_window(&window, "uia")) return;
     dxc_native_window_select(window.window);
 
-    struct dxc_element els[8];
+    struct dxc_element els[10];
     els[0] = uia_element(7, -1, DXC_ROLE_BUTTON, "Save", 10, 10, DXC_STATE_ENABLED | DXC_STATE_FOCUSABLE,
                          DXC_ACTION_PRESS | DXC_ACTION_FOCUS);
     strncpy_s(els[0].hint, sizeof els[0].hint, "Saves the file", _TRUNCATE);
@@ -2519,7 +2585,12 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     els[7].range_min = 0;
     els[7].range_max = 1;
     els[7].range_value = 0.5f;
-    dxc_native_set_accessibility(els, 8, window.window);
+    // A list of 1,000 rows of which one is built, inside Details.
+    els[8] = uia_element(16, 10, DXC_ROLE_LIST, "Files", 110, 70, DXC_STATE_ENABLED, 0);
+    els[8].row_count = 1000;
+    els[9] = uia_element(17, 16, DXC_ROLE_LIST_ITEM, "f500", 110, 70, DXC_STATE_ENABLED, 0);
+    els[9].row_index = 500;
+    dxc_native_set_accessibility(els, 10, window.window);
     pump_all();
 
     struct uia_probe probe;
@@ -2557,6 +2628,10 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     // Save, Wrap, Name, Details, Delete and Volume; Inside and Focused are in Details.
     CHECK(probe.root_children == 6);
     CHECK(probe.focused_ok);
+    CHECK(probe.list_rows == 1000);
+    CHECK(probe.list_built_row_ok);
+    CHECK(probe.list_unbuilt_row_empty);
+    CHECK(probe.item_position == 501 && probe.item_set_size == 1000);
 
     // What the scene is asked, in the order the reader asked it. UI Automation itself also
     // focuses an element before it invokes it or sets its value, where the element can take
@@ -2686,6 +2761,53 @@ static void fr96_minimise_and_session_lock_hide_the_window(void) {
     SendMessageW(hwnd, WM_WTSSESSION_CHANGE, WTS_CONSOLE_CONNECT, 0);
     CHECK(visibility_events(&w, kinds, reasons, 4) == 0);
 
+    dxc_native_window_destroy(w.window);
+    pump_all();
+    dxc_native_window_release(w.window);
+}
+
+// #283 (FR-47.1): dxc_native_set_cursor_id, which both Windows windows call with common's
+// CursorShape.win32Idc, sets the system cursor of that number and keeps it for WM_SETCURSOR over
+// the client area; 0 (CursorShape.None) hides the pointer and keeps it hidden. The numbers are
+// every IDC_* the table names (Win32Idc in common).
+static void fr47_1_cursor_id_sets_the_system_cursor(void) {
+    if (!real_windows_ok) { printf("skip: fr47_1_cursor_id_sets_the_system_cursor\n"); return; }
+    struct dxc_native_window w;
+    memset(&w, 0, sizeof w);
+    if (!open_test_window(&w, "cursor")) return;
+    HWND hwnd = (HWND)w.window;
+    LPARAM over_client = MAKELPARAM(HTCLIENT, WM_MOUSEMOVE);
+    static const int32_t ids[] = {
+        32512 /* ARROW */, 32513 /* IBEAM */, 32514 /* WAIT */, 32515 /* CROSS */,
+        32642 /* SIZENWSE */, 32643 /* SIZENESW */, 32644 /* SIZEWE */, 32645 /* SIZENS */,
+        32646 /* SIZEALL */, 32648 /* NO */, 32649 /* HAND */, 32650 /* APPSTARTING */,
+        32651 /* HELP */,
+    };
+    for (size_t i = 0; i < sizeof ids / sizeof ids[0]; i++) {
+        HCURSOR system = LoadCursorW(NULL, MAKEINTRESOURCEW(ids[i]));
+        CHECK(system != NULL);
+        SetCursor(NULL);
+        dxc_native_set_cursor_id(ids[i]);
+        CHECK(GetCursor() == system);
+        // Put back by the window whenever the pointer is over the client area.
+        SetCursor(NULL);
+        SendMessageW(hwnd, WM_SETCURSOR, (WPARAM)hwnd, over_client);
+        CHECK(GetCursor() == system);
+    }
+    HCURSOR hand = LoadCursorW(NULL, MAKEINTRESOURCEW(32649));
+    dxc_native_set_cursor_id(0);
+    CHECK(GetCursor() == NULL);
+    SetCursor(hand);
+    SendMessageW(hwnd, WM_SETCURSOR, (WPARAM)hwnd, over_client);
+    CHECK(GetCursor() == NULL);
+    // The next shape shows the pointer again.
+    dxc_native_set_cursor_id(32649);
+    CHECK(GetCursor() == hand);
+    // The older six-shape call still lands on its cursors.
+    dxc_native_set_cursor(2);
+    CHECK(GetCursor() == LoadCursorW(NULL, MAKEINTRESOURCEW(32513)));
+    dxc_native_set_cursor(99);
+    CHECK(GetCursor() == LoadCursorW(NULL, MAKEINTRESOURCEW(32512)));
     dxc_native_window_destroy(w.window);
     pump_all();
     dxc_native_window_release(w.window);
@@ -2885,7 +3007,8 @@ int main(int argc, char **argv) {
     nfr8_uia_each_control_offers_its_patterns();
     nfr8_uia_states_read_as_uia_states();
     nfr8_uia_expand_and_collapse_become_actions();
-    issue419_uia_the_combobox_value_names_the_active_option();
+    issue419_uia_the_combobox_gives_the_active_option_by_id();
+    nfr8_uia_a_list_and_its_rows_give_the_count();
     nfr8_uia_runtime_ids_follow_the_scene_id();
     nfr8_uia_focus_and_hit_test();
     // No GPU on a runner: the window takes WARP on its own (dxc_adapter_choice).
@@ -2906,6 +3029,7 @@ int main(int argc, char **argv) {
     fr53_destroying_one_window_does_not_quit();
     fr53_activate_reports_focus();
     fr96_minimise_and_session_lock_hide_the_window();
+    fr47_1_cursor_id_sets_the_system_cursor();
     fr81_native_views_in_a_real_window();
     dcomp_is_the_only_route();
     dcomp_switch_is_gone();

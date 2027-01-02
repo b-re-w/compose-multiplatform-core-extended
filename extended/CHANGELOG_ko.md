@@ -3,14 +3,7 @@
 `compose/` 아래의 upstream 변경 기록은 upstream 의 것입니다. 이 문서는 이 포크가 더한 모듈의 변경을 적습니다.
 영어판은 [CHANGELOG.md](CHANGELOG.md) 입니다.
 
-## 미출시
-
-### Compose 모듈 (`org.thisisthepy.compose`)
-
-- **변경.** Skia 데이터로 만드는 글꼴은 이제 ui-skiko 의 `SkiaDataFont(identity, getData, weight,
-  style, variationSettings)` 입니다. `Font(identity, data, weight, style)` 를 대신합니다. 글꼴은
-  typeface 를 읽을 때마다 데이터를 요청하고 직접 보관하지 않으므로, Compose 의 캐시에 글꼴이 남아
-  있어도 파일을 놓아줄 수 있습니다. 가변 글꼴 설정도 받습니다 (compose-rust#1042).
+## 미출시 (1.13.0-ext.2)
 
 ### 창 모듈 (`org.thisisthepy.compose.window`)
 
@@ -20,7 +13,254 @@
   텍스트로 답하고(`WindowPlatform.setFieldText`), 비밀번호의 텍스트는 내주지 않습니다. 텍스트 이벤트는
   대신할 범위를 함께 전합니다(`WindowEvent.replacement`). Backspace 는 필드보다 입력기가 먼저 받습니다.
   키를 길게 눌러 고른 악센트 글자는 원래 글자를 대신합니다.
+- **추가.** 목록은 보이지 않는 줄까지 세어 몇 줄인지, 항목은 자기가 몇 번째인지 화면 낭독기에 알립니다(#506).
+  `AccessibleElement` 에 `rowCount` 와 `rowIndex` 가 생겼고, `CollectionInfo` 와 `CollectionItemInfo` 에서
+  채웁니다. macOS 는 `AXRowCount` 와 `AXIndex` 로, Windows 는 Grid 패턴의 줄 수와 집합 안의 위치와 크기로,
+  Linux 는 객체 속성 `rowcount`, `posinset`, `setsize` 로 알립니다. 줄과 칸이 여럿인 격자는 수를 알리지 않습니다.
+- **변경.** 투명을 요청하지 않은 Kotlin/Native macOS 창에는 `NSVisualEffectView` 가 없습니다(#507). 전에는 모든 창의
+  콘텐츠 뷰가 그 뷰였고, 꺼진 채 그림에 가려져 있었습니다. 이제 콘텐츠 뷰는 보통 뷰이고, 투명한 창은 그 안의 맨
+  아래에 효과 뷰를 둡니다. 콘텐츠 뷰를 `NSVisualEffectView` 로 여기는 코드는 그 자리에서 찾아야 합니다.
+- **수정.** 제목 막대가 더 높을 때도 캡션 버튼은 Windows 의 버튼처럼 위쪽 32 dp 만 차지하고, 그 아래의 띠는 창을
+  옮깁니다. 최대화 버튼의 Snap Layouts 자리가 띠만큼 높았습니다(compose-rust#1413).
 
+### 디자인 시스템
+
+- **추가.** `CaptionStyle.buttonsAtTop` 은 캡션이 버튼보다 높을 때 버튼을 위에 붙인다는 뜻입니다. Fluent 에서
+  참입니다(compose-rust#1413).
+- **호환되지 않는 변경.** `CaptionTitlePlacement` 와 `CaptionStyle.titlePlacement` 를 없앴습니다. 자기 막대가 있는
+  macOS 창은 시스템 제목을 보여 주지 않으므로, 상단 막대는 macOS 를 포함한 모든 플랫폼에서 제목을
+  그립니다(compose-rust#1412). 이 값을 읽거나 정하던 코드는 그 줄을 지우면 됩니다.
+
+## 1.13.0-ext.1 (2027-01-02)
+
+### 기반과 좌표
+
+- **바뀐 것.** 포크가 JetBrains 의 안정판 `v1.13.0`(upstream `81dc27113bb`; Jetpack Compose 1.13.0 과
+  Material 3 1.5.0 리다이렉트, Kotlin 2.4.20 과 skiko 0.156.1 은 rc01 과 같음) 위에 있고, 모든 것이
+  `1.13.0-ext.1` 로 배포됩니다 (#350). rc 줄은 `1.13.0-rc01-ext.3` 에서 끝납니다. rc 에서 안정판으로 가는
+  호환 계층은 없고 rc 버전은 다시 배포하지 않습니다. 소비자는 한 버전을 옮깁니다.
+- **없앤 것.** upstream 안정판은 Material 3 의 실험적 `ComponentStyles` 와 `ComponentProperties` 를
+  없앱니다 (androidx material3 1.5.0). rc01 에서 이를 쓰던 코드는 더 이상 컴파일되지 않습니다.
+
+### Compose 모듈 (`org.thisisthepy.compose`)
+
+- **고친 것.** skiko 타깃(데스크톱, 네이티브, 웹)의 `ui-test` 에서 `performTouchInput` 과
+  `performMouseInput` 의 `cancel()` 이 Android 의 `ACTION_CANCEL` 처럼 콘텐츠의 제스처를 취소합니다. 눌린
+  포인터는 소비된 up 으로 끝나므로 `tryAwaitRelease()` 가 false 를 돌려주고 탭은 일어나지 않습니다. 이전에는
+  아무 일도 하지 않았습니다. 취소 뒤의 마우스 이벤트는 눌린 상태가 아닙니다. (#196)
+
+### 창 모듈 (`org.thisisthepy.compose.window`)
+
+- **수정.** Kotlin/Native macOS 창이 `MacosWindow.onElements` 를 다시 부릅니다. 리더에 요소 목록이
+  주어질 때마다 전체 목록을 넘깁니다. 선언만 되어 있고 불리지 않았습니다 (#228).
+- **기능.** macOS 창이 CSS cursor 키워드로 포인터를 정합니다 (#301). Kotlin/Native 의
+  `MacosWindow.setCursorShape(CursorShape)` 와 GraalVM 의 `setPointerShape(CursorShape)`
+  (C `dxc_native_set_cursor_appkit`) 가 `CursorShape.appKit` 이 가리키는 `NSCursor` 를 씁니다. 세로 I-beam,
+  컨텍스트 메뉴, 드래그 복사와 링크, 금지, 한쪽 방향 크기 조절까지 포함하고, `None` 이면 포인터를 숨깁니다.
+  여섯 모양의 `setPointerShape(Int)` 는 그대로입니다.
+- **기능.** GraalVM Linux 와 Windows 창이 CSS cursor 키워드로 포인터를 정합니다 (#283).
+  `X11Window.setCursorShape(CursorShape)` 는 `CursorShape.x11Font` 가 가리키는 X 커서 폰트 글리프를 새 C
+  함수 `dxc_native_set_cursor_font` 로, `Win32GraalWindow.setCursorShape(CursorShape)` 는
+  `CursorShape.win32Idc` 가 가리키는 시스템 커서를 `dxc_native_set_cursor_id` 로 씁니다. Kotlin/Native 창과 같은
+  표와 같은 호출입니다. 모든 키워드가 제 모양을 갖고, `None` 이면 포인터를 숨깁니다. 여섯 모양의
+  `setCursor(Int)` 는 그대로입니다.
+- **기능.** 웹뷰가 호출을 받는지 알립니다. `WebView.state` 가 `WebViewState.Creating`, `Ready`, `Gone` 중
+  하나이고, `WebViewListener.onStateChanged` 가 바뀔 때마다 `onReady`, `onFailed`, `onProcessGone` 보다 먼저
+  알립니다. Ready 가 아니면 `focus` 와 `destroy` 말고는 아무 일도 하지 않고, `evaluateJavaScript` 는 바로
+  실패합니다. 페이지의 프로세스가 끝날 때 돌던 스크립트는 그 이유와 함께 실패합니다. 프로세스가 끝난 뷰는
+  모든 시스템에서 다시 Ready 가 되지 않습니다. 없애고 새로 만듭니다. WebView2 는 iframe, GPU, 도우미 프로세스가
+  끝난 것을 더 이상 `onProcessGone` 으로 알리지 않습니다. 페이지가 그대로 있기 때문입니다. Creating 동안 요청한
+  `focus` 는 Ready 가 된 뒤 `onReady` 다음에 합니다. `focus(Next)` 와 `focus(Previous)` 는 모든 시스템에서
+  페이지의 첫 요소나 마지막 요소에 포커스를 둡니다. `WebView` 에 `state` 가 새로 생겼으므로 포크 밖의 구현은
+  이것을 더해야 합니다. `window/docs/webview-host.md` §4.1, §5 를 보세요. (#360)
+- **기능.** 웹뷰 호스트가 `WebViewConfig.allowedOrigins` 를 받습니다 (#357): 호스트와 말을 주고받는
+  페이지의 출처(origin)들로, `scheme://host[:port]` 꼴입니다. 다른 페이지의 메시지는 `onMessage` 에
+  닿지 않고, `postMessage` 도 그 페이지에 아무것도 보내지 않습니다. 기본값 null 은 예전처럼
+  애플리케이션 자신의 출처이고, 집합을 주면 그것이 목록 전부입니다. 형식이 틀린 출처는 config 를
+  만들 때 실패합니다.
+- **수정.** Windows 에서 페이지가 애플리케이션 자신의 스킴으로 보낸 `fetch` 와 `XMLHttpRequest` 가 끝납니다.
+  호스트가 이유 문구(reason phrase) 없이 답해서 WebView2 가 오류도 없이 계속 기다리게 했고, 문서만 열렸습니다.
+  로컬 폴더(`WebViewConfig.folder`)의 파일을 읽는 것도 이 경로입니다 (#359).
+- **기능.** 웹뷰 호스트가 로컬 폴더를 내어줍니다, `WebViewConfig.folder = WebViewFolder(path, origin)`
+  (#359). `file://` 이 아니라 `site://app` 같은 사용자 정의 스킴의 출처에서: 폴더 아래의 파일만, GET
+  에만, 확장자에 따른 `Content-Type` 으로 답하고, 폴더·없는 파일·폴더를 벗어나는 경로는 목록 없이
+  404 입니다. C 계약에 `dxc_webview_respond_file` 이 더해져 모든 백엔드와 네이티브 이미지가 구현하고,
+  `NativeWebViewCalls` 에 `respondFile` 이 더해졌습니다: 직접 구현한 곳은 이것을 더해야 합니다.
+- **수정.** 캡션 막대의 버튼에서 시작한 끌기가 macOS 창을 옮기면서 버튼까지 누르던 문제를 Kotlin/Native
+  창과 GraalVM 창에서 고쳤습니다 (#432). 이제 두 창은 장면이 `startMove()` 로 넘긴 누름으로만 움직입니다.
+  창은 포인터가 움직이면 누른 지점을 포인터 아래에 둔 채 따라가고, 두 번 클릭하면 시스템 설정에서 제목
+  막대에 고른 동작을 합니다. 시스템이 포인터를 가져갈 때 장면은 누름이 끝났다는 알림을 받습니다. GraalVM
+  창에서 아무 일도 하지 않던 `dxc_native_window_begin_drag(0)` 도 같은 일을 합니다.
+- **기능.** `native/windows`(새 모듈, `org.thisisthepy.compose.window:native-windows`, `mingwX64`):
+  `windows-shared` 의 Kotlin/Native Win32 창 위의 Compose 장면입니다. `windowsWindowSurface` 는 창의
+  스왑체인에 Direct3D 12 위의 Skia 로 그리고, 가장자리를 끄는 동안은 창의 비트맵에 CPU 로 그립니다.
+  `runWindowsWindow` 는 `runMacosWindow` 처럼 창을 열고 돌립니다. `scene` 에 `mingwX64` 가 더해지고,
+  `Win32WindowPlatform.nativeWindow` 가 연 `Win32NativeWindow` 를 줍니다. "Extended publish" 워크플로는
+  새 `windows` 잡(windows-2022)에서 `native-windows` 와 `windows-shared` 를 배포하고 번들에 둘 다
+  요구합니다. `window/docs/native-windows.md` 를 보세요. (#343)
+- **수정.** Windows 창에서 새 크기의 그리기 텍스처를 만들지 못하면, 그 크기를 다음 프레임들이 다시
+  요청합니다(연속 세 번까지). 전에는 창이 다른 크기를 받을 때까지 그 크기를 잃었습니다.
+  `dxc_native_frame_begin` 에서 스왑체인 리핏이 거부된 경우를 다루던 분기와 그 로그는 지웠습니다.
+  DirectComposition 한 경로에서는 그 분기에 들어갈 일이 없습니다.
+
+### 디자인 시스템 (`org.thisisthepy.compose.designsystem`)
+
+- **추가.** 모든 디자인 시스템을 포크의 Windows 타깃인 `mingwX64` 로도 배포합니다. 지금까지는 창과 Compose 는 있는데
+  디자인 시스템은 없어서 Windows Kotlin/Native 애플리케이션이 가져다 쓸 수 없었습니다. adaptive 테마는 Windows 에서
+  Fluent 를 고릅니다.
+
+### 배포
+
+- **수정.** 데스크톱과 네이티브 타깃이 함께 쓰는 코드에서, skiko 의존성을 따로 적지 않아도
+  `ui-graphics` 를 통해 `org.jetbrains.skia` 를 쓸 수 있습니다(#436). 데스크톱 모듈은 포크의
+  `skiko-awt` 를, 나머지는 JetBrains 의 `skiko` 를 가리켰는데, 공유 코드에는 모든 타깃이 같은
+  모듈에서 받는 것만 보입니다. 이제 모든 모듈이 `org.thisisthepy.compose.skiko:skiko` 를 가리키고, 이
+  루트가 데스크톱은 포크의 `skiko-awt` 로, `mingwX64` 는 포크의 `skiko-mingwx64` 로, 나머지는 JetBrains
+  의 klib 으로 보냅니다. `mingwX64` 모듈의 POM 도 JetBrains 가 배포하지 않는 좌표 대신 이
+  `skiko-mingwx64` 를 가리킵니다.
+- **더한 것.** Maven Central 릴리스에 업스트림처럼 `runtime`, `runtime-saveable`, `navigation-common`,
+  `navigation-runtime` 의 tvOS 와 watchOS(`tvosArm64`, `tvosSimulatorArm64`, `watchosArm64`, `watchosArm32`,
+  `watchosSimulatorArm64`)를 담습니다(#434).
+
+### 포크 빌드
+
+- **검사.** 전체 공개 API 검사(`check-public-api.yml`, ci.yml 의 `check_public_api`)가 Windows
+  (`mingwX64`)를 포함한 모든 타깃의 klib 덤프를 검사합니다. mingwX64 용 skiko 의 Kotlin 절반을
+  (`extended/skiko/build-skiko-mingw.sh --kotlin-only`) 빌드한 뒤 어떤 타깃도 끄지 않고 `jbApiCheck` 를
+  실행합니다. mingwX64 타깃이 있는 모듈은 collection, runtime 계열, ui 계열(ui-backhandler, ui-skiko 포함),
+  animation, animation-core, foundation, foundation-layout, material, material-icons-core, material-ripple,
+  material3, material3-ripple, 그리고 여기서 빌드하는 lifecycle, navigationevent, navigation3 모듈이며, 각 klib
+  덤프(`api/*.klib.api`)는 `mingwX64` 를 적습니다. Material 의 navigation, adaptive 계열, navigation suite,
+  material3-window-size-class, animation-graphics, navigation-compose 는 Linux 타깃이 없는 것과 같이(f6cc96d)
+  mingwX64 타깃이 없습니다. Windows 변형이 없는 아티팩트를 요구하기 때문입니다.
+  `extended/compose/tests/public-api-mingw.test.sh` 가 이를 지키고, 검사가 먼저 실행합니다 (#120).
+
+## 1.13.0-rc01-ext.3 (2026-12-28)
+
+이 버전은 로컬 Maven 저장소에만 배포하고 Maven Central 에는 올리지 않습니다. 아래 디자인 시스템의
+변경은 `1.13.0-rc01-ext.2` 에 맞춘 코드와 호환되지 않습니다.
+
+### Compose 모듈 (`org.thisisthepy.compose`)
+
+- **변경.** Skia 데이터로 만드는 글꼴은 이제 ui-skiko 의 `SkiaDataFont(identity, getData, weight,
+  style, variationSettings)` 입니다. `Font(identity, data, weight, style)` 를 대신합니다. 글꼴은
+  typeface 를 읽을 때마다 데이터를 요청하고 직접 보관하지 않으므로, Compose 의 캐시에 글꼴이 남아
+  있어도 파일을 놓아줄 수 있습니다. 가변 글꼴 설정도 받습니다 (compose-rust#1042).
+
+### 디자인 시스템 (`org.thisisthepy.compose.designsystem`)
+
+- **추가.** 모든 모듈을 Linux arm64(`linuxArm64`)와 Windows(`mingwX64`)로도 냅니다 (compose-rust#39).
+  `designsystem-adaptive` 는 Windows 에서 Fluent 를 고릅니다.
+- **변경 (호환되지 않음).** `DesignSystem` 은 한 배색의 토큰과 `rules` 를 가집니다. 컨트롤의 모양은
+  `ComponentRules` 가 `DesignTheme` 을 읽어 답합니다 (compose-rust#39). `system.button(variant)` 는
+  `system.rules.button(variant, SystemTheme(system))` 이고, 재질, 움직임, 배지, 분할 화면, 코드 편집기도
+  같은 방식으로 옮겼습니다. `ButtonStyle` 은 역할이 아니라 `Shape` 를 가지고, 테두리가 없으면 null 이
+  아니라 너비가 0 입니다. 물결 효과는 `rules.press(theme)` 이고, `rules.elevation` 은 `Modifier` 를
+  돌려줍니다.
+
+  옛 이름과 새 이름입니다. `1.13.0-rc01-ext.2` jar 의 공개 API 와 이 버전의 공개 API 를 비교해 만들었습니다.
+  이 표는 `DesignSystem` 인터페이스와 `ext.2` 에 있던 여섯 시스템(Material 3, Cupertino, Fluent, GNOME,
+  Breeze, Deepin)에 똑같이 맞습니다. 여섯의 멤버가 모두 같았고 같은 방식으로 바뀌었습니다. `theme` 은
+  `DesignTheme` 이고 `SystemTheme(system)` 으로 만듭니다.
+
+  | `ext.2` | `ext.3` | |
+  |---|---|---|
+  | `id` | `id` | 그대로 |
+  | `isDark` | `isDark` | 그대로 |
+  | `color(ColorRole)` | `color(ColorRole)` | 그대로 |
+  | `type(TypeRole)` | `type(TypeRole)` | 그대로 |
+  | `shape(ShapeRole)` | `shape(ShapeRole)` | 그대로 |
+  | `space(SpaceRole)` | `space(SpaceRole)` | 그대로 |
+  | 없음 | `rules` | 새 이름 |
+  | `button(ButtonVariant)` | `rules.button(ButtonVariant, theme)` | 옮김. `ButtonStyle` 의 필드가 다름 |
+  | `badge()` | `rules.badge(theme)` | 옮김. `BadgeStyle` 의 필드가 다름 |
+  | `codeEditor()` | `rules.codeEditor(theme)` | 옮김. `CodeEditorStyle` 의 필드가 다름 |
+  | `splitPane(WidthClass)` | `rules.splitPane(WidthClass, theme)` | 옮김. `SplitPaneStyle` 의 필드가 다름 |
+  | `motion` | `rules.motion` | 옮김. `Motion` 의 필드가 늘어남 |
+  | `elevation(Dp, Color)` | `rules.elevation(Modifier, Dp, Shape, theme)` | 옮김. `ElevationStyle` 이 아니라 `Modifier` 를 돌려줌 |
+  | `material(ColorRole)` | `rules.material(MaterialRole, theme)` | 옮김. `Thin`, `Regular`, `Thick`, `Chrome` 을 받음 |
+  | `control(ControlKind)`, `progress(Boolean)`, `divider()` | `rules.controls(theme)` | `ControlsStyle` 하나로 옮김 |
+  | `field()` | `rules.field(theme)` | 옮김 |
+  | `scroll()` | `rules.scroll(theme)` | 옮김 |
+  | `icons()` | `rules.icon(IconRole, theme)` | 옮김. 아이콘마다 물음 |
+  | `picker(PickerKind)` | `rules.pickers` | 옮김 |
+  | `overlay(OverlayKind)` | `rules.container(ContainerRole, theme)`, `rules.sheet(WidthClass, theme)`, `rules.overlayMotion(OverlayKind, theme)` | 나눔 |
+  | `navigation(NavigationKind)` | `rules.navigation(WidthClass, theme)`, `rules.tabs(theme)` | 나눔 |
+
+  동반 객체의 이름과 서명은 바뀌지 않았습니다.
+
+  | 시스템 | `Companion`, `Light`, `Dark` | `of(isDark)` |
+  |---|---|---|
+  | `Material3DesignSystem` | 그대로 | 전에도 없음 |
+  | `CupertinoDesignSystem` | 그대로 | 전에도 없음 |
+  | `FluentDesignSystem` | 그대로 | 전에도 없음 |
+  | `GnomeDesignSystem` | 그대로 | 그대로 |
+  | `BreezeDesignSystem` | 그대로 | 그대로 |
+  | `DeepinDesignSystem` | 그대로 | 그대로 |
+  | `LiquidGlassDesignSystem` | 새 이름 | 새 이름 |
+
+  `cupertino.shape(ShapeRole.Medium)` 은 전처럼 부릅니다. 재질은 아래처럼 부릅니다. 재질이 따로 없던 역할은
+  전처럼 `cupertino.color(role)` 입니다.
+
+  ```kotlin
+  // ext.2
+  cupertino.material(ColorRole.Surface)
+  // ext.3: Surface 와 SurfaceContainer 는 Thick 이나 Chrome, SurfaceVariant 는 Thin 이나 Regular
+  cupertino.rules.material(MaterialRole.Thick, SystemTheme(cupertino))
+  ```
+
+  없어진 이름: `LocalDesignSystem`(이제 `LocalDesignTheme`), `ElevationStyle`, `ControlKind`,
+  `ControlStyle`, `NavigationKind`, `OverlayStyle`, `OverlayPresentation`, `OverscrollBehaviour`,
+  `PickerKind`, `PickerPresentation`, `PickerStyle`, `SplitHandleStyle`(이제 `SplitHandle`),
+  `TabIndicator`, `TitleAlignment`, `IconRole.Remove`, `IconRole.Copy`, `IconRole.Paste`, Cupertino 의
+  `CupertinoSurface`, `cupertinoInsetSurface`, `cupertinoShadow` 와 `CupertinoDesignSystem` 의 상수,
+  Fluent 의 `fluentSurface`.
+
+- **추가.** `ComponentRules` 가 컨테이너, 시트, 내비게이션, 탭, 칩, 플로팅 액션, 메시지, 입력란, 선택기,
+  캡션, 메뉴, 오버레이 움직임도 답하고, `ControlWidgets` 가 컨트롤을 그립니다. Liquid Glass 는 별도의
+  시스템 `LiquidGlassDesignSystem` 이며, Cupertino 대신 macOS 와 iOS 의 기본값입니다. 웹의 기본값은
+  Material 3 대신 Fluent 입니다.
+- **변경.** 토큰은 compose-rust 의 렌더러가 그리는 값과 같습니다. Cupertino 컨트롤의 모서리는 10 dp,
+  Fluent 의 간격은 2 dp 부터이고, Material 3 는 expressive 단계의 모서리를 씁니다. Fluent 의 재질은
+  아크릴이고, Cupertino 의 유리는 네 가지 두께로 나옵니다.
+
+### 창 모듈 (`org.thisisthepy.compose.window`)
+
+- **변경.** Kotlin/Native macOS 창이 5초 동안 아무것도 그리지 않으면 레이어의 표면을 창과 똑같은 크기로
+  맞춥니다. 크기가 바뀌는 동안에는 지금처럼 256픽셀 단위로 올려, 끄는 동안 표면이 많이 생기지 않게
+  합니다. 레이어는 표면을 세 장 가지므로, 1440x900 창이라면 계산으로 18.0 MB가 14.8 MB가 됩니다. 새 크기마다
+  한 프레임을 더 그리고, Skia의 GPU 캐시는 그다음 쉴 때 비웁니다.
+- **수정.** 앱의 실행 고리가 끝날 때 닫히는 macOS 창이 화면에서 사라집니다 (#491). AppKit은 닫히는 창을
+  서서히 지우는데 그 일을 실행 고리가 하므로, 지금까지는 프로세스가 끝날 때까지 창이 남았습니다.
+  `NSApplication.run()`을 쓰는 앱은 새 `MacosApplicationLoop.run()`을 부릅니다.
+- **수정.** Kotlin/Native macOS 창이 창 위로 끌고 온 파일, 창을 나간 파일, 놓은 파일을 다른 창처럼
+  알립니다 (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`, #489). 지금까지는 놓은 파일을 받기만 하고
+  알리지 않았습니다. 파일은 파일마다 하나씩 실린 파일 주소(URL)로 읽습니다.
+- **수정.** X11 창에 어떤 크기의 아이콘이든 줄 수 있습니다 (#493). 한 변을 256픽셀까지로 줄여 보냅니다.
+  전에는 창마다 원래 크기로 서버에 보냈고, 2048픽셀 아이콘은 요청 하나의 한도를 넘어 프로세스가 끝나게
+  됩니다. Kotlin/Native에는 `X11Window.setIcon(rgba, width, height)`가 새로 생겼고, GraalVM 창의 호출은
+  그대로입니다.
+
+- **추가.** `COMPOSE_WINDOW_POINTER_LOG=1` 이면 Kotlin/Native macOS 창이 마우스 사건마다 표준 오류에 한
+  줄을 적습니다. AppKit 이 보낸 것, 시스템에서 눌려 있는 단추, 장면에 준 것을 적습니다. 자리와 단추,
+  시각만 적고 글자는 적지 않습니다 (dioxus-compose#374).
+
+- **기능.** macOS 창이 앱이 제목 막대 자리에 그리는 바의 높이를 받습니다 (compose-rust#1302).
+  `WindowConfig.titleBarHeight`, Kotlin/Native의 `MacosWindow.setTitleBarHeight(points)`, GraalVM의
+  `NativeWindow.setTitleBarHeight(points)`입니다. 창 단추가 그 높이의 가운데에 오고 캡션의 높이도 같아집니다.
+  크기를 바꾸거나 제목과 모양을 바꾸거나 전체 화면을 나온 뒤에도 그대로입니다. 높이는 28포인트와 시스템
+  막대의 높이 사이로 맞춥니다. 주지 않으면 지금과 같습니다.
+
+- **수정.** macOS 앱을 끝내라는 요청이 이제 앱의 루프를 돌아오게 하므로, 앱이 루프 뒤에 둔 마무리가
+  돕니다. AppKit의 기본 동작은 루프 안에서 프로세스를 끝냅니다 (compose-rust#1308). Dock의 종료, 로그아웃,
+  시스템 종료, 앱 메뉴의 종료(⌘Q)가 모두 같습니다. Kotlin/Native에서 `NSApplication.run()`으로 도는 앱은 먼저
+  새 `MacosApplicationLoop.install()`을 부릅니다. 이 함수는 가리기와 종료가 있는 메뉴도 답니다.
+  `quitRequested`로 종료 요청과 마지막 창 닫힘을 구별합니다. GraalVM에서는 `isWindowClosed()`가 true를
+  답합니다. 이름 없이 부른 `installApplicationMenu()`는 앱의 이름을 씁니다.
+- **수정.** Windows, Linux, macOS 의 화면 읽기 프로그램이 편집할 수 있는 콤보박스가 가리키는 선택지를
+  읽습니다. 창이 콤보박스의 값으로 선택지를 찾았는데, 편집할 수 있는 콤보박스의 값은 입력한 글자입니다.
+  이제 선택지의 id 인 `AccessibleElement.activeOptionId` 를 따릅니다. `struct dxc_element` 는 끝에
+  `active_option_id` 가 붙어 504 바이트입니다 (compose-rust#942).
 - **수정.** `common` 을 JVM 전용 모듈로도 컴파일할 수 있습니다 (#441). `Win32Idc` 를 Objective-C 헤더에서
   빼던 주석은 Kotlin 이 공통 소스에서만 받으므로, 주석 대신 `internal` 로 바꿨습니다. 커서 번호는
   `CursorShape.win32Idc` 로 읽습니다.
@@ -63,6 +303,12 @@
 
 ### 배포
 
+- **변경.** `extended/publish-local-all.sh` 는 그 번호의 태그가 붙은 커밋에서만 그 번호로 배포합니다.
+  다른 커밋의 빌드는 로컬 저장소의 릴리스를 같은 번호로 덮어쓰거나 릴리스로 오인되기 때문입니다.
+  `--dev` 를 주면 `<version>-dev` 로 배포합니다. "Extended publish local" 워크플로는 이때 스스로
+  `--dev` 를 고릅니다.
+- **변경.** 릴리스 태그를 올려도 Maven Central 업로드가 시작되지 않습니다. 그 태그를 지정한 수동
+  실행만 업로드합니다.
 - **고친 것.** Maven Central 릴리스에 Kotlin/JS 를 다시 담습니다(#325). 1.11.1-ext.6 은 `js` 를 뺐으므로
   (`CENTRAL_SKIP_TARGETS`) Kotlin/JS 소비자는 "No matching variant" 를 받았고, Gradle 플러그인의 JS 통합
   테스트 12개가 실패했습니다. 이 포크는 업스트림 Compose Multiplatform 을 그대로 대신하므로, 업스트림이

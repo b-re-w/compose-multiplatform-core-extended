@@ -227,17 +227,35 @@ struct dxc_element {
     float range_value;
     char value[DXC_VALUE_BYTES];
     char hint[DXC_TEXT_BYTES];
+    int32_t active_option_id;
+    // How many rows a list has, those out of sight included, and which one an item is, from 0;
+    // -1 where the scene does not say.
+    int32_t row_count;
+    int32_t row_index;
 };
 
 // The Kotlin writers (Win32Records.kt by cinterop's layout, Win32GraalWindow.kt by offset)
 // put every field where these say.
 _Static_assert(offsetof(struct dxc_element, label) == 20, "dxc_element label offset");
+_Static_assert(offsetof(struct dxc_element, role) == 0, "dxc_element role offset");
+_Static_assert(offsetof(struct dxc_element, x) == 4, "dxc_element x offset");
+_Static_assert(offsetof(struct dxc_element, y) == 8, "dxc_element y offset");
+_Static_assert(offsetof(struct dxc_element, width) == 12, "dxc_element width offset");
+_Static_assert(offsetof(struct dxc_element, height) == 16, "dxc_element height offset");
 _Static_assert(offsetof(struct dxc_element, id) == 116, "dxc_element id offset");
+_Static_assert(offsetof(struct dxc_element, parent_id) == 120, "dxc_element parent_id offset");
+_Static_assert(offsetof(struct dxc_element, states) == 124, "dxc_element states offset");
+_Static_assert(offsetof(struct dxc_element, actions) == 128, "dxc_element actions offset");
 _Static_assert(offsetof(struct dxc_element, flags) == 132, "dxc_element flags offset");
-_Static_assert(offsetof(struct dxc_element, range_min) == 136, "dxc_element range offset");
+_Static_assert(offsetof(struct dxc_element, range_min) == 136, "dxc_element range_min offset");
+_Static_assert(offsetof(struct dxc_element, range_max) == 140, "dxc_element range_max offset");
+_Static_assert(offsetof(struct dxc_element, range_value) == 144, "dxc_element range_value offset");
 _Static_assert(offsetof(struct dxc_element, value) == 148, "dxc_element value offset");
 _Static_assert(offsetof(struct dxc_element, hint) == 404, "dxc_element hint offset");
-_Static_assert(sizeof(struct dxc_element) == 500, "dxc_element size");
+_Static_assert(offsetof(struct dxc_element, active_option_id) == 500, "dxc_element active_option_id offset");
+_Static_assert(offsetof(struct dxc_element, row_count) == 504, "dxc_element row_count offset");
+_Static_assert(offsetof(struct dxc_element, row_index) == 508, "dxc_element row_index offset");
+_Static_assert(sizeof(struct dxc_element) == 512, "dxc_element size");
 
 enum {
     DXC_ELEMENT_HAS_VALUE = 1 << 0,
@@ -663,15 +681,10 @@ static int dxc_drag_flushed_steps;
 // When the current drag began (WM_ENTERSIZEMOVE), on the performance counter in ms.
 static double dxc_drag_started_ms;
 // When each step of a size change outside a drag ran, on the performance counter in ms: the
-// frame drawn ahead was ready (WM_NCCALCSIZE about to return), WM_WINDOWPOSCHANGED and WM_SIZE
-// arrived, the frame was copied into the window, the child was fitted, and it was shown. A
-// composed frame with the new size and the old picture falls between the window taking its
-// rectangle and the present landing (about 1.4 ms, most of it before WM_WINDOWPOSCHANGED
-// arrives), and the present then waits for that composition: the log line shows it.
-enum {
-    DXC_STATE_READY, DXC_STATE_CHANGED, DXC_STATE_SIZE, DXC_STATE_COPIED, DXC_STATE_FITTED, DXC_STATE_SHOWN,
-    DXC_STATE_MARK_COUNT
-};
+// frame drawn ahead was ready (WM_NCCALCSIZE about to return; zero when there is none), and
+// WM_WINDOWPOSCHANGED and WM_SIZE arrived. A composition between the first two shows the new
+// picture in the old window or the old picture in the new one, so WM_SIZE logs all three.
+enum { DXC_STATE_READY, DXC_STATE_CHANGED, DXC_STATE_SIZE, DXC_STATE_MARK_COUNT };
 static double dxc_state_marks[DXC_STATE_MARK_COUNT];
 /**
  * One line on stderr for every change of a state that decides how resize frames are
@@ -783,16 +796,6 @@ static const char *dxc_size_kind_name(WPARAM kind) {
     case SIZE_MINIMIZED: return "minimised";
     case SIZE_RESTORED: return "restored";
     default: return "other";
-    }
-}
-
-/** Logs a failed DXGI call, with the device removed reason when that is what it was. */
-static void dxc_log_dxgi_failure(const char *call, HRESULT result) {
-    fprintf(stderr, "compose-rust: resize-mode: %s failed with 0x%08lx\n", call, (unsigned long)result);
-    if ((result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET) &&
-        dxc_device != NULL) {
-        fprintf(stderr, "compose-rust: resize-mode: device ok -> removed because 0x%08lx\n",
-                (unsigned long)ID3D12Device_GetDeviceRemovedReason(dxc_device));
     }
 }
 
@@ -1051,7 +1054,7 @@ static int dxc_uia_control_type(int32_t role) {
 // Each element implements the first two, and the control patterns that fit it
 // (win32_uia.h decides which):
 //   IInvokeProvider, IToggleProvider, IValueProvider, IRangeValueProvider,
-//   ISelectionItemProvider, IExpandCollapseProvider
+//   ISelectionItemProvider, IExpandCollapseProvider, IGridProvider
 //
 // A reader's request (invoke, toggle, set a value, take focus) is not done
 // here. It is written to the window's event queue as DXC_EVENT_ACCESSIBILITY_ACTION
@@ -1075,6 +1078,7 @@ struct DxcProvider {
     IRangeValueProviderVtbl *range_vtbl;
     ISelectionItemProviderVtbl *selection_vtbl;
     IExpandCollapseProviderVtbl *expand_vtbl;
+    IGridProviderVtbl *grid_vtbl;
     LONG ref_count;
     // Its position in the root's children. An element the scene keeps (the same id) keeps
     // its object across pushes and is given its new position and description.
@@ -1195,6 +1199,13 @@ static HRESULT STDMETHODCALLTYPE dxc_expand_expand(IExpandCollapseProvider *self
 static HRESULT STDMETHODCALLTYPE dxc_expand_collapse(IExpandCollapseProvider *self);
 static HRESULT STDMETHODCALLTYPE dxc_expand_get_state(IExpandCollapseProvider *self, enum ExpandCollapseState *out);
 
+static HRESULT STDMETHODCALLTYPE dxc_grid_qi(IGridProvider *self, REFIID riid, void **out);
+static ULONG STDMETHODCALLTYPE dxc_grid_addref(IGridProvider *self);
+static ULONG STDMETHODCALLTYPE dxc_grid_release(IGridProvider *self);
+static HRESULT STDMETHODCALLTYPE dxc_grid_get_item(IGridProvider *self, int row, int column, IRawElementProviderSimple **out);
+static HRESULT STDMETHODCALLTYPE dxc_grid_get_row_count(IGridProvider *self, int *out);
+static HRESULT STDMETHODCALLTYPE dxc_grid_get_column_count(IGridProvider *self, int *out);
+
 // ---------------------------------------------------------------------------
 // Vtables
 // ---------------------------------------------------------------------------
@@ -1306,6 +1317,15 @@ static IExpandCollapseProviderVtbl dxc_expand_vtbl = {
     dxc_expand_expand,
     dxc_expand_collapse,
     dxc_expand_get_state,
+};
+
+static IGridProviderVtbl dxc_grid_vtbl = {
+    dxc_grid_qi,
+    dxc_grid_addref,
+    dxc_grid_release,
+    dxc_grid_get_item,
+    dxc_grid_get_row_count,
+    dxc_grid_get_column_count,
 };
 
 // ---------------------------------------------------------------------------
@@ -1451,6 +1471,8 @@ static HRESULT STDMETHODCALLTYPE dxc_provider_qi(
         found = &provider->selection_vtbl;
     } else if (IsEqualIID(riid, &IID_IExpandCollapseProvider) && (patterns & DXC_UIA_EXPAND_COLLAPSE)) {
         found = &provider->expand_vtbl;
+    } else if (IsEqualIID(riid, &IID_IGridProvider) && (patterns & DXC_UIA_GRID)) {
+        found = &provider->grid_vtbl;
     }
     *out = found;
     if (found == NULL) return E_NOINTERFACE;
@@ -1500,10 +1522,17 @@ static HRESULT STDMETHODCALLTYPE dxc_provider_get_pattern_provider(
         found = &provider->selection_vtbl;
     } else if (id == UIA_ExpandCollapsePatternId && (patterns & DXC_UIA_EXPAND_COLLAPSE)) {
         found = &provider->expand_vtbl;
+    } else if (id == UIA_GridPatternId && (patterns & DXC_UIA_GRID)) {
+        found = &provider->grid_vtbl;
     }
     if (found != NULL) InterlockedIncrement(&provider->ref_count);
     *out = (IUnknown *)found;
     return S_OK;
+}
+
+/** The element at [index] of the root [context], for the rules in win32_uia.h that walk the tree. */
+static const struct dxc_element *dxc_provider_element(const void *context, int32_t index) {
+    return &((const DxcRootProvider *)context)->children[index]->snapshot;
 }
 
 static void dxc_variant_bool(VARIANT *out, int value) {
@@ -1547,6 +1576,20 @@ static HRESULT STDMETHODCALLTYPE dxc_provider_get_property_value(
         if (el->flags & DXC_ELEMENT_HAS_HINT) {
             out->vt = VT_BSTR;
             out->bstrVal = dxc_bstr_from_utf8(el->hint);
+        }
+    } else if (id == UIA_PositionInSetPropertyId) {
+        // Narrator reads the two as "5 of 1000", counted from 1.
+        if (el->row_index >= 0) {
+            out->vt = VT_I4;
+            out->lVal = el->row_index + 1;
+        }
+    } else if (id == UIA_SizeOfSetPropertyId) {
+        int32_t size = dxc_provider_live(provider)
+            ? dxc_uia_set_size(dxc_provider_element, provider->root, provider->root->links, provider->index)
+            : -1;
+        if (size >= 0) {
+            out->vt = VT_I4;
+            out->lVal = size;
         }
     } else if (id == UIA_LandmarkTypePropertyId) {
         if (el->role == DXC_ROLE_NAVIGATION) {
@@ -1722,6 +1765,7 @@ DXC_PATTERN_IUNKNOWN(dxc_value, IValueProvider, value_vtbl)
 DXC_PATTERN_IUNKNOWN(dxc_range, IRangeValueProvider, range_vtbl)
 DXC_PATTERN_IUNKNOWN(dxc_selection, ISelectionItemProvider, selection_vtbl)
 DXC_PATTERN_IUNKNOWN(dxc_expand, IExpandCollapseProvider, expand_vtbl)
+DXC_PATTERN_IUNKNOWN(dxc_grid, IGridProvider, grid_vtbl)
 
 // Invoke: what a click does.
 static HRESULT STDMETHODCALLTYPE dxc_invoke_invoke(IInvokeProvider *self) {
@@ -1871,6 +1915,35 @@ static HRESULT STDMETHODCALLTYPE dxc_expand_collapse(IExpandCollapseProvider *se
 
 static HRESULT STDMETHODCALLTYPE dxc_expand_get_state(IExpandCollapseProvider *self, enum ExpandCollapseState *out) {
     *out = (enum ExpandCollapseState)dxc_uia_expand_state(DXC_PROVIDER_FROM(self, expand_vtbl)->snapshot.states);
+    return S_OK;
+}
+
+// Grid: a list says how many rows it has, whether or not they have been built. It has one
+// column. An item that is not built has no element, and asking for it answers with none.
+static HRESULT STDMETHODCALLTYPE dxc_grid_get_item(
+    IGridProvider *self, int row, int column, IRawElementProviderSimple **out
+) {
+    DxcProvider *provider = DXC_PROVIDER_FROM(self, grid_vtbl);
+    *out = NULL;
+    if (row < 0 || row >= provider->snapshot.row_count || column != 0) return E_INVALIDARG;
+    if (!dxc_provider_live(provider)) return UIA_E_ELEMENTNOTAVAILABLE;
+    DxcRootProvider *root = provider->root;
+    int32_t found = dxc_uia_row(dxc_provider_element, root, root->links, root->child_count, provider->index, row);
+    if (found >= 0) {
+        InterlockedIncrement(&root->children[found]->ref_count);
+        *out = (IRawElementProviderSimple *)&root->children[found]->simple_vtbl;
+    }
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dxc_grid_get_row_count(IGridProvider *self, int *out) {
+    *out = DXC_PROVIDER_FROM(self, grid_vtbl)->snapshot.row_count;
+    return S_OK;
+}
+
+static HRESULT STDMETHODCALLTYPE dxc_grid_get_column_count(IGridProvider *self, int *out) {
+    (void)self;
+    *out = 1;
     return S_OK;
 }
 
@@ -2143,6 +2216,7 @@ static DxcProvider *dxc_create_provider(
     provider->range_vtbl = &dxc_range_vtbl;
     provider->selection_vtbl = &dxc_selection_vtbl;
     provider->expand_vtbl = &dxc_expand_vtbl;
+    provider->grid_vtbl = &dxc_grid_vtbl;
     provider->ref_count = 1;
     provider->index = index;
     provider->alive = 1;
@@ -2234,6 +2308,12 @@ static void dxc_raise_changes(DxcProvider *provider, const struct dxc_element *b
     if (patterns & DXC_UIA_EXPAND_COLLAPSE) {
         dxc_raise_int_change(provider, UIA_ExpandCollapseExpandCollapseStatePropertyId,
                              dxc_uia_expand_state(before->states), dxc_uia_expand_state(after->states));
+    }
+    if (patterns & DXC_UIA_GRID) {
+        dxc_raise_int_change(provider, UIA_GridRowCountPropertyId, before->row_count, after->row_count);
+    }
+    if (before->row_index >= 0 && after->row_index >= 0) {
+        dxc_raise_int_change(provider, UIA_PositionInSetPropertyId, before->row_index + 1, after->row_index + 1);
     }
     if (patterns & DXC_UIA_VALUE) {
         dxc_raise_text_change(provider, UIA_ValueValuePropertyId,
@@ -3871,7 +3951,6 @@ static void dxc_draw_resize(int32_t width, int32_t height) {
         dxc_raster_width = width;
         dxc_raster_height = height;
         dxc_raster_copy();
-        dxc_state_marks[DXC_STATE_COPIED] = dxc_now_ms();
     }
     dxc_resizing = 0;
     if (dxc_cpu_mode) {
@@ -3931,7 +4010,7 @@ static uint32_t dxc_windows_build(void) {
     return (uint32_t)version.dwBuildNumber;
 }
 
-/** DWM's last composition and its refresh period, in ms on dxc_now_ms's clock. Zero without timing. */
+/** One of DWM's compositions, the last or a coming one, and its refresh period, in ms on dxc_now_ms's clock. Zero without timing. */
 static int dxc_composition_times(double *composed, double *period) {
     static int looked_up;
     typedef HRESULT(WINAPI * dxc_composition_timing_fn)(HWND, DWM_TIMING_INFO *);
@@ -4784,6 +4863,15 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
             dxc_set_hidden_reason(DXC_HIDDEN_MINIMISED, wparam == SIZE_MINIMIZED);
         }
         dxc_state_marks[DXC_STATE_SIZE] = dxc_now_ms();
+        if (dxc_state_marks[DXC_STATE_READY] > 0.0) {
+            fprintf(stderr,
+                    "compose-rust: resize-mode: the window took %dx%d (ready %.1f ms, WM_WINDOWPOSCHANGED %.1f ms "
+                    "after it, WM_SIZE %.1f ms after it)\n",
+                    (int)LOWORD(lparam), (int)HIWORD(lparam), dxc_state_marks[DXC_STATE_READY],
+                    dxc_state_marks[DXC_STATE_CHANGED] - dxc_state_marks[DXC_STATE_READY],
+                    dxc_state_marks[DXC_STATE_SIZE] - dxc_state_marks[DXC_STATE_READY]);
+            dxc_state_marks[DXC_STATE_READY] = 0.0;
+        }
         if (wparam != dxc_last_size_kind &&
             (wparam == SIZE_MAXIMIZED || wparam == SIZE_MINIMIZED || wparam == SIZE_RESTORED)) {
             dxc_mode("window", dxc_size_kind_name(dxc_last_size_kind), dxc_size_kind_name(wparam),
@@ -6985,34 +7073,23 @@ int32_t dxc_native_frame_begin(void *swapchain_pointer, void **texture_out) {
     int32_t wanted_width = 0;
     int32_t wanted_height = 0;
     if (dxc_resize_take(&dxc_sizing, &wanted_width, &wanted_height)) {
-        // Refitted to exactly the size drawn, every step, so the buffer and the client
-        // area always agree and STRETCH is always 1:1.
-        //
-        // Nothing may still be reading the buffers when they are let go, and a swapchain
-        // refuses to be refitted while anything holds one.
+        // Nothing is refitted: the frame is written into the composition surface at its own
+        // size (dxc_native_frame_end), which the surface takes with that frame's commit. A
+        // new size costs only a texture large enough to draw it into.
         LARGE_INTEGER refit_started;
         QueryPerformanceCounter(&refit_started);
-        // Nothing to refit: the frame is written into the composition surface at its own
-        // size (dxc_native_frame_end), which the surface takes with that frame's commit.
         dxc_step_gpu_idle_ms = 0.0;
-        HRESULT resized = S_OK;
-        // A refusal leaves the swapchain the size it was, so the old buffers are taken
-        // back; not taking them back is a window that stays black from here on. This frame
-        // is skipped rather than drawn at the old size, which DXGI_SCALING_STRETCH would show
-        // stretched over the new client area. The size is asked for again by the next
-        // frame, which is asked for now (WM_PAINT draws one), a few times in a row at most
-        // (dxc_resize_refused).
-        if (FAILED(resized)) {
-            dxc_log_dxgi_failure("ResizeBuffers", resized);
-            dxc_acquire_buffers(dxc_sizing.fitted_width, dxc_sizing.fitted_height);
-            if (dxc_resize_refused(&dxc_sizing, wanted_width, wanted_height)) {
-                InvalidateRect(dxc_window, NULL, FALSE);
-            }
-            return 2;
-        }
+        // No texture of that size leaves the window drawn at the size it was. This frame is
+        // skipped rather than drawn at the old size, and the size is asked for again by the
+        // next frame, which is asked for now (WM_PAINT draws one), a few times in a row at
+        // most (dxc_resize_refused). Taken and not written down again, the size would be
+        // lost until the window was given another.
         if (dxc_acquire_buffers(wanted_width, wanted_height) != 0) {
             fprintf(stderr, "compose-rust: resize-mode: skipped frame %dx%d because the draw texture could not be made\n",
                     (int)wanted_width, (int)wanted_height);
+            if (dxc_resize_refused(&dxc_sizing, wanted_width, wanted_height)) {
+                InvalidateRect(dxc_window, NULL, FALSE);
+            }
             return 2;
         }
         dxc_resize_fitted(&dxc_sizing, wanted_width, wanted_height);

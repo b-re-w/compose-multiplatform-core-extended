@@ -3,15 +3,7 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
-## Unreleased
-
-### Compose modules (`org.thisisthepy.compose`)
-
-- **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,
-  variationSettings)` in ui-skiko, in place of `Font(identity, data, weight, style)`. It asks for
-  the data each time a typeface is loaded and keeps none, so its owner can let go of the file while
-  Compose's caches still hold the font, and it takes the settings of a variable font
-  (compose-rust#1042).
+## Unreleased (1.13.0-ext.2)
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
@@ -22,7 +14,278 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   the field's caret (`WindowPlatform.setFieldText`), except for a password's, and a text event
   carries the range it replaces (`WindowEvent.replacement`). Backspace goes to the input method
   before the field. An accent picked by holding a key replaces the letter it is for.
+- **Added.** A list tells a reader how many rows it has, those out of sight included, and an item
+  which one it is (#506). `AccessibleElement` has `rowCount` and `rowIndex`, filled from
+  `CollectionInfo` and `CollectionItemInfo`. macOS reports them as `AXRowCount` and `AXIndex`,
+  Windows as the Grid pattern's row count and as position in set and size of set, Linux as the
+  object attributes `rowcount`, `posinset` and `setsize`. A grid of several rows and columns gives
+  no count.
+- **Change.** A Kotlin/Native macOS window that did not ask to be transparent has no
+  `NSVisualEffectView` (#507). Every window had one as its content view, switched off and covered
+  by the drawing. The content view is now a plain view, and a transparent window has the effect
+  view as the lowest view in it. Code that takes the content view for an `NSVisualEffectView` has
+  to look for it there.
+- **Fixed.** The caption buttons answer for the top 32 dp of a taller title bar only, as Windows' own
+  do, and the strip below them moves the window. The maximise button's Snap Layouts area was as
+  tall as the strip (compose-rust#1413).
 
+### Design systems
+
+- **Added.** `CaptionStyle.buttonsAtTop`, true for Fluent, says that the buttons sit at the top of a
+  caption taller than they are (compose-rust#1413).
+- **Breaking.** `CaptionTitlePlacement` and `CaptionStyle.titlePlacement` are gone. A top app bar draws
+  its title on every platform, macOS included, because a macOS window with a bar of its own shows no
+  system title (compose-rust#1412). Code that read or set the value drops it.
+
+## 1.13.0-ext.1 (2027-01-02)
+
+### Base and coordinates
+
+- **Change.** The fork is on JetBrains' stable `v1.13.0` (upstream `81dc27113bb`; Jetpack Compose
+  1.13.0 and Material 3 1.5.0 redirects, Kotlin 2.4.20 and skiko 0.156.1 unchanged from rc01), and
+  everything publishes as `1.13.0-ext.1` (#350). The rc line ends at `1.13.0-rc01-ext.3`: there is
+  no rc-to-stable compatibility layer and the rc versions are not republished. A consumer moves its
+  one version.
+- **Removed.** Upstream's stable drops Material 3's experimental `ComponentStyles` and
+  `ComponentProperties` (androidx material3 1.5.0); code that used them from rc01 no longer compiles.
+
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Fix.** In `ui-test` on skiko targets (desktop, native, web), `cancel()` in
+  `performTouchInput` and `performMouseInput` cancels the gesture in the content as Android's
+  `ACTION_CANCEL` does: the pressed pointers end with a consumed up, so `tryAwaitRelease()` returns
+  false and no tap fires. It was a no-op. A mouse event after the cancel is not pressed. (#196)
+
+### Window modules (`org.thisisthepy.compose.window`)
+
+- **Fix.** The Kotlin/Native macOS window calls `MacosWindow.onElements` again, with the whole
+  element list each time the reader is given one; it had been declared and never called (#228).
+- **Feature.** The macOS windows set the pointer by CSS cursor keyword (#301): the Kotlin/Native
+  `MacosWindow.setCursorShape(CursorShape)` and the GraalVM `setPointerShape(CursorShape)`
+  (C `dxc_native_set_cursor_appkit`) set the `NSCursor` that `CursorShape.appKit` names, vertical
+  I-beam, contextual menu, drag copy and link, not-allowed and the one-sided resizes included, and
+  hide the pointer for `None`. The six-shape `setPointerShape(Int)` is unchanged for its callers.
+- **Feature.** The GraalVM Linux and Windows windows set the pointer by CSS cursor keyword
+  (#283): `X11Window.setCursorShape(CursorShape)` sets the X cursor font glyph
+  `CursorShape.x11Font` names through the new C `dxc_native_set_cursor_font`, and
+  `Win32GraalWindow.setCursorShape(CursorShape)` the system cursor `CursorShape.win32Idc` names
+  through `dxc_native_set_cursor_id`, the tables and calls the Kotlin/Native windows use. Every
+  keyword has its shape, and `None` hides the pointer. The six-shape `setCursor(Int)` is
+  unchanged for its callers.
+- **Feature.** A webview says whether it takes calls: `WebView.state` is `WebViewState.Creating`,
+  `Ready` or `Gone`, and `WebViewListener.onStateChanged` reports each change before `onReady`,
+  `onFailed` or `onProcessGone`. Calls other than `focus` and `destroy` do nothing unless Ready,
+  and `evaluateJavaScript` then fails at once; a script still running when the page's process
+  ends fails with why. A view whose process ended is Gone for good on every system: destroy it
+  and create another. WebView2 no longer reports an iframe's, the GPU's or a helper process's
+  ending as `onProcessGone`, since the page stays. A `focus` asked for while Creating is done once
+  the view is Ready, after `onReady`; `focus(Next)` and `focus(Previous)` put the page's first or
+  last element in focus on every system. `WebView` has a new member, `state`: an implementation
+  outside the fork adds it. See `window/docs/webview-host.md` §4.1 and §5. (#360)
+- **Feature.** The webview host takes `WebViewConfig.allowedOrigins` (#357): the origins whose
+  pages talk to the host, as `scheme://host[:port]`. A message from any other page never reaches
+  `onMessage`, and `postMessage` sends it nothing. Null, the default, keeps the application's own
+  origins as before; a set is the whole list. A malformed origin fails the config.
+- **Fix.** A page's `fetch` or `XMLHttpRequest` to the application's own scheme is settled on Windows.
+  WebView2 left it waiting for ever, with no error, because the host answered without a reason
+  phrase; only documents loaded. Local folders (`WebViewConfig.folder`) are read this way too (#359).
+- **Feature.** The webview host serves a local folder, `WebViewConfig.folder =
+  WebViewFolder(path, origin)` (#359), at a custom origin such as `site://app`, never as `file://`:
+  only files under the folder, to GET, with a `Content-Type` from the extension; a folder, a
+  missing file or a path that leaves it is 404, with no listing. The C contract adds
+  `dxc_webview_respond_file`, which every backend and the native image implement, and
+  `NativeWebViewCalls` adds `respondFile`: an implementation of its own must add it.
+- **Fix.** A drag that starts on a button in a caption bar no longer moves a macOS window and
+  presses the button as well, on the Kotlin/Native and the GraalVM window (#432). Both windows now
+  move only by a press the scene gives them with `startMove()`. The window moves once the pointer
+  goes, with the pressed point under it, and the second press of a double click does what the user
+  chose for title bars in System Settings. The scene hears the press end when the system takes the
+  pointer. `dxc_native_window_begin_drag(0)` does the same on the GraalVM window, where it did
+  nothing.
+- **Feature.** `native/windows` (new module, `org.thisisthepy.compose.window:native-windows`,
+  `mingwX64`): the Compose scene on the Kotlin/Native Win32 window of `windows-shared`.
+  `windowsWindowSurface` draws with Skia over Direct3D 12 on the window's swapchain, and on the
+  CPU into the window's bitmap while an edge is dragged; `runWindowsWindow` opens and runs a
+  window as `runMacosWindow` does. `scene` gains `mingwX64`, and `Win32WindowPlatform.nativeWindow`
+  gives the opened `Win32NativeWindow`. The "Extended publish" workflow publishes `native-windows`
+  and `windows-shared` from a new `windows` job (windows-2022) and requires both in the bundle.
+  See `window/docs/native-windows.md`. (#343)
+- **Fix.** On the Windows window, a new size whose draw texture could not be made is asked for
+  again by the next frames (three in a row at most) instead of being dropped until the window is
+  given another size. The branch of `dxc_native_frame_begin` that handled a refused swapchain
+  refit, which the one DirectComposition route never takes, and its log are removed.
+
+### Building the fork
+
+- **Check.** The full public API check (`check-public-api.yml`, ci.yml's `check_public_api`)
+  checks every target's klib dump, Windows (`mingwX64`) included: it builds skiko's Kotlin half
+  for mingwX64 (`extended/skiko/build-skiko-mingw.sh --kotlin-only`) and then runs `jbApiCheck`
+  with no target turned off. The modules with a mingwX64 target are collection, runtime,
+  runtime-annotation, runtime-saveable, runtime-retain, runtime-test-utils, ui, ui-backhandler,
+  ui-geometry, ui-graphics, ui-skiko, ui-test, ui-text, ui-tooling-preview, ui-unit, ui-util,
+  animation, animation-core, foundation, foundation-layout, material, material-icons-core,
+  material-ripple, material3, material3-ripple, and the lifecycle, navigationevent and
+  navigation3 modules built here; each klib dump (`api/*.klib.api`) lists `mingwX64`. Material's
+  navigation, the adaptive family, the navigation suite, material3-window-size-class,
+  animation-graphics and navigation-compose have none, as they have no Linux target (f6cc96d):
+  they ask for artifacts with no Windows variant. `extended/compose/tests/public-api-mingw.test.sh`
+  keeps it so, and the check runs it first (#120).
+
+### Design systems (`org.thisisthepy.compose.designsystem`)
+
+- **New.** Every design system is published for `mingwX64`, the fork's Windows target, beside the
+  targets it had. Until now a Windows Kotlin/Native application could not resolve one, although the
+  window and Compose under it were there. The adaptive theme picks Fluent on Windows.
+
+### Publishing
+
+- **Fixed.** Code shared by the desktop and a native target sees `org.jetbrains.skia` through
+  `ui-graphics`, with no skiko dependency of its own (#436). The desktop modules named the fork's
+  `skiko-awt` and the others JetBrains' `skiko`, and shared code sees only what every target takes
+  from one module. Every module now names `org.thisisthepy.compose.skiko:skiko`, a root that sends
+  the desktop to the fork's `skiko-awt`, `mingwX64` to its `skiko-mingwx64` and every other target
+  to JetBrains' klib. The POMs of the `mingwX64` modules also name that `skiko-mingwx64` instead of
+  one JetBrains does not publish.
+- **Added.** Releases on Maven Central carry tvOS and watchOS (`tvosArm64`, `tvosSimulatorArm64`,
+  `watchosArm64`, `watchosArm32`, `watchosSimulatorArm64`) of `runtime`, `runtime-saveable`,
+  `navigation-common` and `navigation-runtime`, as upstream does (#434).
+
+## 1.13.0-rc01-ext.3 (2026-12-28)
+
+This version is published to local Maven repositories only, not to Maven Central. The design systems
+below do not fit code written against `1.13.0-rc01-ext.2`.
+
+### Compose modules (`org.thisisthepy.compose`)
+
+- **Changed.** A font made from Skia data is `SkiaDataFont(identity, getData, weight, style,
+  variationSettings)` in ui-skiko, in place of `Font(identity, data, weight, style)`. It asks for
+  the data each time a typeface is loaded and keeps none, so its owner can let go of the file while
+  Compose's caches still hold the font, and it takes the settings of a variable font
+  (compose-rust#1042).
+
+### Design systems (`org.thisisthepy.compose.designsystem`)
+
+- **Added.** Every module is published for Linux arm64 (`linuxArm64`) and Windows (`mingwX64`) as
+  well (compose-rust#39). `designsystem-adaptive` picks Fluent on Windows.
+- **Changed (breaking).** A `DesignSystem` holds one scheme's tokens and its `rules`; how a control
+  looks is answered by `ComponentRules`, which reads a `DesignTheme` (compose-rust#39).
+  `system.button(variant)` is `system.rules.button(variant, SystemTheme(system))`, and the material,
+  motion, badge, split pane and code editor moved the same way. `ButtonStyle` names a `Shape`
+  rather than a role, a missing border is a width of zero rather than null, and a ripple is
+  `rules.press(theme)`. `rules.elevation` returns a `Modifier`.
+
+  Old and new names, compared from the public API of the `1.13.0-rc01-ext.2` jars and of this
+  version. The table holds for the `DesignSystem` interface and for all six systems that `ext.2`
+  had (Material 3, Cupertino, Fluent, GNOME, Breeze, Deepin): their members were the same and
+  changed the same way. `theme` is a `DesignTheme`, and `SystemTheme(system)` makes one.
+
+  | `ext.2` | `ext.3` | |
+  |---|---|---|
+  | `id` | `id` | unchanged |
+  | `isDark` | `isDark` | unchanged |
+  | `color(ColorRole)` | `color(ColorRole)` | unchanged |
+  | `type(TypeRole)` | `type(TypeRole)` | unchanged |
+  | `shape(ShapeRole)` | `shape(ShapeRole)` | unchanged |
+  | `space(SpaceRole)` | `space(SpaceRole)` | unchanged |
+  | none | `rules` | new |
+  | `button(ButtonVariant)` | `rules.button(ButtonVariant, theme)` | moved; `ButtonStyle` has other fields |
+  | `badge()` | `rules.badge(theme)` | moved; `BadgeStyle` has other fields |
+  | `codeEditor()` | `rules.codeEditor(theme)` | moved; `CodeEditorStyle` has other fields |
+  | `splitPane(WidthClass)` | `rules.splitPane(WidthClass, theme)` | moved; `SplitPaneStyle` has other fields |
+  | `motion` | `rules.motion` | moved; `Motion` has more fields |
+  | `elevation(Dp, Color)` | `rules.elevation(Modifier, Dp, Shape, theme)` | moved; returns a `Modifier`, not an `ElevationStyle` |
+  | `material(ColorRole)` | `rules.material(MaterialRole, theme)` | moved; takes `Thin`, `Regular`, `Thick` or `Chrome` |
+  | `control(ControlKind)`, `progress(Boolean)`, `divider()` | `rules.controls(theme)` | moved into one `ControlsStyle` |
+  | `field()` | `rules.field(theme)` | moved |
+  | `scroll()` | `rules.scroll(theme)` | moved |
+  | `icons()` | `rules.icon(IconRole, theme)` | moved; asked for each icon |
+  | `picker(PickerKind)` | `rules.pickers` | moved |
+  | `overlay(OverlayKind)` | `rules.container(ContainerRole, theme)`, `rules.sheet(WidthClass, theme)`, `rules.overlayMotion(OverlayKind, theme)` | split |
+  | `navigation(NavigationKind)` | `rules.navigation(WidthClass, theme)`, `rules.tabs(theme)` | split |
+
+  The companion objects keep their names and signatures:
+
+  | System | `Companion`, `Light`, `Dark` | `of(isDark)` |
+  |---|---|---|
+  | `Material3DesignSystem` | unchanged | none, as before |
+  | `CupertinoDesignSystem` | unchanged | none, as before |
+  | `FluentDesignSystem` | unchanged | none, as before |
+  | `GnomeDesignSystem` | unchanged | unchanged |
+  | `BreezeDesignSystem` | unchanged | unchanged |
+  | `DeepinDesignSystem` | unchanged | unchanged |
+  | `LiquidGlassDesignSystem` | new | new |
+
+  `cupertino.shape(ShapeRole.Medium)` is called as before. The material is called like this, and a
+  role that names no material of its own is still `cupertino.color(role)`:
+
+  ```kotlin
+  // ext.2
+  cupertino.material(ColorRole.Surface)
+  // ext.3: Thick and Chrome for what Surface and SurfaceContainer were, Thin and Regular for SurfaceVariant
+  cupertino.rules.material(MaterialRole.Thick, SystemTheme(cupertino))
+  ```
+
+  Also gone: `LocalDesignSystem` (now `LocalDesignTheme`), `ElevationStyle`, `ControlKind`,
+  `ControlStyle`, `NavigationKind`, `OverlayStyle`, `OverlayPresentation`, `OverscrollBehaviour`,
+  `PickerKind`, `PickerPresentation`, `PickerStyle`, `SplitHandleStyle` (now `SplitHandle`),
+  `TabIndicator`, `TitleAlignment`, `IconRole.Remove`, `IconRole.Copy`, `IconRole.Paste`,
+  Cupertino's `CupertinoSurface`, `cupertinoInsetSurface`, `cupertinoShadow` and the constants of
+  `CupertinoDesignSystem`, and Fluent's `fluentSurface`.
+
+- **Added.** `ComponentRules` also answers containers, sheets, navigation, tabs, chips, the floating
+  action, messages, fields, pickers, captions, menus and overlay motion, and `ControlWidgets` draws
+  the controls. Liquid Glass is a system of its own, `LiquidGlassDesignSystem`, and is the default
+  on macOS and iOS, in place of Cupertino. The default on the web is Fluent, in place of
+  Material 3.
+- **Changed.** The tokens are the ones compose-rust's renderer draws with. Cupertino's controls are
+  cornered at 10 dp, Fluent's spacing starts at 2 dp, and Material 3 cuts its corners on the
+  expressive ladder. Acrylic is Fluent's material, and Cupertino's glass comes in four thicknesses.
+
+### Window modules (`org.thisisthepy.compose.window`)
+
+- **Change.** A Kotlin/Native macOS window that has drawn nothing for five seconds makes its layer's
+  surfaces exactly its own size. While the size changes they are still rounded up to 256 pixels,
+  so that a drag makes few of them. The layer keeps three, so by calculation a 1440 by 900 window
+  holds 14.8 MB of them in place of 18.0. It takes one frame after each new size, and Skia's GPU
+  cache is emptied at the next rest.
+- **Fix.** A macOS window that closes as the application's loop ends leaves the screen (#491). AppKit
+  fades it out and only the run loop draws the fade, so it stayed for as long as the process went
+  on. An application that runs in `NSApplication.run()` calls the new `MacosApplicationLoop.run()`
+  instead.
+- **Fix.** A Kotlin/Native macOS window reports files dragged over it, leaving it and dropped on it
+  (`FILES_ENTERED`, `FILES_EXITED`, `FILES_DROPPED`), as the other windows do (#489). It took the
+  drop and told nobody. The files are read as file URLs, one for each file.
+- **Fix.** An icon of any size can be given to an X11 window (#493). It is sent at 256 pixels a
+  side at most, where it went to the server at full size for every window, and one of 2048 pixels
+  was longer than a request may be, which ends the process. `X11Window.setIcon(rgba, width,
+  height)` is new on Kotlin/Native; the GraalVM window's call stays as it was.
+
+- **Fix.** On macOS a drag read after its button came up still says the button was held, and a move
+  read after a later press says none was (#483). The scene was told what the system had down when
+  the event was read, so it made a release or a press of its own in the wrong place.
+
+- **Feature.** With `COMPOSE_WINDOW_POINTER_LOG=1` a Kotlin/Native macOS window writes a line on
+  standard error for each mouse event: what AppKit sent, the buttons the system has down, and what
+  the scene was given. It writes places, buttons and times, and no text (dioxus-compose#374).
+
+- **Feature.** A macOS window takes the height of the bar the application draws under the title bar
+  (compose-rust#1302): `WindowConfig.titleBarHeight`, `MacosWindow.setTitleBarHeight(points)` on
+  Kotlin/Native and `NativeWindow.setTitleBarHeight(points)` on GraalVM. The window buttons are
+  centred in it, the caption is that high, and both hold through resizes, a new title or
+  appearance and full screen. The height is held between 28 points and the system's own bar.
+  Without it nothing changes.
+
+- **Fix.** A request to quit a macOS application makes its loop return, so what the application does
+  after the loop is done; AppKit's own answer ends the process inside the loop (compose-rust#1308).
+  It covers the Dock, a logout, a shutdown and Quit (Command-Q) in the application menu. On
+  Kotlin/Native an application that runs in `NSApplication.run()` calls the new
+  `MacosApplicationLoop.install()` first, which also gives it a menu with Hide and Quit, and
+  `quitRequested` tells a quit from a last window closed. On GraalVM `isWindowClosed()` answers true.
+  `installApplicationMenu()` without a name uses the application's.
+- **Fix.** Screen readers on Windows, Linux and macOS hear which option an editable combobox points
+  at. The windows matched the option by the combobox's value, which in an editable one is what was
+  typed; they now follow its id, `AccessibleElement.activeOptionId`. `struct dxc_element` ends in
+  `active_option_id` and is 504 bytes (compose-rust#942).
 - **Fix.** `common` compiles as a module for the JVM alone (#441). `Win32Idc` is internal now, in
   place of the annotation that kept it out of an Objective-C header and that Kotlin accepts in
   common sources only; read a cursor's number from `CursorShape.win32Idc`.
@@ -179,6 +442,12 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Publishing
 
+- **Changed.** `extended/publish-local-all.sh` publishes a version only from the commit tagged with
+  it, because any other build would replace that release in the local repository, or be taken for
+  it, under the same number. `--dev` publishes it as `<version>-dev`. The "Extended publish local"
+  workflow chooses `--dev` by itself then.
+- **Changed.** Pushing a release tag no longer starts the upload to Maven Central. A dispatch that
+  names the tag does.
 - **Fix.** Releases on Maven Central carry Kotlin/JS again (#325). 1.11.1-ext.6 left `js` out
   (`CENTRAL_SKIP_TARGETS`), so a Kotlin/JS consumer of the fork got "No matching variant", and
   the Gradle plugin's 12 JS integration tests failed. The fork is a drop-in for upstream Compose

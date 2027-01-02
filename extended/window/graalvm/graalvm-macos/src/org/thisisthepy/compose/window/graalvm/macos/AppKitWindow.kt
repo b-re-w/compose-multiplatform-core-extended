@@ -14,6 +14,7 @@ import org.graalvm.nativeimage.c.function.CFunctionPointer
 import org.graalvm.word.Pointer
 import org.graalvm.word.WordFactory
 import org.thisisthepy.compose.window.AccessibleElement
+import org.thisisthepy.compose.window.CursorShape
 import org.thisisthepy.compose.window.FieldText
 import org.thisisthepy.compose.window.InternalWindowApi
 import org.thisisthepy.compose.window.NativeViewSlots
@@ -74,6 +75,9 @@ private external fun accessibilitySnapshotNative(out: Pointer?, capacity: Int): 
 @CFunction("dxc_native_set_cursor")
 private external fun setCursorShape(shape: Int)
 
+@CFunction("dxc_native_set_cursor_appkit")
+private external fun setAppKitCursor(cursor: Int)
+
 @CFunction("dxc_native_pump")
 private external fun pumpEvents(seconds: Double)
 
@@ -126,6 +130,9 @@ private external fun windowChrome(
 
 @CFunction("dxc_native_window_title_bar")
 private external fun windowTitleBar(view: Pointer?, out: CFloatPointer?)
+
+@CFunction("dxc_native_window_set_bar_height")
+private external fun setBarHeight(view: Pointer?, points: Float)
 
 @CFunction("dxc_native_set_icon")
 private external fun setIcon(rgba: CCharPointer?, width: Int, height: Int)
@@ -518,6 +525,13 @@ fun takeAccessibilityArgument(): String? {
 fun setPointerShape(shape: Int) = setCursorShape(shape)
 
 /**
+ * Sets the pointer over the window by its CSS keyword (FR-47.1, #301): the `NSCursor`
+ * [CursorShape.appKit] names, or hidden for [CursorShape.None]. What crosses is the
+ * [org.thisisthepy.compose.window.AppKitCursor]'s ordinal.
+ */
+fun setPointerShape(shape: CursorShape) = setAppKitCursor(shape.appKit.ordinal)
+
+/**
  * What the application asked of its window, handed over before the window is made.
  *
  * Sizes are in points, which is what the window measures its content in.
@@ -553,6 +567,13 @@ fun configureNativeWindowChrome(
     if (titleHidden) 1 else 0,
     if (unifiedToolbar) 1 else 0,
 )
+
+/**
+ * Centres the window buttons in a bar of [points] and makes [measureCaption] report that height, or
+ * gives both back to the system for null. Held between 28 points and the system's own bar. A
+ * window that keeps the system's title bar ignores it.
+ */
+fun NativeWindow.setTitleBarHeight(points: Float?) = setBarHeight(WordFactory.pointer(view), points ?: 0f)
 
 /**
  * What the title bar's size is worked out from, as the window reports it, in points.
@@ -665,9 +686,13 @@ internal fun idleSoakBreakdown(elapsedS: Int, isEnd: Boolean) =
  *
  * Without one, the shortcuts a reader expects do nothing: command-Q does not quit and
  * command-C does not copy. The items are the system's own actions and are sent to
- * whatever holds focus, so no window is asked to implement them.
+ * whatever holds focus, so no window is asked to implement them. Quit is the exception: it makes
+ * [isWindowClosed] answer true, as a quit from the Dock or a logout does, so the renderer's loop
+ * returns and what the application does after it is done.
+ *
+ * An empty [name] is the application's own, the one the Dock shows.
  */
-fun installApplicationMenu(name: String) {
+fun installApplicationMenu(name: String = "") {
     val holder = CTypeConversion.toCString(name)
     try {
         installMenu(holder.get())
@@ -834,6 +859,12 @@ private external fun nativePopupMenu(
 
 @CFunction("dxc_native_popup_menu_close")
 private external fun nativePopupMenuClose()
+
+@CFunction("dxc_native_window_start_move")
+private external fun nativeStartMove(view: Pointer?): Int
+
+/** Makes the press held on this window a press on its title bar. False when none is held. */
+internal fun NativeWindow.startMove(): Boolean = nativeStartMove(WordFactory.pointer(view)) != 0
 
 @CFunction("dxc_native_context_menu")
 private external fun nativeContextMenu(view: Pointer?, items: CCharPointer?): Int

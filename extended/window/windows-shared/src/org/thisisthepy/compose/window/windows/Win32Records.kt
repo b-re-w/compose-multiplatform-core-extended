@@ -81,6 +81,9 @@ object Win32Records {
         record.range_value = element.rangeValue ?: 0f
         writeText(fittedBytes(element.value.orEmpty(), VALUE_BYTES), record.value)
         writeText(labelBytes(element.hint.orEmpty()), record.hint)
+        record.active_option_id = element.activeOptionId
+        record.row_count = element.rowCount
+        record.row_index = element.rowIndex
     }
 
     /**

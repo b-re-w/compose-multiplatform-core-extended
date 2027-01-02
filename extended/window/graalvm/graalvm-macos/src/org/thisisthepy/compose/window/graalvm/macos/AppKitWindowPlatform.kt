@@ -87,6 +87,7 @@ class AppKitWindowPlatform : WindowPlatform {
         // window would come up beside it or beside the one an application gave.
         setTextMenu(null)
         val opened = openNativeWindow(config.title, config.width, config.height) ?: return false
+        config.titleBarHeight?.let(opened::setTitleBarHeight)
         window = opened
         this.listener = listener
         closeAnswered = false
@@ -266,6 +267,8 @@ class AppKitWindowPlatform : WindowPlatform {
         val chosen = current.showContextMenu(packMenu(items))
         listener?.onContextMenuChosen(chosen)
     }
+
+    override fun startMove(): Boolean = window?.startMove() ?: false
 
     /**
      * The strip the system's buttons sit in and the radius of the window's corners, measured

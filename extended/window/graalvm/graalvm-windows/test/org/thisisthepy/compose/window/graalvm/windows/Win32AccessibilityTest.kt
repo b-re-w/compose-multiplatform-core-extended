@@ -46,11 +46,12 @@ class Win32AccessibilityTest {
                     id = 9, parentId = 7, value = "50%",
                     states = AccessibleState.ENABLED or AccessibleState.FOCUSED,
                     actions = AccessibleAction.SET_VALUE,
-                    rangeMin = 0f, rangeMax = 100f, rangeValue = 50f,
+                    rangeMin = 0f, rangeMax = 100f, rangeValue = 50f, activeOptionId = 12,
+                    rowCount = 1_000, rowIndex = 500,
                 ),
             ),
         )
-        assertEquals(2 * 500, bytes.size)
+        assertEquals(2 * 512, bytes.size)
         val buffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
         assertEquals(ElementRole.BUTTON, buffer.getInt(0))
         assertEquals(3f, buffer.getFloat(12))
@@ -59,7 +60,8 @@ class Win32AccessibilityTest {
         assertEquals(-1, buffer.getInt(120))
         assertEquals(ELEMENT_HAS_HINT, buffer.getInt(132))
         assertEquals("Saves", text(bytes, 404, 96))
-        val at = 500
+        assertEquals(-1, buffer.getInt(500))
+        val at = 512
         assertEquals(ElementRole.SLIDER, buffer.getInt(at))
         assertEquals(9, buffer.getInt(at + 116))
         assertEquals(7, buffer.getInt(at + 120))
@@ -71,12 +73,15 @@ class Win32AccessibilityTest {
         assertEquals(50f, buffer.getFloat(at + 144))
         assertEquals("50%", text(bytes, at + 148, 256))
         assertEquals("", text(bytes, at + 404, 96))
+        assertEquals(12, buffer.getInt(at + 500))
+        assertEquals(1_000 to 500, buffer.getInt(at + 504) to buffer.getInt(at + 508))
+        assertEquals(-1 to -1, buffer.getInt(504) to buffer.getInt(508), "the button is in no collection")
     }
 
     @Test
     fun nfr8_at_most_256_elements_cross() {
         val many = List(300) { AccessibleElement(ElementRole.TEXT, 0f, 0f, 1f, 1f, "t$it", id = it) }
-        assertEquals(256 * 500, encodeWin32Elements(many).size)
+        assertEquals(256 * 512, encodeWin32Elements(many).size)
     }
 
     @Test

@@ -83,8 +83,8 @@ enum class ButtonVariant { Filled, Tonal, Outlined, Text, Operator, Neutral, Neu
 /**
  * Which design system an implementation is.
  *
- * Six, because that is how many the adaptive theme can pick: one per platform look it
- * follows, plus the Linux fallback.
+ * Apple has two entries because both of its languages are in use: Cupertino is the flat one
+ * and LiquidGlass is what macOS 26 and iOS 26 draw.
  */
 enum class DesignSystemId {
     Material3,
@@ -93,16 +93,8 @@ enum class DesignSystemId {
     Gnome,
     Breeze,
     Deepin,
+    LiquidGlass,
 }
-
-/**
- * The small interactive controls, which differ by more than colour between systems.
- *
- * A Material checkbox is a filled square that draws a tick, a Cupertino one is a circle,
- * and a Fluent one is a square with a lighter top edge. None of that belongs in a widget,
- * so the widget names the kind and the design system answers with the rest.
- */
-enum class ControlKind { Checkbox, RadioButton, Switch, Slider }
 
 /**
  * Where a badge goes relative to the thing it marks.
@@ -132,44 +124,40 @@ enum class SplitPanePresentation { SideBySide, Overlay, Stacked }
  */
 enum class UnderlineShape { Wavy, Straight, Dotted }
 
-/**
- * How a value is chosen, which is the part of a picker that is not a matter of styling.
- *
- * The three systems are not the same control painted differently: a Material date is
- * picked from a calendar grid or typed, a Cupertino one is scrolled on a wheel, a Fluent
- * one drops a calendar flyout. A design system answers with the arrangement it uses and
- * the renderer implements the closed set, so a widget never asks for a wheel.
- */
-enum class PickerPresentation { CalendarGrid, Wheel, Flyout, Dial, Menu, ComboBox }
-
-/** Which picker is being presented. */
-enum class PickerKind { Date, Time, Choice }
-
-/** The things that appear over the rest of the screen rather than in it. */
-enum class OverlayKind { Dialog, Menu, Tooltip }
+/** How bad a diagnostic is. */
+enum class Severity { Error, Warning, Information, Hint }
 
 /**
- * How an overlay arrives and where it sits.
- *
- * A dialog is centred with a scrim on Material and on Fluent, and rises as a sheet on
- * iOS. A menu is a dropdown, a popover or a flyout depending on who is asking.
+ * How long a transition takes, by what it means rather than in milliseconds. [Instant] is no
+ * motion at all, which is also what a reader who asked for reduced motion gets.
  */
-enum class OverlayPresentation { CenteredModal, Sheet, Popover, Flyout, Dropdown }
+enum class MotionRole { Instant, Quick, Standard, Slow, Emphasized }
 
-/** The navigation surfaces, which differ in shape and in where the title sits. */
-enum class NavigationKind { Tabs, TopAppBar }
+/**
+ * How much of what is behind a surface shows through it, from most to least, and [Chrome] for
+ * the bars of a window. A system without translucent materials answers with opaque fills that
+ * keep the same order.
+ */
+enum class MaterialRole { Thin, Regular, Thick, Chrome }
 
-/** How a tab strip marks the selected tab. */
-enum class TabIndicator { Underline, Segmented, Pivot }
+/** How tall a window's own title bar is: the system's full height, or a plain compact one. */
+enum class TitleBar { Normal, Simple }
 
-/** Where a bar puts its title. Material puts it at the start, Cupertino centres it. */
-enum class TitleAlignment { Start, Center }
+/**
+ * Where an application runs, as far as a design system's answer depends on it.
+ *
+ * Linux has three entries because the desktops there follow three different languages.
+ */
+enum class HostPlatform { Android, MacOs, Ios, Windows, LinuxGnome, LinuxKde, LinuxOther, Web, Unknown }
 
-/** What a list does when it is dragged past its end. */
-enum class OverscrollBehaviour { Stretch, RubberBand, None }
-
-/** A closed set of icon meanings, so no system icon name ever crosses the boundary. */
+/** A closed set of icon meanings, so no system icon name is ever asked for. */
 enum class IconRole {
-    Back, Forward, Close, Search, Add, Remove, Delete, Edit, Share, More,
-    Settings, Check, Warning, Error, Info, Refresh, Copy, Paste, Menu, Send,
+    Back, Forward, Close, Search, Add, Check, Settings, More, Home, List, Inbox, Menu, History,
+    Send, Mic, Image, Video, Library, Sidebar, Compose, Collapse, Lock, Favorite, Book, Play,
+    Shuffle, ExpandMore, Person, Clock, Tune, Chat, Star, Bag, Bell, Share, Language,
+    CompactOverlay, Calculator, Refresh, Delete, AttachFile, CalendarToday, Call, Camera,
+    Download, Edit, Event, Error, FastForward, FavoriteOff, Folder, Help, Info, LocationOn,
+    LockOpen, Mail, NotificationsOff, Pause, Payment, Phone, Print, Rewind, SkipNext,
+    SkipPrevious, StarHalf, StarOff, Stop, Upload, Visibility, VisibilityOff, VolumeDown,
+    VolumeMute, VolumeOff, VolumeUp, Warning, MoreVert, AccountCircle,
 }

@@ -53,6 +53,7 @@ enum {
     DXC_UIA_RANGE_VALUE = 1 << 3,
     DXC_UIA_SELECTION_ITEM = 1 << 4,
     DXC_UIA_EXPAND_COLLAPSE = 1 << 5,
+    DXC_UIA_GRID = 1 << 6,
 };
 
 // UIA's ToggleState and ExpandCollapseState numbers, so the rules below need no SDK header.
@@ -74,7 +75,8 @@ enum {
  * "invoke" for a checkbox, and Narrator reads a checkbox's state from Toggle. A ranged control
  * is a range and not a text value, and anything with a value, an editable text or a way to set
  * one is a value. Something chosen from a set (selected now, or a tab, a radio button, a list
- * item or a tree row) is a selection item, and something that opens and closes says so.
+ * item or a tree row) is a selection item, and something that opens and closes says so. A list
+ * that says how many rows it has is a grid of one column, which is where a reader finds the count.
  */
 static inline int32_t dxc_uia_patterns(const struct dxc_element *el) {
     int32_t patterns = 0;
@@ -95,6 +97,7 @@ static inline int32_t dxc_uia_patterns(const struct dxc_element *el) {
         patterns |= DXC_UIA_SELECTION_ITEM;
     }
     if (el->states & DXC_STATE_EXPANDABLE) patterns |= DXC_UIA_EXPAND_COLLAPSE;
+    if (el->role == DXC_ROLE_LIST && el->row_count >= 0) patterns |= DXC_UIA_GRID;
     return patterns;
 }
 
@@ -193,6 +196,39 @@ static inline void dxc_uia_link(const struct dxc_element *elements, int32_t coun
     }
 }
 
+/** The element at an index of the tree [context] stands for, wherever the caller keeps it. */
+typedef const struct dxc_element *(*dxc_uia_element_at)(const void *context, int32_t index);
+
+/** The nearest element around [index] that says how many rows it has, or -1. */
+static inline int32_t dxc_uia_collection(dxc_uia_element_at at, const void *context,
+                                         const struct dxc_uia_links *links, int32_t index) {
+    int32_t around = links[index].parent;
+    while (around >= 0 && at(context, around)->row_count < 0) around = links[around].parent;
+    return around;
+}
+
+/**
+ * How many rows the collection has that the item at [index] is a row of, or -1 for an element
+ * that is no row, or whose collection does not say or is shorter. The same rule as common's
+ * rowSetSizes.
+ */
+static inline int32_t dxc_uia_set_size(dxc_uia_element_at at, const void *context,
+                                       const struct dxc_uia_links *links, int32_t index) {
+    int32_t row = at(context, index)->row_index;
+    int32_t collection = row < 0 ? -1 : dxc_uia_collection(at, context, links, index);
+    if (collection < 0 || row >= at(context, collection)->row_count) return -1;
+    return at(context, collection)->row_count;
+}
+
+/** The element that is row [row] of the collection at [collection], or -1 while it is not built. */
+static inline int32_t dxc_uia_row(dxc_uia_element_at at, const void *context, const struct dxc_uia_links *links,
+                                  int32_t count, int32_t collection, int32_t row) {
+    for (int32_t i = 0; i < count; i++) {
+        if (at(context, i)->row_index == row && dxc_uia_collection(at, context, links, i) == collection) return i;
+    }
+    return -1;
+}
+
 /** The first element directly in the window, or -1. */
 static inline int32_t dxc_uia_first_root(const struct dxc_uia_links *links, int32_t count) {
     for (int32_t i = 0; i < count; i++) {
@@ -231,21 +267,16 @@ static inline int32_t dxc_uia_hit(const struct dxc_element *elements, int32_t co
 
 /**
  * The option the combobox at [combobox] points at while focus stays in it (#419), or -1: the
- * list item whose label is the combobox's value, a selected one first where several are, else
- * the first. The same rule as common's activeOptionIndex.
+ * list item with the id it gives. The same rule as common's activeOptionIndex.
  */
 static inline int32_t dxc_uia_active_option(const struct dxc_element *elements, int32_t count, int32_t combobox) {
     if (combobox < 0 || combobox >= count) return -1;
     const struct dxc_element *box = &elements[combobox];
-    if (box->role != DXC_ROLE_COMBO_BOX || !(box->flags & DXC_ELEMENT_HAS_VALUE) || box->value[0] == 0) return -1;
-    int32_t first = -1;
+    if (box->role != DXC_ROLE_COMBO_BOX || box->active_option_id < 0) return -1;
     for (int32_t i = 0; i < count; i++) {
-        const struct dxc_element *el = &elements[i];
-        if (el->role != DXC_ROLE_LIST_ITEM || strncmp(el->label, box->value, sizeof el->label) != 0) continue;
-        if (el->states & DXC_STATE_SELECTED) return i;
-        if (first < 0) first = i;
+        if (elements[i].role == DXC_ROLE_LIST_ITEM && elements[i].id == box->active_option_id) return i;
     }
-    return first;
+    return -1;
 }
 
 #endif

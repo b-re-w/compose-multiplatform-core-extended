@@ -1,6 +1,5 @@
 package org.thisisthepy.compose.deepin
 
-import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
@@ -11,15 +10,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.thisisthepy.compose.designsystem.BadgePlacement
-import org.thisisthepy.compose.designsystem.BadgeStyle
-import org.thisisthepy.compose.designsystem.ButtonStyle
-import org.thisisthepy.compose.designsystem.ButtonVariant
 import org.thisisthepy.compose.designsystem.ColorRole
+import org.thisisthepy.compose.designsystem.ComponentRules
 import org.thisisthepy.compose.designsystem.DesignSystem
 import org.thisisthepy.compose.designsystem.DesignSystemId
-import org.thisisthepy.compose.designsystem.ElevationStyle
-import org.thisisthepy.compose.designsystem.Motion
 import org.thisisthepy.compose.designsystem.ShapeRole
 import org.thisisthepy.compose.designsystem.SpaceRole
 import org.thisisthepy.compose.designsystem.TypeRole
@@ -58,6 +52,8 @@ class DeepinDesignSystem private constructor(
 
     override val id: DesignSystemId = DesignSystemId.Deepin
 
+    override val rules: ComponentRules get() = DeepinRules
+
     override fun color(role: ColorRole): Color = if (isDark) darkColor(role) else lightColor(role)
 
     private fun lightColor(role: ColorRole): Color = when (role) {
@@ -94,7 +90,7 @@ class DeepinDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> Color(0xFF79501E)
         ColorRole.TertiaryContainer -> Color(0xFFEBE6F8)
         ColorRole.OnTertiaryContainer -> Color(0xFF3D2D6B)
-        // Code colours: the same values the renderer's token table holds.
+        // Code colours: the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword -> Color(0xFF006BD5)
         ColorRole.SyntaxString -> Color(0xFF7758D3)
         ColorRole.SyntaxComment -> Color(0xFF5A5A5A)
@@ -152,7 +148,7 @@ class DeepinDesignSystem private constructor(
         ColorRole.OnSecondaryContainer -> Color(0xFFFFDCB1)
         ColorRole.TertiaryContainer -> Color(0xFF343042)
         ColorRole.OnTertiaryContainer -> Color(0xFFCFC4F1)
-        // Code colours: the same values the renderer's token table holds.
+        // Code colours: the same values compose-rust's token table holds.
         ColorRole.SyntaxKeyword -> Color(0xFF3BA2FF)
         ColorRole.SyntaxString -> Color(0xFF9F8AE3)
         ColorRole.SyntaxComment -> Color(0xFFB4B4B4)
@@ -268,156 +264,6 @@ class DeepinDesignSystem private constructor(
         SpaceRole.Xl -> 30.dp
         SpaceRole.Xxl -> 40.dp
     }
-
-    /**
-     * Depth here is a wide, soft shadow, spread further than the dp asked for, plus
-     * a small lightening of the surface itself so a raised layer separates even where a
-     * shadow is hard to see. No border: a hairline would fight the large radii.
-     */
-    override fun elevation(elevation: Dp, base: Color): ElevationStyle = ElevationStyle(
-        surface = lift(base, elevation),
-        shadowElevation = elevation * 1.6f,
-        shadowColor = if (isDark) Color(0x99000000) else Color(0x2E2E2E2E),
-    )
-
-    /**
-     * Mixes [base] towards the scheme's lifting colour in proportion to [elevation], so a
-     * card at 8dp sits visibly above one at 2dp even before its shadow is drawn. Capped
-     * at 24dp, past which further raising would wash the surface out.
-     */
-    private fun lift(base: Color, elevation: Dp): Color {
-        val amount = (elevation.value / 24f).coerceIn(0f, 1f) * 0.08f
-        val towards = Color(0xFFFFFFFF)
-        return Color(
-            red = base.red + (towards.red - base.red) * amount,
-            green = base.green + (towards.green - base.green) * amount,
-            blue = base.blue + (towards.blue - base.blue) * amount,
-            alpha = base.alpha,
-        )
-    }
-
-    /**
-     * A filled button is a rounded slab of brand blue with no border. The tonal one is a
-     * plain grey fill, a step off whatever it sits on, and the outlined one keeps a soft
-     * grey line.
-     */
-    override fun button(variant: ButtonVariant): ButtonStyle {
-        val accent = color(ColorRole.Primary)
-        val onAccent = color(ColorRole.OnPrimary)
-        val tonal = if (isDark) Color(0xFF3A3A3A) else Color(0xFFE6E6E6)
-        val tonalPressed = if (isDark) Color(0xFF474747) else Color(0xFFD5D5D5)
-        val onTonal = color(ColorRole.OnSurface)
-        return when (variant) {
-            ButtonVariant.Filled -> ButtonStyle(
-                container = accent,
-                content = onAccent,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = if (isDark) Color(0xFF1F8AE8) else Color(0xFF0068CC),
-                pressedContent = onAccent,
-                pressedBorder = null,
-                ripple = false,
-            )
-            ButtonVariant.Tonal -> ButtonStyle(
-                container = tonal,
-                content = onTonal,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = tonalPressed,
-                pressedContent = onTonal,
-                pressedBorder = null,
-                ripple = false,
-            )
-            ButtonVariant.Operator -> ButtonStyle(
-                container = tonal,
-                content = accent,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = tonalPressed,
-                pressedContent = accent,
-                pressedBorder = null,
-                ripple = false,
-            )
-            // Deepin's calculator draws digits and function keys in the same grey, so both
-            // neutral tiers are the plain grey fill a tonal button is.
-            ButtonVariant.Neutral, ButtonVariant.NeutralSecondary -> ButtonStyle(
-                container = tonal,
-                content = onTonal,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = tonalPressed,
-                pressedContent = onTonal,
-                pressedBorder = null,
-                ripple = false,
-            )
-            ButtonVariant.Outlined -> ButtonStyle(
-                container = Color.Transparent,
-                content = onTonal,
-                border = color(ColorRole.Outline),
-                borderWidth = 1.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = tonal,
-                pressedContent = onTonal,
-                pressedBorder = accent,
-                ripple = false,
-            )
-            ButtonVariant.Text -> ButtonStyle(
-                container = Color.Transparent,
-                content = accent,
-                border = null,
-                borderWidth = 0.dp,
-                shape = ShapeRole.Medium,
-                pressedContainer = tonal,
-                pressedContent = accent,
-                pressedBorder = null,
-                ripple = false,
-            )
-        }
-    }
-
-    /**
-     * The slowest and softest of the three, to match the rounded shapes: a long ease out
-     * on press, a slightly shorter one on release.
-     */
-    override val motion: Motion = Motion(
-        pressMillis = 250,
-        releaseMillis = 200,
-        easing = CubicBezierEasing(0.2f, 0.0f, 0.2f, 1.0f),
-    )
-
-    /** DTK's splitter: a faint line and a grey sidebar sunk into the white window. */
-    override fun splitPane(width: org.thisisthepy.compose.designsystem.WidthClass): org.thisisthepy.compose.designsystem.SplitPaneStyle =
-        super.splitPane(width).copy(
-            defaultWidth = 240.dp,
-            minWidth = 180.dp,
-            keyStep = 10.dp,
-            sideBackground = color(ColorRole.SurfaceContainer),
-        )
-
-    /** DTK's badge: a capsule over the corner, cut at 99, ringed in the page colour. */
-    override fun badge(): BadgeStyle = BadgeStyle(
-        placement = BadgePlacement.Overlap,
-        maxCount = 99,
-        container = color(ColorRole.Error),
-        content = color(ColorRole.OnError),
-        height = 18.dp,
-        dotSize = 8.dp,
-        horizontalPadding = 5.dp,
-        shape = ShapeRole.Full,
-        labelSize = 11.sp,
-        ring = color(ColorRole.Surface),
-        ringWidth = 1.5.dp,
-    )
-
-    /** The deepin editor: a faint rule beside the gutter and an accent wash on the current line. */
-    override fun codeEditor(): org.thisisthepy.compose.designsystem.CodeEditorStyle = super.codeEditor().copy(
-        gutterDivider = color(ColorRole.OutlineVariant).copy(alpha = 0.6f),
-        currentLine = color(ColorRole.Primary).copy(alpha = 0.08f),
-    )
 
     companion object {
         val Light: DeepinDesignSystem = DeepinDesignSystem(isDark = false)
