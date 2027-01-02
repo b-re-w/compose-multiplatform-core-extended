@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
@@ -213,7 +214,7 @@ internal class ParagraphLayouter(
     }
 
     fun setDrawStyle(drawStyle: DrawStyle?) {
-        if (builder.drawStyle != drawStyle) {
+        if (!builder.drawStyle.sameValueAs(drawStyle)) {
             builder.drawStyle = drawStyle
             invalidateParagraph(onlyForeground = true)
         }
@@ -260,6 +261,10 @@ internal class ParagraphLayouter(
 
 private fun Shadow?.sameValueAs(other: Shadow?) =
     (this ?: Shadow.None) == (other ?: Shadow.None)
+
+// A text with no draw style is filled, and the text nodes draw it with Fill.
+private fun DrawStyle?.sameValueAs(other: DrawStyle?) =
+    (this ?: Fill) == (other ?: Fill)
 
 private fun TextDecoration?.sameValueAs(other: TextDecoration?) =
     (this ?: TextDecoration.None) == (other ?: TextDecoration.None)
