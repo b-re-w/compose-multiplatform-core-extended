@@ -110,6 +110,16 @@ class FieldTextTest {
     }
 
     @Test
+    fun a_window_closed_while_composing_leaves_nothing_marked() {
+        open()
+        send(compose("ㅎ"))
+        val ended = platform.endedCompositions
+        host.close()
+        assertEquals(ended + 1, platform.endedCompositions)
+        assertEquals(null, platform.fieldTexts.last())
+    }
+
+    @Test
     fun a_field_that_refuses_the_text_is_told_again_as_it_is() {
         open { BasicTextField(value = value, onValueChange = {}, modifier = Modifier.size(180.dp, 80.dp)) }
         val before = platform.fieldTexts.size

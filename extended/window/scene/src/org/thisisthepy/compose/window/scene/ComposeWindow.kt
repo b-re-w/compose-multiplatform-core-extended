@@ -520,6 +520,7 @@ class ComposeWindowHost(
         surface?.setResizePainter(null)
         scene?.close()
         // While the platform can still be told: its input method may outlive this window.
+        if (textInput.isComposing) platform.endComposition()
         textInput.end()
         recomposer?.close()
         recomposer = null
