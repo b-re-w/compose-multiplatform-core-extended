@@ -273,12 +273,18 @@ class NativeViewSameFrameTest {
                 println("$label: $why; skipped")
                 return
             }
+            // The stream says it has started before it hands over a picture, and a busy machine
+            // takes longer over the first one than the time at rest that is looked at here.
+            val asked = kotlin.time.TimeSource.Monotonic.markNow()
+            while (screen.seen == 0 && asked.elapsedNow().inWholeMilliseconds < 5000) spin(0.01)
+            val waited = asked.elapsedNow().inWholeMilliseconds
             spin(0.4)
             val rest = screen.pictures.toList()
             screen.pictures.clear()
             assertTrue(
                 rest.isNotEmpty() && rest.all { it == 0 },
-                "standing still, the view sits between the two bars: $rest (columns: ${screen.lastColumn})",
+                "standing still, the view sits between the two bars: $rest (columns: ${screen.lastColumn}; " +
+                    "${screen.seen} pictures, the first after $waited ms; samples by status: ${screen.statuses})",
             )
 
             move(true)
@@ -314,6 +320,13 @@ class NativeViewSameFrameTest {
         /** For each picture, the view's distance below the drawing in pixels (negative: above). */
         val pictures = ArrayList<Int>()
         var lastColumn = ""
+
+        /** How many pictures were read, whatever was in them. */
+        var seen = 0
+            private set
+
+        /** How many samples came with each status, pictures or not, for a failure message. */
+        val statuses = LinkedHashMap<Long?, Int>()
         private var stream: SCStream? = null
         private var scale = 1.0
 
@@ -397,6 +410,7 @@ class NativeViewSameFrameTest {
             val attachments = CMSampleBufferGetSampleAttachmentsArray(sample, false)
                 ?.let { interpretObjCPointerOrNull<NSArray>(it.rawValue) }
             val status = (attachments?.takeIf { it.count > 0uL }?.objectAtIndex(0uL) as? NSDictionary)?.objectForKey(SCStreamFrameInfoStatus) as? NSNumber
+            statuses[status?.longValue] = (statuses[status?.longValue] ?: 0) + 1
             if (status?.longValue != SCFrameStatus.SCFrameStatusComplete.value) return
             val buffer = CMSampleBufferGetImageBuffer(sample) ?: return
             CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
@@ -415,6 +429,7 @@ class NativeViewSameFrameTest {
                 }
                 val column = Column(cells)
                 lastColumn = column.runs()
+                seen++
                 column.gaps()?.let { (above, below) -> pictures += above - below }
             } finally {
                 CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
