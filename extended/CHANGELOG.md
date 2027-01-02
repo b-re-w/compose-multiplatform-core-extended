@@ -25,6 +25,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Added.** `SceneSemantics.updateForReader` describes a scene only while a reader listens, for a window
   that is not run by `ComposeWindowHost`. A Windows window says whether it has one
   (`Win32NativeWindow.accessibilityActive`): something asked UI Automation for its tree.
+- **Added.** `SceneSemantics.describedNodes` counts the nodes described for a reader, for a check of what
+  accessibility costs a window.
 - **Fixed.** While no reader listened, the scene kept the tree of every popup that had closed and the id
   of every layout node that had moved. It keeps neither.
 - **Fixed.** What a reader is told of some controls. A field is no longer named by what is typed in it. A

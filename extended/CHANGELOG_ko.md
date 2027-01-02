@@ -22,6 +22,8 @@
 - **추가.** `ComposeWindowHost` 로 돌지 않는 창을 위해 `SceneSemantics.updateForReader` 가 생겼습니다. 화면
   낭독기가 듣는 동안에만 장면을 설명합니다. Windows 창은 UI Automation 으로 트리를 물은 것이 있는지를
   `Win32NativeWindow.accessibilityActive` 로 알립니다.
+- **추가.** `SceneSemantics.describedNodes` 가 화면 낭독기를 위해 설명한 노드의 수를 셉니다. 접근성이 창에 드는
+  비용을 확인하는 데 씁니다.
 - **수정.** 듣는 낭독기가 없는 동안 장면이 닫힌 팝업의 트리와 움직인 레이아웃 노드의 id 를 모두 붙들고
   있었습니다. 이제 둘 다 붙들지 않습니다.
 - **수정.** 몇몇 컨트롤이 낭독기에 알려지는 내용이 바르게 되었습니다. 필드의 이름으로 그 안에 친 글자를 쓰지

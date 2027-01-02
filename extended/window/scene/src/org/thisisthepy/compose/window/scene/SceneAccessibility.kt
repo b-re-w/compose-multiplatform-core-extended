@@ -47,6 +47,13 @@ class SceneSemantics(
     /** The id of every node described, while a test is counting; null otherwise. */
     internal var describedLog: MutableList<Int>? = null
 
+    /**
+     * How many nodes [update] has described since this began, for a program that checks what its
+     * accessibility costs. A node described twice counts twice, and one with nothing to say counts.
+     */
+    public var describedNodes: Long = 0
+        private set
+
     /** Whether anything a reader is told can have changed since the last [update]. */
     val changed: Boolean get() = gone.isNotEmpty() || trees.values.any { it.stale || it.moved.isNotEmpty() }
 
@@ -272,6 +279,7 @@ class SceneSemantics(
 
         private fun redescribe(node: SemanticsNode, parentId: Int, density: Float, changed: MutableList<AccessibleElement>): AccessibleElement? {
             describedLog?.add(node.id)
+            describedNodes++
             val before = kept[node.id]?.element
             // What a node is depends on semantics alone, and those have not changed: a name that
             // holds controls is still a group.
@@ -286,6 +294,7 @@ class SceneSemantics(
         private fun describeAll(density: Float, changed: MutableList<AccessibleElement>, removed: MutableList<Int>) {
             val before = kept
             kept = described(owner, density, describedLog)
+            describedNodes += kept.size
             for ((id, k) in kept) k.element?.let { if (it != before[id]?.element) changed += it }
             for ((id, k) in before) if (k.element != null && kept[id]?.element == null) removed += id
             stale = false

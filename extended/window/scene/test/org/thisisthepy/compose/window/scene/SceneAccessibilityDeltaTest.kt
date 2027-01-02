@@ -80,6 +80,32 @@ class SceneAccessibilityDeltaTest {
     }
 
     @Test
+    fun nfr9_the_count_of_described_nodes_is_what_was_described() {
+        val platform = FakePlatform().apply { listening = true }
+        val x = mutableStateOf(0)
+        val label = mutableStateOf("Send")
+        val host = opened(platform) {
+            Column {
+                BasicText(label.value)
+                Box(Modifier.offset { IntOffset(x.value, 0) }.size(40.dp).semantics { contentDescription = "Moved" })
+            }
+        }
+        for (change in listOf({}, { x.value = 30 }, { label.value = "Sent" })) {
+            val before = host.describedNodes
+            change()
+            host.settle()
+            assertEquals(host.takeDescribedIds().size.toLong(), host.describedNodes - before)
+        }
+        platform.listening = false
+        host.settle()
+        val before = host.describedNodes
+        label.value = "Unheard"
+        host.settle()
+        assertEquals(before, host.describedNodes, "nobody listened and something was described")
+        host.close()
+    }
+
+    @Test
     fun nfr9_a_changed_label_reaches_the_platform_as_that_one_element() {
         val platform = FakePlatform().apply { listening = true }
         val label = mutableStateOf("Send")
