@@ -420,6 +420,8 @@ struct DxcWin {
     int32_t a11y_count;
     int a11y_dirty;
     int a11y_update_posted;
+    // Set once something asked UI Automation for this window's tree (dxc_native_accessibility_active).
+    int a11y_asked;
     DxcRootProvider *root_provider;
     // The new values readers set, oldest first, one per SET_VALUE event not yet read.
     char *a11y_arguments[DXC_A11Y_ARGUMENTS];
@@ -5024,6 +5026,7 @@ static LRESULT dxc_window_message(HWND window, UINT message, WPARAM wparam, LPAR
         // provider, which holds whatever the scene last pushed.
         if ((LONG)lparam == UiaRootObjectId) {
             DxcRootProvider *root = dxc_ensure_root_provider(window);
+            dxc_w->a11y_asked = 1;
             if (root != NULL) {
                 // A push whose update is already posted is left for it, so what changed is
                 // announced when it arrives rather than taken in silently here.
@@ -7247,11 +7250,21 @@ void dxc_native_window_chrome(
     (void)unified_toolbar;
 }
 
-// macOS only, like the two above: the accessibility bridge's calls. No reader is listening
-// through them here, and there is no value waiting.
+/**
+ * Whether the selected window has a reader: something asked UI Automation for its tree. Until
+ * then the scene describes nothing. The first answer is therefore a window with nothing in it;
+ * the message that asked ends the wait in dxc_native_pump, the scene describes itself in that
+ * turn, and the structure changed event of that push has the reader look again.
+ *
+ * It stays set for the window's life. UI Automation does not say when the last client let go,
+ * and UiaClientsAreListening answers for event handlers only: a client that reads the tree
+ * without one would be given what the window showed when it first asked.
+ */
 int32_t dxc_native_accessibility_active(void) {
-    return 0;
+    return dxc_w->a11y_asked;
 }
+
+// macOS only, like the two before it: the bridge's own view of its tree.
 
 int32_t dxc_native_accessibility_snapshot(char *out, int32_t capacity) {
     (void)out;

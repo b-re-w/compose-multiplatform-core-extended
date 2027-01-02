@@ -326,8 +326,8 @@ class SceneAccessibilityTest {
     @Test
     fun declared_element_roles_override_inferred_scene_roles() {
         val roleKey = androidx.compose.ui.semantics.SemanticsPropertyKey<Int>("TestDeclaredRole")
-        val previous = SceneDeclaredElementRoles.of
-        SceneDeclaredElementRoles.of = { config -> config.getOrNull(roleKey) }
+        val previous = SceneDeclaredElements.of
+        SceneDeclaredElements.of = { config -> config.getOrNull(roleKey)?.let { DeclaredElement(role = it) } }
         try {
             val platform = FakePlatform().apply { listening = true }
             val host = opened(platform) {
@@ -355,22 +355,22 @@ class SceneAccessibilityTest {
             assertEquals(ElementRole.GROUP, elements.single { it.label == "Card" }.role)
             host.close()
         } finally {
-            SceneDeclaredElementRoles.of = previous
+            SceneDeclaredElements.of = previous
         }
     }
 
     @Test
-    fun a_role_compose_names_wins_over_a_declared_one_and_without_one_a_labelled_container_reads_as_text() {
+    fun a_declared_role_wins_over_one_compose_names_and_without_one_a_labelled_container_reads_as_text() {
         val roleKey = androidx.compose.ui.semantics.SemanticsPropertyKey<Int>("TestDeclaredRole")
-        val previous = SceneDeclaredElementRoles.of
-        SceneDeclaredElementRoles.of = { config -> config.getOrNull(roleKey) }
+        val previous = SceneDeclaredElements.of
+        SceneDeclaredElements.of = { config -> config.getOrNull(roleKey)?.let { DeclaredElement(role = it) } }
         try {
             val platform = FakePlatform().apply { listening = true }
             val host = opened(platform) {
                 Column {
                     Box(
                         Modifier.size(80.dp, 30.dp)
-                            .semantics { contentDescription = "Trust"; this[roleKey] = ElementRole.GROUP }
+                            .semantics { contentDescription = "Trust"; this[roleKey] = ElementRole.OUTLINE_ROW }
                             .clickable(role = Role.Button) {},
                     )
                     Box(Modifier.size(80.dp, 30.dp).semantics { contentDescription = "Trust this folder?" })
@@ -378,11 +378,143 @@ class SceneAccessibilityTest {
             }
             repeat(3) { host.turn(0) }
             val elements = platform.last()
-            assertEquals(ElementRole.BUTTON, elements.single { it.label == "Trust" }.role)
+            val row = elements.single { it.label == "Trust" }
+            assertEquals(ElementRole.OUTLINE_ROW, row.role, "a pressable row the application declared is a row")
+            assertTrue(row.actions and AccessibleAction.PRESS != 0, "and can still be pressed")
             assertEquals(ElementRole.TEXT, elements.single { it.label == "Trust this folder?" }.role)
             host.close()
         } finally {
-            SceneDeclaredElementRoles.of = previous
+            SceneDeclaredElements.of = previous
+        }
+    }
+
+    private fun told(content: @Composable () -> Unit): List<AccessibleElement> {
+        val platform = FakePlatform().apply { listening = true }
+        val host = opened(platform, content)
+        repeat(3) { host.turn(0) }
+        return platform.last().also { host.close() }
+    }
+
+    @Test
+    fun a_field_is_not_named_by_what_is_typed_in_it() {
+        val fields = told {
+            Column {
+                BasicTextField("fn main() {}", {}, Modifier.size(120.dp, 30.dp))
+                BasicTextField("a", {}, Modifier.size(120.dp, 30.dp).semantics { contentDescription = "Name" })
+            }
+        }.filter { it.role == ElementRole.FIELD }
+        assertEquals(listOf("" to "fn main() {}", "Name" to "a"), fields.map { it.label to it.value })
+    }
+
+    @Test
+    fun a_control_of_several_texts_is_named_by_all_of_them() {
+        val elements = told {
+            Column(Modifier.clickable(role = Role.Button) {}) {
+                BasicText("Save")
+                BasicText("as a copy")
+            }
+        }
+        assertEquals("Save as a copy", elements.single { it.role == ElementRole.BUTTON }.label)
+    }
+
+    @Test
+    fun a_named_region_holding_controls_is_a_group_and_stays_one_when_it_moves() {
+        val platform = FakePlatform().apply { listening = true }
+        var x by mutableStateOf(0)
+        val host = opened(platform) {
+            Column(Modifier.offset(x.dp, 0.dp).semantics { contentDescription = "Project" }) {
+                Box(Modifier.size(80.dp, 30.dp).clickable(role = Role.Button) {}.semantics { contentDescription = "Open" })
+            }
+        }
+        fun check(at: Float) {
+            repeat(3) { host.turn(0) }
+            val region = platform.last().single { it.label == "Project" }
+            assertEquals(ElementRole.GROUP, region.role)
+            assertEquals(at, region.x, 0.5f)
+            assertEquals(region.id, platform.last().single { it.label == "Open" }.parentId)
+        }
+        check(0f)
+        x = 40
+        check(40f)
+        host.close()
+    }
+
+    @Test
+    fun a_button_holding_a_button_of_the_same_name_is_one_button() {
+        fun names(inner: String) = told {
+            Box(Modifier.clickable(role = Role.Button) {}.semantics { contentDescription = "Yes" }) {
+                Box(Modifier.size(80.dp, 30.dp).clickable(role = Role.Button) {}.semantics { contentDescription = inner })
+            }
+        }.filter { it.role == ElementRole.BUTTON }.map { it.label }
+        assertEquals(listOf("Yes"), names("Yes"))
+        assertEquals(listOf("Yes", "Details"), names("Details"))
+    }
+
+    /** What an application knows and Compose has no word for: states, and the option a combobox points at. */
+    @Test
+    fun a_declared_element_gives_its_states_its_value_and_its_active_option() {
+        val declaredKey = androidx.compose.ui.semantics.SemanticsPropertyKey<DeclaredElement>("TestDeclared")
+        val previous = SceneDeclaredElements.of
+        SceneDeclaredElements.of = { config -> config.getOrNull(declaredKey) }
+        try {
+            val platform = FakePlatform().apply { listening = true }
+            var active by mutableStateOf<Any?>("b")
+            val host = opened(platform) {
+                Column {
+                    BasicTextField(
+                        "so", {},
+                        Modifier.size(120.dp, 30.dp).semantics {
+                            stateDescription = "combobox, expanded"
+                            this[declaredKey] = DeclaredElement(
+                                role = ElementRole.COMBO_BOX,
+                                states = AccessibleState.EXPANDABLE or AccessibleState.EXPANDED,
+                                spokenState = "combobox, expanded",
+                                activeOption = active,
+                            )
+                        },
+                    )
+                    // Two options of one name: only what the application calls them tells them apart.
+                    for (option in listOf("a", "b")) {
+                        Box(
+                            Modifier.size(120.dp, 30.dp).semantics {
+                                contentDescription = "Sonnet"
+                                this[declaredKey] = DeclaredElement(role = ElementRole.LIST_ITEM, option = option)
+                            },
+                        )
+                    }
+                    Box(
+                        Modifier.size(120.dp, 30.dp).semantics {
+                            contentDescription = "src"
+                            stateDescription = "tree item, collapsed"
+                            this[declaredKey] = DeclaredElement(
+                                role = ElementRole.OUTLINE_ROW,
+                                states = AccessibleState.EXPANDABLE,
+                                spokenState = "tree item, collapsed",
+                            )
+                        },
+                    )
+                }
+            }
+            fun check(option: Int?) {
+                repeat(3) { host.turn(0) }
+                val elements = platform.last()
+                val box = elements.single { it.role == ElementRole.COMBO_BOX }
+                assertEquals("so", box.value)
+                assertTrue(box.states and AccessibleState.EXPANDED != 0)
+                val options = elements.filter { it.role == ElementRole.LIST_ITEM }
+                assertEquals(option?.let { options[it].id } ?: -1, box.activeOptionId)
+                val row = elements.single { it.label == "src" }
+                assertEquals(null, row.value, "the role and the state were read as text too")
+                assertEquals(AccessibleState.EXPANDABLE, row.states and (AccessibleState.EXPANDABLE or AccessibleState.EXPANDED))
+            }
+            check(1)
+            active = "a"
+            check(0)
+            active = "gone"
+            check(null)
+            host.close()
+        } finally {
+            SceneDeclaredElements.of = previous
         }
     }
 }

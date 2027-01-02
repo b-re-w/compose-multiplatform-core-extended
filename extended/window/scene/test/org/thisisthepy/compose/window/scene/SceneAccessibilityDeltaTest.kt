@@ -171,6 +171,40 @@ class SceneAccessibilityDeltaTest {
     }
 
     @Test
+    fun nfr9_what_changes_while_nobody_listens_is_not_kept_and_the_next_reader_hears_how_things_are() {
+        val platform = FakePlatform().apply { listening = true }
+        val x = mutableStateOf(0)
+        val shown = mutableStateOf(true)
+        val host = opened(platform) {
+            Column {
+                Box(Modifier.offset { IntOffset(x.value, 0) }) { BasicText("Moves") }
+                if (shown.value) BasicText("Goes")
+            }
+        }
+        val goes = platform.pushed.last().labelled("Goes").id
+
+        platform.listening = false
+        host.settle()
+        val told = platform.pushed.size
+        repeat(FRAMES) {
+            x.value += 1
+            host.turn(0)
+            assertEquals(0, host.waitingForReader, "frame $it")
+        }
+        shown.value = false
+        host.settle()
+        assertEquals(told, platform.pushed.size)
+        assertEquals(emptyList(), host.takeDescribedIds())
+
+        platform.listening = true
+        x.value += 1
+        host.settle()
+        assertEquals(listOf(goes), platform.deltas.last().second)
+        assertEquals(host.describeWhole(), platform.pushed.last())
+        host.close()
+    }
+
+    @Test
     fun nfr9_a_platform_that_takes_whole_lists_gets_what_a_full_walk_gives_after_every_change() {
         val platform = FakePlatform().apply { listening = true }
         val label = mutableStateOf("One")

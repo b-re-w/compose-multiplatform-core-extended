@@ -25,6 +25,18 @@
   아래에 효과 뷰를 둡니다. 콘텐츠 뷰를 `NSVisualEffectView` 로 여기는 코드는 그 자리에서 찾아야 합니다.
 - **수정.** 제목 막대가 더 높을 때도 캡션 버튼은 Windows 의 버튼처럼 위쪽 32 dp 만 차지하고, 그 아래의 띠는 창을
   옮깁니다. 최대화 버튼의 Snap Layouts 자리가 띠만큼 높았습니다(compose-rust#1413).
+- **호환 깨짐.** `SceneDeclaredElementRoles` 와 macOS 창의 `DeclaredElementRoles` 대신 `SceneDeclaredElements` 를
+  씁니다. `DeclaredElement` 로 역할, 열림과 닫힘 같은 상태, 그것을 되풀이할 뿐인 글자, 콤보박스가 가리키는
+  항목을 답합니다(compose-rust#59). 선언한 역할이 Compose 가 이름 붙인 역할보다 앞섭니다. 그래서 누를 수 있는
+  트리의 줄은 버튼이 아니라 줄입니다.
+- **추가.** `ComposeWindowHost` 로 돌지 않는 창을 위해 `SceneSemantics.updateForReader` 가 생겼습니다. 화면
+  낭독기가 듣는 동안에만 장면을 설명합니다. Windows 창은 UI Automation 으로 트리를 물은 것이 있는지를
+  `Win32NativeWindow.accessibilityActive` 로 알립니다.
+- **수정.** 듣는 낭독기가 없는 동안 장면이 닫힌 팝업의 트리와 움직인 레이아웃 노드의 id 를 모두 붙들고
+  있었습니다. 이제 둘 다 붙들지 않습니다.
+- **수정.** 몇몇 컨트롤이 낭독기에 알려지는 내용이 바르게 되었습니다. 필드의 이름으로 그 안에 친 글자를 쓰지
+  않습니다. 글자가 여럿인 컨트롤은 그 모두가 이름입니다. 컨트롤을 담은 이름 있는 영역은 그룹이라 안으로 들어갈
+  수 있습니다. 이름이 같은 버튼 안의 버튼은 한 번만 알립니다.
 
 ### 디자인 시스템
 

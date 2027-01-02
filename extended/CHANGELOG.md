@@ -36,6 +36,19 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Fixed.** The caption buttons answer for the top 32 dp of a taller title bar only, as Windows' own
   do, and the strip below them moves the window. The maximise button's Snap Layouts area was as
   tall as the strip (compose-rust#1413).
+- **Breaking.** `SceneDeclaredElementRoles` and the macOS window's `DeclaredElementRoles` are replaced
+  by `SceneDeclaredElements`, which answers a `DeclaredElement`: the role, states such as open and
+  closed, the text that only repeats them, and the option a combobox points at (compose-rust#59). A
+  declared role now comes before the one Compose names, so a pressable row of a tree is a row and not
+  a button.
+- **Added.** `SceneSemantics.updateForReader` describes a scene only while a reader listens, for a window
+  that is not run by `ComposeWindowHost`. A Windows window says whether it has one
+  (`Win32NativeWindow.accessibilityActive`): something asked UI Automation for its tree.
+- **Fixed.** While no reader listened, the scene kept the tree of every popup that had closed and the id
+  of every layout node that had moved. It keeps neither.
+- **Fixed.** What a reader is told of some controls. A field is no longer named by what is typed in it. A
+  control of several texts is named by all of them. A named region that holds controls is a group, so
+  a reader can go inside. A button inside a button of the same name is told once.
 
 ### Design systems
 

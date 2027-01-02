@@ -2590,6 +2590,8 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
     els[8].row_count = 1000;
     els[9] = uia_element(17, 16, DXC_ROLE_LIST_ITEM, "f500", 110, 70, DXC_STATE_ENABLED, 0);
     els[9].row_index = 500;
+    // Nobody has asked for this window's tree yet, so a scene has no reason to describe it.
+    CHECK(dxc_native_accessibility_active() == 0);
     dxc_native_set_accessibility(els, 10, window.window);
     pump_all();
 
@@ -2610,6 +2612,8 @@ static void nfr8_uia_reader_requests_reach_the_scene(void) {
         CloseHandle(thread);
     }
 
+    dxc_native_window_select(window.window);
+    CHECK(dxc_native_accessibility_active() == 1);
     CHECK(probe.found_button);
     CHECK(probe.button_enabled);
     CHECK(probe.help_ok);
