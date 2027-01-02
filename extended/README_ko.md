@@ -193,7 +193,7 @@ false 입니다. AppKit 에는 창 모서리 반지름을 알려 주는 공개 A
 |---|---|
 | `chrome = WindowChrome.Modern` (기본값) | 창 관리자의 프레임이 없습니다. 창은 `_MOTIF_WM_HINTS` 로 장식을 두지 말라고 요청합니다. `caption()` 은 장면이 캡션과 버튼을 그리는 띠를 알려 주며, `buttonsDrawnByScene = true` 이고 버튼은 끝쪽에 있습니다. |
 | `chrome = WindowChrome.System` | 창 관리자 자신의 프레임과 제목 표시줄이 있고, 내용은 그 아래에 놓입니다. `caption()` 은 `WindowCaption.None` 입니다. |
-| `titleBar = TitleBarStyle.Normal` (기본값) | 46 포인트 캡션입니다. GNOME 헤더 바의 높이입니다. |
+| `titleBar = TitleBarStyle.Normal` (기본값) | 44 포인트 캡션입니다. Windows와 같은 높이입니다. |
 | `titleBar = TitleBarStyle.Simple` | 32 포인트 캡션입니다. Linux 에서 두 스타일은 높이만 다릅니다. |
 | `decorated = false` | 어느 크롬에서도 창 관리자의 프레임이 없습니다. |
 
