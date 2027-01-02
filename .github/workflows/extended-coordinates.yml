@@ -24,10 +24,12 @@ jobs:
         with:
           sparse-checkout: |
             extended/compose
+            extended/window/kotlin
             extended/skiko
             extended/publish-local-all.sh
             extended/dev-version.sh
             extended/released-version.sh
+            extended/plugin-revision.sh
             extended/tests
             extended/window/scripts
             buildSrc-fork/repos.gradle
@@ -62,6 +64,9 @@ jobs:
       - name: The Maven mirror in skiko's build (extended/skiko/maven-mirror.init.gradle)
         run: extended/compose/tests/skiko-mirror-init.test.sh
 
+      - name: No workflow pipes nm into grep -q
+        run: extended/compose/tests/workflow-pipes.test.sh
+
       - name: Every workflow running the Gradle build names the Maven mirror
         run: extended/compose/tests/ci-mirror.test.sh
 
@@ -77,8 +82,11 @@ jobs:
       - name: Only the tagged commit takes a release's number (released-version.sh)
         run: extended/tests/released-version.test.sh
 
+      - name: An old plugin commit is published only with a written reason (plugin-revision.sh)
+        run: extended/tests/plugin-revision.test.sh
+
       - name: republish-skiko-mingw.py
         run: extended/skiko/tests/republish-skiko-mingw.test.sh
 
-      - name: republish-skiko-awt.py and repoint-desktop-skiko.py
+      - name: republish-skiko-awt.py, publish-skiko-root.py and repoint-skiko.py
         run: extended/skiko/tests/republish-skiko-awt.test.sh
