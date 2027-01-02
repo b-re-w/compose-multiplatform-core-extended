@@ -733,6 +733,43 @@ static int menus_tracked;
 // AppKitWindowPlatform opens it: Compose's menu is the one put up, through
 // dxc_native_context_menu. The press and the release both reach the queue as the secondary
 // button. With a text menu set the window's menu does come up, which shows the count counts.
+static double millis_now(void) {
+    return NSProcessInfo.processInfo.systemUptime * 1000.0;
+}
+
+/** When the other thread had its work ready and woke the window, or 0. */
+static _Atomic double woken_at = 0.0;
+
+static void *wake_soon(void *unused) {
+    (void)unused;
+    usleep(100000);
+    atomic_store(&woken_at, millis_now());
+    dxc_native_wake();
+    return NULL;
+}
+
+/* Work from another thread ends the wait it would sit through, once. */
+static void check_wake(void) {
+    for (int turn = 0; turn < 20; turn++) dxc_native_pump(0.01);
+
+    pthread_t worker;
+    CHECK(pthread_create(&worker, NULL, wake_soon, NULL) == 0, "no thread to wake from");
+    while (atomic_load(&woken_at) == 0.0) dxc_native_pump(5.0);
+    double late = millis_now() - atomic_load(&woken_at);
+    pthread_join(worker, NULL);
+    CHECK(late < 1000.0, "a wake from another thread was answered %.0f ms later", late);
+
+    dxc_native_pump(0.0);
+    dxc_native_wake();
+    dxc_native_wake();
+    double started = millis_now();
+    dxc_native_pump(5.0);
+    CHECK(millis_now() - started < 1000.0, "a wake sent before the wait did not end it");
+    started = millis_now();
+    dxc_native_pump(0.3);
+    CHECK(millis_now() - started >= 250.0, "a wake was answered by two turns");
+}
+
 static void check_right_click_menus(NSWindow *window, void *view_pointer) {
     NSView *view = (__bridge NSView *)view_pointer;
     struct dxc_event event;
@@ -1221,6 +1258,7 @@ int main(void) {
         check_modifier_keys(windows[0], opened[0].view);
         check_late_drag(windows[0], opened[0].view);
         check_right_click_menus(windows[0], opened[0].view);
+        check_wake();
         check_secure_text_input(windows[0], opened[0].view);
         check_field_text(opened[0].view);
         check_popup_menu();

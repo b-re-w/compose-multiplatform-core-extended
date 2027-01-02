@@ -81,6 +81,9 @@ private external fun setAppKitCursor(cursor: Int)
 @CFunction("dxc_native_pump")
 private external fun pumpEvents(seconds: Double)
 
+@CFunction("dxc_native_wake")
+private external fun wakePump()
+
 @CFunction("dxc_native_frame_time_nanos")
 private external fun nativeFrameTimeNanos(): Long
 
@@ -646,6 +649,9 @@ fun setApplicationIcon(rgba: ByteArray, width: Int, height: Int) {
  * loop that never gave it a turn would be a window that heard nothing.
  */
 fun pumpWindowEvents(seconds: Double) = pumpEvents(seconds)
+
+/** Ends a wait in [pumpWindowEvents] early, or the next one's where none is waiting. Any thread may call it. */
+fun wakeWindowEvents() = wakePump()
 
 /**
  * When the frame drawn now will be on the screen, in nanoseconds of host time: the display

@@ -40,6 +40,8 @@ import platform.Foundation.NSMakeSize
 import platform.Foundation.NSRunLoop
 import platform.Foundation.dateWithTimeIntervalSinceNow
 import platform.Foundation.runMode
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 
 /** Where [WindowConfig] asks the window to open, when it gives both coordinates. */
 private fun WindowConfig.topLeft(): Pair<Int, Int>? {
@@ -233,6 +235,11 @@ class MacosWindowPlatform(
             }
         }
         for (each in MacosProcess.platforms.toList()) each.reportWindowChanges()
+    }
+
+    /** An empty piece of work on the main queue, which the run loop serves and then returns from its wait. */
+    override fun wake() {
+        dispatch_async(dispatch_get_main_queue()) {}
     }
 
     private fun turnHostWithoutWaiting() {
