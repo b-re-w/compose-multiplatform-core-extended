@@ -24,6 +24,11 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Design systems
 
+- **Breaking.** The neutral components of `org.thisisthepy.compose.adaptive` have material3's names
+  (compose-rust#39): `AdaptiveButton` is `Button`, `AdaptiveText` is `Text` and `AdaptiveSurface` is
+  `Surface`. `AdaptiveDivider` is two, as in material3: `HorizontalDivider`, and `VerticalDivider` for
+  what was `vertical = true`. The old names are gone. A file that also imports material3's own needs
+  an alias for one of the two.
 - **Added.** `CaptionStyle.buttonsAtTop`, true for Fluent, says that the buttons sit at the top of a
   caption taller than they are (compose-rust#1413).
 - **Breaking.** `CaptionTitlePlacement` and `CaptionStyle.titlePlacement` are gone. A top app bar draws

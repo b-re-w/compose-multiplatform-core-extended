@@ -19,6 +19,11 @@
 
 ### 디자인 시스템
 
+- **호환 깨짐.** `org.thisisthepy.compose.adaptive` 의 중립 컴포넌트가 material3 와 같은 이름을 씁니다
+  (compose-rust#39). `AdaptiveButton` 은 `Button`, `AdaptiveText` 는 `Text`, `AdaptiveSurface` 는 `Surface`
+  입니다. `AdaptiveDivider` 는 material3 처럼 둘로 나뉩니다. `HorizontalDivider` 와, `vertical = true` 이던
+  `VerticalDivider` 입니다. 옛 이름은 없습니다. material3 의 것도 함께 가져오는 파일은 둘 중 하나에 별칭을
+  붙여야 합니다.
 - **추가.** `CaptionStyle.buttonsAtTop` 은 캡션이 버튼보다 높을 때 버튼을 위에 붙인다는 뜻입니다. Fluent 에서
   참입니다(compose-rust#1413).
 - **호환되지 않는 변경.** `CaptionTitlePlacement` 와 `CaptionStyle.titlePlacement` 를 없앴습니다. 자기 막대가 있는
