@@ -40,6 +40,11 @@ so the program is one file with no `icudtl.dat` beside it.
 published repository alone, checks it is one file, and runs it alone on a runner with every
 `icudtl.dat` removed: it draws, and shapes 한 and 글 into distinct inked glyphs.
 
+Skia takes graphics memory for a Direct3D 12 device in blocks of 256 MB, the first of them 32 MB,
+because it leaves the size to the library under it. `d3d12_memory.cpp` gives it an allocator with
+blocks of 4 MB, the size Skia chose itself for Vulkan, and `0002-d3d12-small-blocks.patch` hands
+it over where skiko makes the context.
+
 ## Build order
 
 1. `build-skiko-mingw.sh <work-dir>`

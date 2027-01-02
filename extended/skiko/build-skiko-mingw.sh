@@ -6,7 +6,7 @@
 # name, has to match JetBrains' prebuilt Windows Skia, which is MSVC, and MinGW cannot
 # produce that. So this does two builds:
 #
-#   1. skiko at a pinned revision with `0001-mingw-x64-target.patch` applied, publishing
+#   1. skiko at a pinned revision with the `*.patch` files here applied, publishing
 #      the Kotlin half to the local Maven repository as
 #      org.jetbrains.skiko:skiko-mingwx64:<version>, and skiko's root metadata with two
 #      mingw_x64 variants added (extend-skiko-root.py says why the root matters).
@@ -40,6 +40,11 @@ UPSTREAM="https://github.com/JetBrains/skiko.git"
 REVISION="16bca5bed16bb926b6ae62c0a3fd937a7a159690"
 PUBLISHED_AS="0.156.1"
 SKIA_RELEASE="m156-6416302ae5"
+# The memory allocator Skia has compiled in for Direct3D 12, at the commit Skia's DEPS names for
+# this release. Its distribution holds the library and not this header (d3d12_memory.cpp).
+D3D12MA_REVISION="169895d529dfce00390a20e69c2f516066fe7a3b"
+D3D12MA_SHA256="2b9edef9d86c14c54225744f9ba729ea5e8dab361b046d671498f667118d7216"
+D3D12MA_URL="https://raw.githubusercontent.com/GPUOpen-LibrariesAndSDKs/D3D12MemoryAllocator/$D3D12MA_REVISION/src/D3D12MemAlloc.h"
 SKIA_URL="https://github.com/JetBrains/skia/releases/download/$SKIA_RELEASE/Skia-$SKIA_RELEASE-windows-Release-x64.zip"
 # Maven Central through the mirror the build names (CI: Google's copy of Central, which holds
 # skiko's root files); repo1.maven.org, which answers CI with 429, only where none is named.
@@ -142,6 +147,15 @@ if [[ ! -f "$skia/out/Release-windows-x64/skia.lib" ]]; then
 fi
 skia_out="$skia/out/Release-windows-x64"
 
+d3d12ma="$WORK/d3d12ma-$D3D12MA_REVISION"
+if [[ ! -f "$d3d12ma/D3D12MemAlloc.h" ]]; then
+    mkdir -p "$d3d12ma"
+    curl -fsSL -o "$d3d12ma/download" "$D3D12MA_URL" || die "could not download $D3D12MA_URL"
+    python3 -c 'import hashlib, sys; sys.exit(hashlib.sha256(open(sys.argv[1], "rb").read()).hexdigest() != sys.argv[2])' \
+        "$d3d12ma/download" "$D3D12MA_SHA256" || die "$D3D12MA_URL is not the file this script knows"
+    mv "$d3d12ma/download" "$d3d12ma/D3D12MemAlloc.h"
+fi
+
 # The C++ half, with skiko's own Windows defines (CommonTasksConfiguration.kt in the skiko
 # checkout) and its native-target flags (no RTTI, no exceptions) in MSVC spelling. C++20, as
 # Skia m156 headers use std::countl_zero, std::countr_zero and std::popcount from <bit>.
@@ -173,7 +187,7 @@ for dir in "" include include/core include/gpu include/effects include/pathops i
            third_party/icu third_party/externals/icu/source/common; do
     flags+=("/I$skia/$dir")
 done
-flags+=("/I$src/nativeJsMain/cpp" "/I$src/commonMain/cpp/common/include" "/I$src/commonMain/cpp/common")
+flags+=("/I$d3d12ma" "/I$src/nativeJsMain/cpp" "/I$src/commonMain/cpp/common/include" "/I$src/commonMain/cpp/common")
 
 compile() {
     local file="$1" name
@@ -191,6 +205,8 @@ while IFS= read -r -d '' file; do
     (( count % 4 == 0 )) && wait
 done < <(find "$src/commonMain/cpp/common" "$src/nativeJsMain/cpp" -type f \( -name '*.cc' -o -name '*.cpp' \) -print0)
 wait
+compile "$HERE/d3d12_memory.cpp"
+count=$((count + 1))
 built=$(ls "$obj"/*.obj | wc -l | tr -d ' ')
 [[ "$built" -eq "$count" ]] || die "compiled $built of skiko's $count C++ files"
 "$llvm_bin/llvm-ar" rcs "$out/skiko-bridges.lib" "$obj"/*.obj

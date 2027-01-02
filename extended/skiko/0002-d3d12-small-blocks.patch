@@ -1,0 +1,28 @@
+Subject: Give Skia small blocks of graphics memory on Windows
+
+Its own allocator takes 32 MB for the first thing a window draws. d3d12_memory.cpp, which
+build-skiko-mingw.sh compiles in beside the bridges, takes blocks of 4 MB at most.
+
+---
+diff --git a/skiko/src/nativeJsMain/cpp/DirectContext.cc b/skiko/src/nativeJsMain/cpp/DirectContext.cc
+index d2d0e96..da45865 100644
+--- a/skiko/src/nativeJsMain/cpp/DirectContext.cc
++++ b/skiko/src/nativeJsMain/cpp/DirectContext.cc
+@@ -11,6 +11,9 @@
+ #ifdef SK_DIRECT3D
+ #include "ganesh/d3d/GrD3DBackendContext.h"
+ #include "ganesh/d3d/GrD3DDirectContext.h"
++
++// d3d12_memory.cpp, compiled in beside this file.
++sk_sp<GrD3DMemoryAllocator> skikoSmallBlocks(IDXGIAdapter* adapter, ID3D12Device* device);
+ #endif
+ 
+ #ifdef SK_VULKAN
+@@ -58,6 +61,7 @@ SKIKO_EXPORT KNativePointer org_jetbrains_skia_DirectContext__1nMakeDirect3D
+     backendContext.fAdapter.retain(adapter);
+     backendContext.fDevice.retain(device);
+     backendContext.fQueue.retain(queue);
++    backendContext.fMemoryAllocator = skikoSmallBlocks(adapter, device);
+     sk_sp<GrDirectContext> instance = GrDirectContexts::MakeD3D(backendContext);
+     return static_cast<KNativePointer>(instance.release());
+ #else // SK_DIRECT3D
