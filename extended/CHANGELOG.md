@@ -11,6 +11,10 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   device is for a machine where the native one cannot be made, and every window made it as well,
   with a wrapper around its draw texture that nothing read. `DXC_METRICS` has a line after the
   device, so what it costs can be read.
+- **Fix.** A Windows window at rest holds memory for its own size, not its monitor's
+  (compose-rust#59). The texture a frame is drawn into had at least the monitor's size, 33 MB on a
+  4K monitor for a window of any size, and never shrank. It now follows the window. The bitmap the
+  frames of a resize are drawn into is given back once the window stops changing size.
 
 ## 1.13.0-ext.2
 
