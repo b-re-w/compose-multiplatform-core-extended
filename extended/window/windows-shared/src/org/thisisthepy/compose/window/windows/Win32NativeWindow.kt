@@ -54,6 +54,7 @@ import org.thisisthepy.compose.window.windows.c.dxc_native_window_is_zoomed
 import org.thisisthepy.compose.window.windows.c.dxc_native_window_closed
 import org.thisisthepy.compose.window.windows.c.dxc_native_window_configure
 import org.thisisthepy.compose.window.windows.c.dxc_native_window_configure_position
+import org.thisisthepy.compose.window.windows.c.dxc_native_window_select
 import org.thisisthepy.compose.window.windows.c.dxc_native_window_set_close_deferred
 import org.thisisthepy.compose.window.windows.c.dxc_native_window_open
 import org.thisisthepy.compose.window.windows.c.dxc_native_window_size
