@@ -398,7 +398,11 @@ int32_t dxc_native_file_dialog_take(int64_t request, char *out, int32_t capacity
 // dxc_notify_set_wake, from any thread, so the application draws the frame that takes it.
 // Nothing is called until one is given; null stops the calls.
 void dxc_notify_set_wake(void (*wake)(void));
+// Before the first window: takes the identity of the shortcut the process was started from, and
+// prepares nothing. Answers 1, not determined.
 int32_t dxc_notify_start(void);
+// The first call looks for the application's identity, on a thread of its own, and the answer
+// comes once that has ended. Until then no toast can be posted.
 void dxc_notify_request_permission(void);
 void dxc_notify_refresh_permission(void);
 void dxc_notify_post(const char *key, const char *title, const char *body, const char *channel,

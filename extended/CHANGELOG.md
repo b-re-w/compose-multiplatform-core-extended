@@ -7,6 +7,13 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Changed.** On Windows nothing is prepared for notifications until the application asks for
+  permission, which its first notification does (compose-rust#59). Every application opened the Start
+  menu's shortcuts at its start, which loads much of the shell. `dxc_notify_start` now answers "not
+  determined" and the answer comes after the first request, from a search on a thread of its own. A
+  process started from a shortcut with an AppUserModelID still wears it from the start.
+- **Fix.** A Windows shortcut that starts the executable with arguments no longer lends the
+  application its identity: it stands for what the arguments open.
 - **Changed.** The caption of a `TitleBarStyle.Normal` window on Linux is 44 points tall, as on
   Windows; it was 46 (compose-rust#1486).
 - **Fix.** A Windows window makes one Direct3D 11 device, not two (compose-rust#59). The D3D11On12

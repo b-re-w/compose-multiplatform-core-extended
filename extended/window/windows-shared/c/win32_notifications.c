@@ -8,9 +8,15 @@
  * system shows one only for an identity it can find: a packaged application (MSIX) has one
  * by being installed, and an unpackaged one has one when a Start menu shortcut carries it.
  * The renderer does not make that shortcut, because putting things in a user's Start menu is
- * an installer's decision. It looks for one that points at this executable and takes the
- * identity from it, and it sets that identity on the process so the taskbar and the toasts
- * agree. Where there is none the answer is that notifications are unsupported in this run.
+ * an installer's decision. Started from such a shortcut, the process is told the identity and
+ * wears it from the start, so the taskbar and the toasts agree. Started any other way, it looks for
+ * a shortcut that points at this executable. Where there is none the answer is that notifications
+ * are unsupported in this run.
+ *
+ * Nothing is looked for until the application asks for permission, which the first notification
+ * does. Opening shortcuts loads much of the shell, and an application that shows no notification
+ * should not hold that. The looking is done on a thread of its own: a Start menu can have hundreds
+ * of shortcuts, and the window is already on the screen.
  *
  * Plain C, like the window beside it. The Windows Runtime interfaces are reached through
  * the few vtables declared below rather than through the SDK's generated headers: they are
@@ -35,6 +41,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+
+#include "win32_app_identity.h"
 
 /* What the application asked to be called when an answer arrives (dxc_notify_set_wake), so it
  * draws the frame that delivers it. Null until it asks. Read and written atomically: answers
@@ -234,6 +242,13 @@ static SRWLOCK dxc_notify_lock = SRWLOCK_INIT;
 static dxc_notify_event *dxc_notify_head;
 static dxc_notify_event *dxc_notify_tail;
 
+/* Asks for the frame that takes the answers. Any thread. */
+static void dxc_notify_ask_for_frame(void) {
+    void (*wake)(void) =
+        (void (*)(void))InterlockedCompareExchangePointer((PVOID volatile *)&dxc_notify_wake, NULL, NULL);
+    if (wake != NULL) wake();
+}
+
 /* Queues one answer and asks for the frame that delivers it. Any thread. Takes `key`. */
 static void dxc_notify_push(int32_t kind, int32_t value, char *key) {
     dxc_notify_event *event = calloc(1, sizeof(dxc_notify_event));
@@ -252,9 +267,7 @@ static void dxc_notify_push(int32_t kind, int32_t value, char *key) {
     }
     dxc_notify_tail = event;
     ReleaseSRWLockExclusive(&dxc_notify_lock);
-    void (*wake)(void) =
-        (void (*)(void))InterlockedCompareExchangePointer((PVOID volatile *)&dxc_notify_wake, NULL, NULL);
-    if (wake != NULL) wake();
+    dxc_notify_ask_for_frame();
 }
 
 /* ---------------------------------------------------------------------------------------
@@ -354,8 +367,16 @@ static void dxc_tag(const wchar_t *key, wchar_t *tag, size_t capacity) {
 static const wchar_t DXC_GROUP[] = L"compose-rust";
 
 static int dxc_started;
-static int32_t dxc_state = DXC_PERMISSION_UNSUPPORTED;
+/* Whether the search below has ended and its answer was taken: the state is known from then on. */
+static int dxc_prepared;
+static int32_t dxc_state = DXC_PERMISSION_NOT_DETERMINED;
+/* Written by the search's thread while it runs, and read by the UI thread once it has ended. */
 static wchar_t dxc_app_id[1024];
+
+/* How far the search for the identity is. */
+enum { DXC_SEARCH_NONE, DXC_SEARCH_RUNNING, DXC_SEARCH_FOUND, DXC_SEARCH_NOTHING };
+static volatile LONG dxc_search;
+static int32_t dxc_searches;
 static DxcToastNotificationManagerStatics *dxc_manager;
 static DxcToastNotificationHistory *dxc_history;
 static DxcToastNotificationFactory *dxc_factory;
@@ -500,8 +521,11 @@ static int dxc_shortcut_identity(const wchar_t *path, const wchar_t *executable)
     if (SUCCEEDED(IShellLinkW_QueryInterface(link, &DXC_IID_IPersistFile, (void **)&file)) &&
         SUCCEEDED(IPersistFile_Load(file, path, STGM_READ))) {
         wchar_t target[MAX_PATH];
+        wchar_t arguments[INFOTIPSIZE] = L"";
         if (SUCCEEDED(IShellLinkW_GetPath(link, target, MAX_PATH, NULL, SLGP_RAWPATH)) &&
             _wcsicmp(target, executable) == 0 &&
+            SUCCEEDED(IShellLinkW_GetArguments(link, arguments, INFOTIPSIZE)) &&
+            dxc_identity_from_shortcut(arguments) &&
             SUCCEEDED(IShellLinkW_QueryInterface(link, &DXC_IID_IPropertyStore, (void **)&store))) {
             PROPVARIANT value;
             PropVariantInit(&value);
@@ -580,23 +604,42 @@ static int32_t dxc_current_state(void) {
  * The names the renderer calls.
  * ------------------------------------------------------------------------------------ */
 
+/*
+ * Before the first window: a process may only take an identity while it has shown nothing. Takes
+ * the one it was started with, if there is one, and prepares nothing else.
+ */
 int32_t dxc_notify_start(void) {
     if (dxc_started) return dxc_state;
     dxc_started = 1;
-    /* Either apartment will do. One the toolkit already chose for this thread answers that
+    STARTUPINFOW info;
+    memset(&info, 0, sizeof info);
+    info.cb = sizeof info;
+    GetStartupInfoW(&info);
+    const wchar_t *given = dxc_identity_of_start(info.dwFlags, info.lpTitle);
+    if (given != NULL) {
+        wcscpy_s(dxc_app_id, sizeof(dxc_app_id) / sizeof(wchar_t), given);
+        SetCurrentProcessExplicitAppUserModelID(dxc_app_id);
+    }
+    return dxc_state;
+}
+
+/* Finds the identity, on a thread of its own. */
+static DWORD WINAPI dxc_find_identity(void *unused) {
+    (void)unused;
+    HRESULT apartment = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    int found = dxc_app_id[0] != L'\0' || dxc_packaged_identity() || dxc_unpackaged_identity();
+    if (SUCCEEDED(apartment)) CoUninitialize();
+    InterlockedExchange(&dxc_search, found ? DXC_SEARCH_FOUND : DXC_SEARCH_NOTHING);
+    dxc_notify_ask_for_frame();
+    return 0;
+}
+
+/* Makes what shows toasts under the identity that was found, and says what the permission is. */
+static int32_t dxc_open_notifier(void) {
+    /* Either apartment will do. One the window already chose for this thread answers that
      * it was chosen differently, which is not a failure. */
     CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     RoInitialize(RO_INIT_SINGLETHREADED);
-
-    int identified = dxc_packaged_identity();
-    if (!identified) {
-        identified = dxc_unpackaged_identity();
-        /* The process wears the shortcut's identity, so its toasts and its taskbar button
-         * are the application the shortcut names. */
-        if (identified) SetCurrentProcessExplicitAppUserModelID(dxc_app_id);
-    }
-    if (!identified) return dxc_state = DXC_PERMISSION_UNSUPPORTED;
-
     HSTRING manager_name = dxc_hstring(L"Windows.UI.Notifications.ToastNotificationManager");
     HSTRING toast_name = dxc_hstring(L"Windows.UI.Notifications.ToastNotification");
     HSTRING app_id = dxc_hstring(dxc_app_id);
@@ -619,18 +662,42 @@ int32_t dxc_notify_start(void) {
     WindowsDeleteString(manager_name);
     WindowsDeleteString(toast_name);
     WindowsDeleteString(app_id);
-    return dxc_state = dxc_current_state();
+    return dxc_current_state();
 }
 
-/* There is no prompt on this platform: toasts are on until the user turns them off. The
- * answer is whatever the setting says now. */
+/* Takes the answer of a search that has ended, once. */
+static int dxc_take_search(void) {
+    if (dxc_prepared) return 0;
+    LONG search = InterlockedCompareExchange(&dxc_search, DXC_SEARCH_NONE, DXC_SEARCH_NONE);
+    if (search != DXC_SEARCH_FOUND && search != DXC_SEARCH_NOTHING) return 0;
+    dxc_prepared = 1;
+    dxc_state = search == DXC_SEARCH_FOUND ? dxc_open_notifier() : DXC_PERMISSION_UNSUPPORTED;
+    return 1;
+}
+
+/* There is no prompt on this platform: toasts are on until the user turns them off. The first
+ * time, the identity is looked for and the answer comes when that has ended; after it, the answer
+ * is whatever the setting says now. */
 void dxc_notify_request_permission(void) {
+    if (!dxc_prepared) {
+        if (InterlockedCompareExchange(&dxc_search, DXC_SEARCH_RUNNING, DXC_SEARCH_NONE) != DXC_SEARCH_NONE) return;
+        dxc_searches++;
+        HANDLE thread = CreateThread(NULL, 0, dxc_find_identity, NULL, 0, NULL);
+        if (thread == NULL) {
+            InterlockedExchange(&dxc_search, DXC_SEARCH_NOTHING);
+            dxc_notify_ask_for_frame();
+        } else {
+            CloseHandle(thread);
+        }
+        return;
+    }
     dxc_state = dxc_current_state();
     dxc_notify_push(DXC_NOTIFY_PERMISSION, dxc_state, NULL);
 }
 
 void dxc_notify_refresh_permission(void) {
-    if (!dxc_started) return;
+    /* Coming back to the window is no reason to look for an identity nobody has needed yet. */
+    if (!dxc_prepared) return;
     dxc_state = dxc_current_state();
     dxc_notify_push(DXC_NOTIFY_PERMISSION, dxc_state, NULL);
 }
@@ -771,6 +838,11 @@ void dxc_notify_withdraw_all(void) {
 
 /* Takes the oldest answer off the list; see macos_notifications.m for the contract. */
 int32_t dxc_notify_next_event(char *key, int32_t capacity, int32_t *value) {
+    if (dxc_take_search()) {
+        *value = dxc_state;
+        if (capacity > 0) key[0] = '\0';
+        return DXC_NOTIFY_PERMISSION;
+    }
     AcquireSRWLockExclusive(&dxc_notify_lock);
     dxc_notify_event *event = dxc_notify_head;
     if (event != NULL) {
@@ -790,4 +862,10 @@ int32_t dxc_notify_next_event(char *key, int32_t capacity, int32_t *value) {
     free(event->key);
     free(event);
     return kind;
+}
+
+/* How many times the identity was looked for, for the test that an application which asks for
+ * nothing has it looked for never. Not in the public header. */
+int32_t dxc_test_notify_searches(void) {
+    return dxc_searches;
 }

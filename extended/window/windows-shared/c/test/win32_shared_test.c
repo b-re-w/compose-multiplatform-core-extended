@@ -25,6 +25,7 @@
 #include "win32_file_dialog_spec.h"
 #include "win32_placement.h"
 #include "win32_scheme.h"
+#include "win32_app_identity.h"
 #include "win32_edit_menu.h"
 #include "win32_popup_menu.h"
 #include "win32_dpi.h"
@@ -81,6 +82,46 @@ static int failures;
 static int ext_win_13_wakes;
 static void ext_win_13_wake(void) { ext_win_13_wakes++; }
 
+// The next answer of the toasts, waiting for the thread that looks for the identity.
+static int32_t toast_answer(int32_t *value) {
+    char key[8];
+    for (int turn = 0; turn < 3000; turn++) {
+        int32_t kind = dxc_notify_next_event(key, sizeof key, value);
+        if (kind != 0) return kind;
+        Sleep(10);
+    }
+    return 0;
+}
+
+// compose-rust #59: an application that shows no notification has nothing prepared for one. The
+// Start menu's shortcuts were opened at every start, and that loads much of the shell.
+int32_t dxc_test_notify_searches(void);
+
+static void fr36_toasts_are_prepared_when_first_asked_for(void) {
+    char key[8];
+    int32_t value = 0;
+    CHECK(dxc_notify_start() == 1);  // DXC_PERMISSION_NOT_DETERMINED
+    dxc_notify_refresh_permission();
+    dxc_notify_withdraw("nothing");
+    dxc_notify_withdraw_all();
+    CHECK(dxc_notify_next_event(key, sizeof key, &value) == 0);
+    CHECK(dxc_test_notify_searches() == 0);
+    // Asked twice before the answer: one search, one answer.
+    dxc_notify_request_permission();
+    dxc_notify_request_permission();
+    CHECK(toast_answer(&value) == 2);  // DXC_NOTIFY_PERMISSION
+    CHECK(value == 4);                 // no shortcut points at this test: DXC_PERMISSION_UNSUPPORTED
+    CHECK(dxc_notify_next_event(key, sizeof key, &value) == 0);
+    CHECK(dxc_test_notify_searches() == 1);
+    // Known from now on, and answered without looking again.
+    dxc_notify_request_permission();
+    dxc_notify_refresh_permission();
+    CHECK(dxc_notify_next_event(key, sizeof key, &value) == 2);
+    CHECK(dxc_notify_next_event(key, sizeof key, &value) == 2);
+    CHECK(dxc_notify_next_event(key, sizeof key, &value) == 0);
+    CHECK(dxc_test_notify_searches() == 1);
+}
+
 static void ext_win_13_toasts_wake_the_registered_callback(void) {
     char key[8];
     int32_t value = 0;
@@ -92,7 +133,6 @@ static void ext_win_13_toasts_wake_the_registered_callback(void) {
     dxc_notify_request_permission();
     CHECK(ext_win_13_wakes == 1);
     CHECK(dxc_notify_next_event(key, sizeof key, &value) == 2);
-    CHECK(value == 4);  // not started: DXC_PERMISSION_UNSUPPORTED
     dxc_notify_set_wake(NULL);
     dxc_notify_request_permission();
     CHECK(ext_win_13_wakes == 1);
@@ -100,6 +140,25 @@ static void ext_win_13_toasts_wake_the_registered_callback(void) {
     CHECK(dxc_notify_next_event(key, sizeof key, &value) == 0);
 }
 
+// The identity of the shortcut an application was started from comes with the start.
+static void fr36_the_identity_of_a_start(void) {
+    wchar_t longest[DXC_APP_ID_LENGTH + 2];
+    for (int index = 0; index <= DXC_APP_ID_LENGTH; index++) longest[index] = L'a';
+    longest[DXC_APP_ID_LENGTH + 1] = L'\0';
+    CHECK(wcscmp(dxc_identity_of_start(0x1000, L"com.example.app"), L"com.example.app") == 0);
+    CHECK(dxc_identity_of_start(0x0, L"com.example.app") == NULL);    // an ordinary window title
+    CHECK(dxc_identity_of_start(0x800, L"C:\\App.lnk") == NULL);      // a shortcut without one
+    CHECK(dxc_identity_of_start(0x1000, NULL) == NULL);
+    CHECK(dxc_identity_of_start(0x1000, L"") == NULL);
+    CHECK(dxc_identity_of_start(0x1000, L"two words") == NULL);
+    CHECK(dxc_identity_of_start(0x1000, longest) == NULL);
+    longest[DXC_APP_ID_LENGTH] = L'\0';
+    CHECK(dxc_identity_of_start(0x1000, longest) == longest);
+    // A shortcut that gives the executable something to open is not the application's own.
+    CHECK(dxc_identity_from_shortcut(L"") == 1);
+    CHECK(dxc_identity_from_shortcut(NULL) == 1);
+    CHECK(dxc_identity_from_shortcut(L"--app sales-board") == 0);
+}
 
 // compose-rust #1168: the media transport controls' presses. The handlers run on threads of
 // the system's and push; the UI thread drains. The queue is win32_media_queue.h, checked here
@@ -3126,6 +3185,8 @@ static void trackpad_pan_from_direct_manipulation(void) {
 }
 
 int main(int argc, char **argv) {
+    fr36_the_identity_of_a_start();
+    fr36_toasts_are_prepared_when_first_asked_for();
     ext_win_13_toasts_wake_the_registered_callback();
     resize_decisions();
     route_tests();
