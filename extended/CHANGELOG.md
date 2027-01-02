@@ -15,6 +15,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
   (compose-rust#59). The texture a frame is drawn into had at least the monitor's size, 33 MB on a
   4K monitor for a window of any size, and never shrank. It now follows the window. The bitmap the
   frames of a resize are drawn into is given back once the window stops changing size.
+- **Fix.** An open popup follows its window's size. `LocalWindowInfo.containerSize` was no state, so
+  a popup went on placing itself in the window it opened in until something else composed it again.
 
 ## 1.13.0-ext.2
 
