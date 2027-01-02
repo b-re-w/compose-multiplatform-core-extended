@@ -7,6 +7,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
+- **Changed.** The caption of a `TitleBarStyle.Normal` window on Linux is 44 points tall, as on
+  Windows; it was 46 (compose-rust#1486).
 - **Fix.** A Windows window makes one Direct3D 11 device, not two (compose-rust#59). The D3D11On12
   device is for a machine where the native one cannot be made, and every window made it as well,
   with a wrapper around its draw texture that nothing read. `DXC_METRICS` has a line after the
@@ -25,6 +27,8 @@ adds: the window modules, the design systems, the skiko scripts and the packagin
 - **Added.** `SceneSemantics.updateForReader` describes a scene only while a reader listens, for a window
   that is not run by `ComposeWindowHost`. A Windows window says whether it has one
   (`Win32NativeWindow.accessibilityActive`): something asked UI Automation for its tree.
+- **Added.** `SceneSemantics.describedNodes` counts the nodes described for a reader, for a check of what
+  accessibility costs a window.
 - **Fixed.** While no reader listened, the scene kept the tree of every popup that had closed and the id
   of every layout node that had moved. It keeps neither.
 - **Fixed.** What a reader is told of some controls. A field is no longer named by what is typed in it. A

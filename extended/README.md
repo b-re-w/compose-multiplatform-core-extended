@@ -221,7 +221,7 @@ come up alike.
 |---|---|
 | `chrome = WindowChrome.Modern` (the default) | No frame of the window manager's: the window asks for no decorations through `_MOTIF_WM_HINTS`. `caption()` reports the strip the scene draws its caption and buttons in, with `buttonsDrawnByScene = true` and the buttons at the trailing end. |
 | `chrome = WindowChrome.System` | The window manager's own frame and title bar, with the content below it. `caption()` is `WindowCaption.None`. |
-| `titleBar = TitleBarStyle.Normal` (the default) | A 46 point caption, the height of a GNOME header bar. |
+| `titleBar = TitleBarStyle.Normal` (the default) | A 44 point caption, as tall as on Windows. |
 | `titleBar = TitleBarStyle.Simple` | A 32 point caption. On Linux the two styles differ only in height. |
 | `decorated = false` | No frame of the manager's under either chrome. |
 

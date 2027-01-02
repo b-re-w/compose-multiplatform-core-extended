@@ -37,6 +37,15 @@ class Win32KeysTest {
     }
 
     @Test
+    fun the_number_pad_is_the_same_pad_as_on_x11() {
+        for (n in 0..9) assertEquals(x11KeyNumber(0xFFB0L + n), win32KeyNumber(0x60 + n), "pad $n")
+        // VK_MULTIPLY, ADD, SEPARATOR, SUBTRACT, DECIMAL and DIVIDE run as XK_KP_Multiply on do.
+        for (n in 0..5) assertEquals(x11KeyNumber(0xFFAAL + n), win32KeyNumber(0x6A + n), "pad sign $n")
+        assertEquals(x11KeyNumber(0xFF8DL), win32KeyNumber(0x10D), "the pad's Enter")
+        assertEquals(x11KeyNumber(0xFF7FL), win32KeyNumber(0x90), "Num Lock")
+    }
+
+    @Test
     fun each_modifier_keeps_its_side() {
         assertEquals(ModifierKeys.SHIFT, win32KeyNumber(0xA0))
         assertEquals(ModifierKeys.RIGHT_SHIFT, win32KeyNumber(0xA1))

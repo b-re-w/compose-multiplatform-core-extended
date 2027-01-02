@@ -615,6 +615,9 @@ class ComposeWindowHost(
         return ArrayList(log).also { log.clear() }
     }
 
+    /** How many nodes the scene has described for a reader ([SceneSemantics.describedNodes]). */
+    internal val describedNodes: Long get() = semantics.describedNodes
+
     /** Every control a reader is told about, described from scratch, as a full walk gives it. */
     internal fun describeWhole(): List<AccessibleElement> = semantics.describe(density)
 

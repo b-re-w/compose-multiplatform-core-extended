@@ -22,6 +22,7 @@ class X11ChromeTest {
     fun fr19_4_linux_the_scene_draws_the_caption_and_its_buttons_at_the_trailing_end() {
         val caption = X11Chrome.caption(modern)
         assertEquals(X11Chrome.NORMAL_CAPTION_HEIGHT, caption.height)
+        assertEquals(44f, caption.height, "as tall as on Windows, so one bar fits both")
         assertEquals(X11Chrome.NORMAL_CAPTION_HEIGHT * 3, caption.buttonsWidth)
         assertTrue(caption.buttonsDrawnByScene)
         assertFalse(caption.buttonsAtStart)

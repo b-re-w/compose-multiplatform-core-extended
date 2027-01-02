@@ -34,6 +34,19 @@ class SceneKeysTest {
     }
 
     @Test
+    fun the_number_pad_is_not_the_main_board() {
+        val pad = mapOf(
+            0x52 to Key.NumPad0, 0x53 to Key.NumPad1, 0x54 to Key.NumPad2, 0x55 to Key.NumPad3,
+            0x56 to Key.NumPad4, 0x57 to Key.NumPad5, 0x58 to Key.NumPad6, 0x59 to Key.NumPad7,
+            0x5B to Key.NumPad8, 0x5C to Key.NumPad9, 0x41 to Key.NumPadDot,
+            0x43 to Key.NumPadMultiply, 0x45 to Key.NumPadAdd, 0x47 to Key.NumLock,
+            0x4B to Key.NumPadDivide, 0x4C to Key.NumPadEnter, 0x4E to Key.NumPadSubtract,
+            0x51 to Key.NumPadEquals, 0x5F to Key.NumPadComma,
+        )
+        for ((number, key) in pad) assertEquals(key, composeKey(number), "0x${number.toString(16)}")
+    }
+
+    @Test
     fun nfr14_a_key_with_no_number_is_not_a_letter() {
         assertEquals(Key.Unknown, composeKey(-1))
     }
