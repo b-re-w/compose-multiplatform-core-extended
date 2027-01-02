@@ -39,7 +39,7 @@ data class TextReplacement(val start: Int, val length: Int)
  */
 class InputMethodDocument {
 
-    private var field: FieldText? = null
+    private var held: FieldText? = null
 
     /** What the input method is composing, as it last said, or empty. */
     var marked: String = ""
@@ -50,11 +50,11 @@ class InputMethodDocument {
     val markedStart: Int get() = markedAt
 
     /** The selection's start and end in the field, or null where the field is not known. */
-    val selection: Pair<Int, Int>? get() = field?.let { it.selectionStart to it.selectionEnd }
+    val selection: Pair<Int, Int>? get() = held?.let { it.selectionStart to it.selectionEnd }
 
     /** What the field holds near its caret, as the scene drew it, or null for no field. */
     fun show(shown: FieldText?) {
-        field = shown
+        held = shown
         if (marked.isEmpty()) return
         markedAt = when {
             shown == null -> 0
@@ -74,7 +74,7 @@ class InputMethodDocument {
      * [start] is no range. A range outside what is known here is not followed.
      */
     fun replacement(start: Int, length: Int): TextReplacement? {
-        val known = field ?: return null
+        val known = held ?: return null
         if (start < 0 || length < 0 || marked.isNotEmpty()) return null
         if (start < known.offset || length > known.offset + known.text.length - start) return null
         if (start == known.selectionStart && start + length == known.selectionEnd) return null
@@ -94,7 +94,7 @@ class InputMethodDocument {
     }
 
     private fun put(text: String, replacing: TextReplacement?): Int {
-        val known = field ?: return 0
+        val known = held ?: return 0
         val from: Int
         val to: Int
         when {
@@ -114,7 +114,7 @@ class InputMethodDocument {
         val first = (from - known.offset).coerceIn(0, known.text.length)
         val last = (to - known.offset).coerceIn(first, known.text.length)
         val caret = from + text.length
-        field = FieldText(known.text.replaceRange(first, last, text), known.offset, caret, caret)
+        held = FieldText(known.text.replaceRange(first, last, text), known.offset, caret, caret)
         return from
     }
 
@@ -123,7 +123,7 @@ class InputMethodDocument {
      * starts; null where none of it is known.
      */
     fun substring(start: Int, length: Int): Pair<Int, String>? {
-        val known = field ?: return null
+        val known = held ?: return null
         if (start < 0 || length <= 0) return null
         val end = start.toLong() + length
         val first = maxOf(start, known.offset)
