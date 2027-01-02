@@ -476,6 +476,32 @@ static void dxc_link_idle(void) {
 }
 #pragma clang diagnostic pop
 
+/** Marks the event [dxc_native_wake] posts among those an application may define. */
+#define DXC_WAKE_EVENT_SUBTYPE 0x4458
+
+/** A wake was sent that no pump has answered yet, so the ones after it need no event. */
+static atomic_bool dxc_wake_pending = false;
+
+/**
+ * Ends a wait in dxc_native_pump early, or the next one's where none is waiting. Any thread may
+ * call it, at any time: posting an event is what AppKit lets every thread do.
+ */
+void dxc_native_wake(void) {
+    if (NSApp == nil || atomic_exchange(&dxc_wake_pending, true)) return;
+    @autoreleasepool {
+        [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
+                                            location:NSZeroPoint
+                                       modifierFlags:0
+                                           timestamp:0
+                                        windowNumber:0
+                                             context:nil
+                                             subtype:DXC_WAKE_EVENT_SUBTYPE
+                                               data1:0
+                                               data2:0]
+                 atStart:YES];
+    }
+}
+
 /**
  * Lets the window answer for itself for a moment.
  *
@@ -496,7 +522,10 @@ void dxc_native_pump(double seconds) {
         // what reaches out to the window server for what has been pressed: asking only
         // for what has already arrived returns the events the toolkit makes for itself
         // and never a single click. The frame's length is how long it is willing to wait.
-        NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+        // A wake sent before this does not wait for its event: a loop of AppKit's own, as under
+        // an open menu, may have taken it out of the queue.
+        NSDate *until = atomic_exchange(&dxc_wake_pending, false)
+            ? NSDate.distantPast : [NSDate dateWithTimeIntervalSinceNow:seconds];
         for (;;) {
             NSEvent *event = [NSApp nextEventMatchingMask:NSEventMaskAny
                                                 untilDate:until
@@ -505,7 +534,11 @@ void dxc_native_pump(double seconds) {
             if (event == nil) {
                 break;
             }
-            [NSApp sendEvent:event];
+            if (event.type == NSEventTypeApplicationDefined && event.subtype == DXC_WAKE_EVENT_SUBTYPE) {
+                atomic_store(&dxc_wake_pending, false);
+            } else {
+                [NSApp sendEvent:event];
+            }
             // Whatever else is waiting is taken without waiting again: one turn should
             // empty what has arrived rather than sleep once per event.
             until = NSDate.distantPast;
@@ -2742,11 +2775,9 @@ void dxc_native_set_edit_menu(void *window_pointer, int32_t flags) {
  * macOS, because its code can reach them. A native image links every C function its reachable
  * code names, and macOS binds them lazily, so a name left undefined here kills the process the
  * first time anything near it runs. None of them is used on this desktop: the AppKit window
- * is woken by its run loop, joins no AT-SPI bus, composes text through NSTextInputClient and
- * counts its resize with appkit_resize.h. Each answers that it has nothing.
+ * joins no AT-SPI bus, composes text through NSTextInputClient and counts its resize with
+ * appkit_resize.h. Each answers that it has nothing.
  */
-void dxc_native_wake(void) {}
-
 void dxc_native_window_origin(int32_t *x, int32_t *y) {
     *x = 0;
     *y = 0;

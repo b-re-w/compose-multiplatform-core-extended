@@ -100,6 +100,8 @@ class AppKitWindowPlatform : WindowPlatform {
         return true
     }
 
+    override fun wake() = wakeWindowEvents()
+
     override fun pump(timeoutMillis: Long) {
         val current = window ?: return
         val sink = listener ?: return
