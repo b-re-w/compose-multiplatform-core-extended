@@ -3,7 +3,16 @@
 The upstream changelogs under `compose/` stay upstream's. This one is for the modules this fork
 adds: the window modules, the design systems, the skiko scripts and the packaging templates.
 
-## Unreleased (1.13.0-ext.2)
+## Unreleased
+
+### Window modules (`org.thisisthepy.compose.window`)
+
+- **Fix.** A Windows window makes one Direct3D 11 device, not two (compose-rust#59). The D3D11On12
+  device is for a machine where the native one cannot be made, and every window made it as well,
+  with a wrapper around its draw texture that nothing read. `DXC_METRICS` has a line after the
+  device, so what it costs can be read.
+
+## 1.13.0-ext.2
 
 ### Window modules (`org.thisisthepy.compose.window`)
 
